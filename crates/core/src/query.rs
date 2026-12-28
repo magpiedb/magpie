@@ -1,6 +1,5 @@
 //! Queries: search, count, get_trace, find_traces, aggregate. Each maps to benchmark queries (`bench/SPEC.md`).
 
-use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::ops::Bound;
@@ -22,11 +21,12 @@ use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::idset::IdSet;
 use crate::store::testing::{self, ScoreJoin, HELD};
 use crate::store::column_text;
+use crate::stored::{Parts, Stored};
 use crate::termfile::{After, Terms};
-use crate::export::{least_copy, order_copies, stored_fact};
-use crate::owners::{with_texts, Counts, Texts, CALL_CACHE};
+use crate::export::{least_copy, order_copies};
+use crate::owners::{read_trace, Counts, Owners, Texts, CALL_CACHE};
 use crate::packs::{At, Frames, Set, CALL_FRAMES};
-use crate::trace::{fact, fact_cmp, kept_texts, preview, Tie, KEPT_PREVIEW_CHARS};
+use crate::trace::{fact, fact_cmp, kept_texts, preview, SpanFact, Tie, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
 /// Relevance score of a hit. Never used: results are sorted by time.
@@ -915,7 +915,7 @@ impl Store {
         c.work.tell();
         // The stored spans of the page are read in the order of the doc store, not of the page: the rows of one
         // block one after the other, so each block is unpacked once. (A reader keeps few big blocks,
-        // `doc_cache_blocks`: in page order, rows that take turns between blocks would unpack them again and again.)
+        // `UNPACKED_BYTES`: in page order, rows that take turns between blocks would unpack them again and again.)
         let mut by_addr: Vec<(DocAddress, usize)> = hits.iter().enumerate().map(|(i, h)| (h.addr, i)).collect();
         by_addr.sort_unstable();
         let mut spans: Vec<SpanRef> =
@@ -926,7 +926,7 @@ impl Store {
             //
             // A packed span gives both from its row (docs/agent-pack-pages.md): its stored document has no text and is not
             // read. Its row is read after the live ones, in the order of the packs: each frame is unpacked once.
-            let mut texts = Texts::new(self.fields, Cow::Borrowed(s.segment_readers()), CALL_CACHE, self.owner_counts.clone(), packs).with_frames(frames);
+            let mut texts = Texts::new(self.fields, Owners::Commit(&s), CALL_CACHE, self.owner_counts.clone(), packs).with_frames(frames);
             let mut packed: Vec<((u64, u64), usize)> = Vec::new();
             for (addr, i) in by_addr {
                 let seg = s.segment_reader(addr.segment_ord);
@@ -934,7 +934,9 @@ impl Store {
                     packed.push((at, i));
                     continue;
                 }
-                let d: TantivyDocument = s.doc(addr)?;
+                let store = s.store_reader(addr.segment_ord);
+                let stored = Stored::read(store, addr.doc_id)?;
+                let d = Parts::of(&self.fields, &stored)?;
                 testing::preview_read(0, 1);
                 testing::doc_read(addr.segment_ord, addr.doc_id);
                 spans[i].input_preview = Some(texts.start(seg, addr.doc_id, &d, 0, n)?);
@@ -953,6 +955,9 @@ impl Store {
         self.still_live()?;
         filter.check_depth()?;
         let (s, packs) = self.spans();
+        let (_scope, ask) = crate::fast::ask_scope(&self.scan.reader);
+        let only_text = filter.text.is_some() && *filter == Filter { text: filter.text.clone(), ..Default::default() };
+        ask.every_text.store(only_text, std::sync::atomic::Ordering::Relaxed);
         Ok(s.search(&*self.build(&At::new(&s, &packs), filter)?, &Count)? as u64)
     }
 
@@ -964,37 +969,9 @@ impl Store {
         let q = term(self.fields.trace_id, trace_id);
         let mut addrs: Vec<DocAddress> = s.search(&*q, &DocSetCollector)?.into_iter().collect();
         addrs.sort(); // doc store order: neighbours share a compressed block
-        // In two steps when a text of the trace has a pointer (5.2): every document is read as before, and of the own
-        // pieces of each those are kept that another document needs (the columns say it before the first read,
-        // D611); then the texts with a pointer are put together from them. Every owner is a document of the trace
-        // (1.4): no other document is read.
-        // A packed span (docs/pack-design.md 7.2) is read in the second step too: its texts come from its pack.
-        let mut texts = Texts::of_trace(self.fields, self.owner_counts.clone(), packs);
-        let mut pointed = false;
-        for a in &addrs {
-            pointed |= texts.need(s.segment_reader(a.segment_ord), a.doc_id)?;
-        }
-        let mut later: Vec<(Option<(u64, u64)>, usize, TantivyDocument)> = Vec::new();
-        let mut spans: Vec<(Span, DocAddress)> = Vec::with_capacity(addrs.len());
-        for a in addrs {
-            let d: TantivyDocument = s.doc(a)?;
-            let seg = s.segment_reader(a.segment_ord);
-            if pointed {
-                texts.keep_own(seg, a.doc_id, &d)?;
-                if texts.apart(seg, a.doc_id)? {
-                    later.push((texts.packed(seg, a.doc_id)?, spans.len(), d));
-                    spans.push((Span::new("", "", "", 0), a)); // put together below
-                    continue;
-                }
-            }
-            spans.push((self.fields.from_doc(&d)?, a));
-        }
-        // The packed ones by pack and row: each frame of the trace is unpacked once, whatever the order of the documents.
-        later.sort_unstable_by_key(|(at, i, _)| (*at, *i));
-        for (_, i, d) in later {
-            let a = spans[i].1;
-            spans[i].0 = self.fields.from_doc(&texts.whole(s.segment_reader(a.segment_ord), a.doc_id, d)?)?;
-        }
+        // A packed span (docs/pack-design.md 7.2) gets its texts from its pack, after the live ones (`read_trace`).
+        let spans = read_trace(&s, &self.fields, &self.owner_counts, &addrs, &packs)?;
+        let mut spans: Vec<(Span, DocAddress)> = spans.into_iter().zip(addrs).collect();
         // Copies are seen by the sort itself: a store with no copies does no other compare.
         let copies = std::cell::Cell::new(false);
         fn key(x: &(Span, DocAddress)) -> (i64, &str) {
@@ -1006,24 +983,12 @@ impl Store {
         }));
         if copies.get() {
             for run in spans.chunk_by_mut(|a, b| key(a) == key(b)).filter(|r| r.len() > 1) {
-                let docs = run
+                let exact = run
                     .iter()
-                    .map(|(span, a)| {
-                        let d: TantivyDocument = s.doc(*a)?;
-                        Ok(match texts.apart(s.segment_reader(a.segment_ord), a.doc_id)? {
-                            false => d,
-                            true => with_texts(&self.fields, &d, [&span.input, &span.output]), // put together above
-                        })
-                    })
+                    .map(|(span, a)| Parts::of(&self.fields, &Stored::read(s.store_reader(a.segment_ord), a.doc_id)?)?.exact_span([Some(span.input.clone()), Some(span.output.clone())]))
                     .collect::<Result<Vec<_>>>()?;
-                let mut by: Vec<usize> = (0..run.len()).collect();
-                let mut ordered = Vec::with_capacity(run.len());
-                while !by.is_empty() {
-                    let some: Vec<TantivyDocument> = by.iter().map(|i| docs[*i].clone()).collect();
-                    ordered.push(by.remove(least_copy(&self.fields, &some)?));
-                }
                 let was: Vec<(Span, DocAddress)> = run.to_vec();
-                for (slot, i) in run.iter_mut().zip(ordered) {
+                for (slot, i) in run.iter_mut().zip(order_copies(&exact)?) {
                     *slot = was[i].clone();
                 }
             }
@@ -2537,69 +2502,71 @@ pub(crate) fn stored_texts(s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: 
     // A text with a pointer: up to 200 characters from the stored preview or the own values, more from the owners;
     // the copy order sees the whole texts (owners.rs).
     // A text of a packed span comes from its row in a pack of the same commit (packs.rs).
-    let mut owners = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone(), packs.clone());
+    let mut owners = Texts::new(*fs, Owners::Commit(s), CALL_CACHE, counts.clone(), packs.clone());
     let tied: Vec<bool> = wanted.iter().map(|w| matches!(w.of, Of::Tied { .. })).collect();
     let first = find_copies(s, fs, wanted, &tied.iter().map(|t| !t).collect::<Vec<_>>(), false)?;
-    let mut docs: HashMap<DocAddress, TantivyDocument> = HashMap::new();
-    // Each stored span once (the root often gives both texts), in the order of the doc store.
-    let read = |addrs: Vec<DocAddress>, docs: &mut HashMap<DocAddress, TantivyDocument>| -> Result<()> {
-        let mut addrs: Vec<DocAddress> = addrs.into_iter().filter(|a| !docs.contains_key(a)).collect();
-        addrs.sort_unstable();
-        addrs.dedup();
-        for a in addrs {
-            docs.insert(a, s.doc::<TantivyDocument>(a)?);
+    // The first characters of texts, in the order of the doc store: a stored span that gives both texts is read once.
+    // No document is kept: it keeps its block.
+    let (mut read, mut tied_read) = (HashSet::<DocAddress>::new(), HashSet::<DocAddress>::new());
+    // The live spans go first, then the packed ones by pack and row (`Texts::place`): each frame is unpacked once too.
+    let mut starts = |owners: &mut Texts<'_>, of: Vec<(DocAddress, usize)>, see: &mut dyn FnMut(DocAddress, usize, String)| -> Result<()> {
+        let mut of = of.into_iter().map(|(a, i)| Ok((owners.place(s.segment_reader(a.segment_ord), a.doc_id, a)?, i))).collect::<Result<Vec<_>>>()?;
+        of.sort_unstable();
+        for of in of.chunk_by(|a, b| a.0 == b.0) {
+            let a = of[0].0 .1;
+            let store = s.store_reader(a.segment_ord);
+            let stored = Stored::read(store, a.doc_id)?;
+            let d = Parts::of(fs, &stored)?;
+            read.insert(a);
+            for &(_, i) in of {
+                see(a, i, owners.start(s.segment_reader(a.segment_ord), a.doc_id, &d, wanted[i].which, n)?);
+            }
         }
         Ok(())
     };
-    read(first.iter().flatten().copied().collect(), &mut docs)?;
     let mut texts: Vec<String> = vec![String::new(); wanted.len()];
     let mut again = tied.clone(); // to look at every live copy
-    // The live spans as they are asked for, then the packed ones by pack and row: each frame is unpacked once.
-    let mut order: Vec<((Option<(u64, u64)>, usize), usize)> = Vec::with_capacity(wanted.len());
-    for (i, at) in first.iter().enumerate() {
-        let place = at.first().map(|a| owners.place(s.segment_reader(a.segment_ord), a.doc_id, i)).transpose()?;
-        order.push((place.unwrap_or((None, i)), i));
-    }
-    order.sort_unstable();
-    for (i, w, at) in order.into_iter().map(|(_, i)| (i, &wanted[i], &first[i])) {
-        let Some(a) = at.first() else {
-            again[i] |= matches!(w.of, Of::Starts(_));
-            continue;
-        };
-        let text = owners.start(s.segment_reader(a.segment_ord), a.doc_id, &docs[a], w.which, n)?;
-        match w.of {
-            Of::Starts(kept) if !text.starts_with(kept) => {
-                testing::copy_tie(1);
-                again[i] = true;
-            }
-            _ => texts[i] = text,
+    let mut at: Vec<(DocAddress, usize)> = Vec::with_capacity(wanted.len());
+    for (i, (w, copies)) in wanted.iter().zip(&first).enumerate() {
+        match copies.first() {
+            Some(a) => at.push((*a, i)),
+            None => again[i] |= matches!(w.of, Of::Starts(_)),
         }
     }
+    starts(&mut owners, at, &mut |_, i, text| match wanted[i].of {
+        Of::Starts(kept) if !text.starts_with(kept) => {
+            testing::copy_tie(1);
+            again[i] = true;
+        }
+        _ => texts[i] = text,
+    })?;
     if again.iter().any(|x| *x) {
         let every = find_copies(s, fs, wanted, &again, true)?;
-        read(every.iter().flatten().copied().collect(), &mut docs)?;
+        // Of a summary that keeps the start of its text: the copies whose text starts so, with their first characters.
+        let mut fit: HashMap<usize, Vec<(DocAddress, String)>> = HashMap::new();
+        let of_kept = |i: &usize| matches!(wanted[*i].of, Of::Starts(_));
+        let at = (0..wanted.len()).filter(|i| again[*i]).filter(of_kept).flat_map(|i| every[i].iter().map(move |a| (*a, i))).collect();
+        starts(&mut owners, at, &mut |a, i, text| {
+            if matches!(wanted[i].of, Of::Starts(kept) if text.starts_with(kept)) {
+                fit.entry(i).or_default().push((a, text));
+            }
+        })?;
         for (i, w) in wanted.iter().enumerate().filter(|(i, _)| again[*i]) {
             texts[i] = match w.of {
-                Of::Starts(kept) => {
-                    // The copies whose text starts with the kept preview, each whole: the copy order sees whole texts.
-                    let mut fit: Vec<(TantivyDocument, DocAddress)> = Vec::new();
-                    for a in &every[i] {
-                        if owners.start(s.segment_reader(a.segment_ord), a.doc_id, &docs[a], w.which, n)?.starts_with(kept) {
-                            fit.push((owners.whole(s.segment_reader(a.segment_ord), a.doc_id, docs[a].clone())?, *a));
-                        }
-                    }
-                    if fit.is_empty() {
+                Of::Starts(_) => {
+                    let Some(mut fit) = fit.remove(&i) else {
                         let what = format!("trace {:?}: no live copy of span {:?} has a text that starts with the preview that the summary keeps", w.trace_id, w.span_id);
                         return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, what)));
-                    }
-                    let whole: Vec<TantivyDocument> = fit.iter().map(|f| f.0.clone()).collect();
-                    let best = fit[least_copy(fs, &whole)?].1;
-                    owners.start(s.segment_reader(best.segment_ord), best.doc_id, &docs[&best], w.which, n)?
+                    };
+                    // The copy order sees whole texts.
+                    let exact = fit.iter().map(|(a, _)| owners.exact(s, *a)).collect::<Result<Vec<_>>>()?;
+                    fit.swap_remove(least_copy(&exact)?).1
                 }
                 Of::Tied { tie, .. } => {
                     let mut best: Option<[String; 2]> = tie.best.clone();
                     for a in &every[i] {
-                        let fact = stored_fact(fs, &owners.whole(s.segment_reader(a.segment_ord), a.doc_id, docs[a].clone())?)?;
+                        tied_read.insert(*a);
+                        let fact = SpanFact::of(&owners.exact(s, *a)?);
                         if let (true, Some(k)) = (fact_cmp(&fact, &tie.fact).is_eq(), kept_texts(&fact)) {
                             if best.as_ref().is_none_or(|b| k < [b[0].as_str(), b[1].as_str()]) {
                                 best = Some(k.map(str::to_string));
@@ -2612,7 +2579,7 @@ pub(crate) fn stored_texts(s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: 
             };
         }
     }
-    Ok((texts, docs.len() as u64))
+    Ok((texts, read.union(&tied_read).count() as u64))
 }
 
 /// An index with fewer documents than this is searched on one thread.
@@ -3108,14 +3075,11 @@ impl TopByTime {
             for run in hits.chunk_by_mut(|a, b| (a.time, &a.id, &a.id2) == (b.time, &b.id, &b.id2)).filter(|r| r.len() > 1) {
                 if self.time_field == f::STARTED_AT {
                     // The copy order sees the whole texts of the copies (owners.rs).
-                    let mut texts = Texts::new(*fs, Cow::Borrowed(s.segment_readers()), CALL_CACHE, counts.clone(), packs.clone()).with_frames(std::mem::replace(frames, Frames::new(0)));
-                    let docs = run
-                        .iter()
-                        .map(|h| texts.whole(s.segment_reader(h.addr.segment_ord), h.addr.doc_id, s.doc::<TantivyDocument>(h.addr)?))
-                        .collect::<Result<Vec<_>>>()?;
+                    let mut texts = Texts::new(*fs, Owners::Commit(s), CALL_CACHE, counts.clone(), packs.clone()).with_frames(std::mem::replace(frames, Frames::new(0)));
+                    let exact = run.iter().map(|h| texts.exact(s, h.addr)).collect::<Result<Vec<_>>>()?;
                     *frames = texts.into_frames();
                     let was: Vec<Hit> = run.to_vec();
-                    for (slot, i) in run.iter_mut().zip(order_copies(fs, &docs)?) {
+                    for (slot, i) in run.iter_mut().zip(order_copies(&exact)?) {
                         *slot = was[i].clone();
                     }
                 } else {

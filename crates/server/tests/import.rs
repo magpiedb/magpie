@@ -309,7 +309,7 @@ fn a_bulk_load_gives_the_same_store() {
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     let mut made = Vec::new();
     for groups in [false, true] {
-        BULK.set(groups.then_some(BulkLimits { workers: 4, text_bytes: 24 << 10, held_bytes: 1 << 20, heap_bytes: 16 << 20, start_bytes: 4 << 10, commit_text: 200 << 10, commit_facts: 1 << 30, commit_log: 1 << 30, max_wait_ms: 10_000, slow_ms: 2, fail_group: 0 }));
+        BULK.set(groups.then_some(BulkLimits { workers: 4, text_bytes: 24 << 10, held_bytes: 1 << 20, heap_bytes: 16 << 20, start_bytes: 4 << 10, commit_text: 200 << 10, commit_facts: 1 << 30, pieces_bytes: 0, commit_log: 1 << 30, max_wait_ms: 10_000, slow_ms: 2, fail_group: 0 }));
         let opts = Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(0), ..Options::default() };
         let store = Store::open(work.join(format!("{groups}")), opts).unwrap();
         BULK.set(None);
@@ -397,6 +397,14 @@ fn bad_lines_are_skipped_counted_and_named() {
     let report = import::import(&store, vec![input("one", good("a")), input("two", format!("{}\n{many}", good("b")))], &import::Options::new(Format::Magpie, 1 << 20, work.join("tmp")), &mut |_| {}).unwrap();
     assert_eq!((report.files, report.spans, report.skipped_lines, report.first_problems.len()), (2, 2, 25, 10));
     assert_eq!((report.first_problems[0].file.as_str(), report.first_problems[0].line), ("two", 2));
+
+    // A score whose key is too long for the index is skipped alone, and named.
+    let score = |name: String| json!({"traceId": "long-key", "name": name, "value": 1.0, "at": T0}).to_string();
+    let report = run(&store, &work, Format::Magpie, [score("n".repeat(65_531)), score("fits".into())].join("\n")).unwrap();
+    assert_eq!((report.scores, report.refused, report.first_problems.len()), (1, 1, 1), "{report:?}");
+    let p = &report.first_problems[0];
+    assert!(p.line == 1 && p.reason.contains("longer than 65530 bytes together") && !p.reason.contains("nnnn"), "{p:?}");
+    assert_eq!(store.get_scores("long-key").unwrap().len(), 1);
 
     // An empty file, and a file with only scores.
     let before = store.span_count();

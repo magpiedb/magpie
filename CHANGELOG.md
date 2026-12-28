@@ -2,6 +2,20 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
+## Unreleased
+
+- **Reading one span, a diff or a page of an agent does far less work.** 100 single spans need 60 times fewer instructions, 20 whole traces half: [F205](docs/FINDINGS.md).
+- **A read-only server on S3 asks the bucket about half as often** for a trace or a span that is not in its cache: [F205](docs/FINDINGS.md).
+- **An open store with no data takes about 2 MB of memory**, not 7. A server with many tenants gets the most of it: [F222](docs/FINDINGS.md).
+- **A store with no traffic gives its memory back.** After 15 minutes with no write, a store of 500,000 spans takes 74 MB, before 530 MB. The next write to an old trace first reads what it needs of that trace from the index, once: [F224](docs/FINDINGS.md).
+- **A small commit does a quarter less work.** A commit of one span needs 46 million instructions, before 63 million: [F223](docs/FINDINGS.md).
+- **A small commit to a large store opens only what is new.** With 753 finished parts of a store it opened 769 of them again after each commit, and now 3: [F225](docs/FINDINGS.md).
+- **The first text search of a server that reads from S3 makes fewer requests.** A count with an empty cache made 3 to 6 requests in a small test store, before 9 to 17: [F220](docs/FINDINGS.md).
+
+### Fixed
+
+- **A score with a key over 65,530 bytes is refused.** The key is its ids, name, source, author and eval id, with 3 or 6 bytes between them. Before, the same score written again was stored next to the first. A store that has one still opens.
+
 ## 0.4.0 (2026-12-27)
 
 Repeated text is stored once, by default, so a store of agent traces is much smaller. The store format is the same, so there is no upgrade step.

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
 use tantivy::query::{BooleanQuery, EnableScoring, Query, TermQuery, TermSetQuery, Weight};
 use tantivy::schema::{Field, IndexRecordOption};
-use tantivy::store::{Compressor, ZstdCompressor};
+use tantivy::store::{Compressor, SharedBlocks, ZstdCompressor};
 use tantivy::schema::Value;
 use tantivy::directory::{Directory, RamDirectory, WatchCallback, WatchHandle};
 use tantivy::index::{IndexMeta, SegmentComponent, SegmentId};
@@ -1367,12 +1367,15 @@ pub mod testing {
         /// A store with pieces that this thread opens cuts every text of 256 bytes or more, by its content alone, and not
         /// only those that repeat (`seen.rs`): for a test of what comes after the cut.
         pub static CUT_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// `write` and `upsert` of this thread take a trace id or a span id over `span::MAX_ID` bytes, as the builds before
-        /// the rule did: for a test of a store that has such ids.
+        /// `write` and `upsert` of this thread take a trace id or a span id over `span::MAX_ID` bytes, and `write_scores` a
+        /// score with such a key, as the builds before the rule did: for a test of a store that has them.
         pub static OLD_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A store that this thread opens pushes the tables of its cached traces out after every so many batches, as one
         /// with no room does (`Writer::evict_for_room`, D677). 0: never. `PUSHED_OUT` counts the tables.
         pub static PUSH_OUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The minute of `Writer::rest` in ms, for a store that this thread opens. 0: `REST_MINUTE_MS`, which is of the
+        /// whole process.
+        pub static REST_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     pub static PUSHED_OUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// The size of the blocks of a log record can be set: `RECORD_BLOCK` and MAGPIE_TESTING_RECORD_BLOCK work. Only in
@@ -1964,8 +1967,12 @@ pub mod testing {
         /// The byte limit of the cache of pieces of every resolver of owners made on this thread (the reads of a test;
         /// not the writer's rebuild, which runs on the writer thread). None: the limits of the design (owners.rs).
         pub static OWNER_CACHE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-        /// The pieces that `get_trace` kept for other documents of the trace, in all its calls on this thread (D611).
-        pub static TRACE_KEPT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The spans that `get_trace` put together only after it read every document of the trace (an owner comes after
+        /// its user), in all its calls on this thread.
+        pub static TRACE_WAITED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The places of texts that the resolver of owners looked at while it read owners (owners.rs `read_owner`): one for
+        /// each piece that a pointer names, not the whole text again for each owner.
+        pub static OWNER_PLACES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     pub(crate) fn doc_read(seg: u32, doc: u32) {
         DOC_READS.with_borrow_mut(|r| {
@@ -2014,6 +2021,11 @@ pub mod testing {
     ];
     /// The minute of `Writer::rest`, in ms (D680).
     pub static REST_MINUTE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+    /// How many traces and rows of the saved sums the writer of this store holds in its cache, as of its last commit or
+    /// rest. 0 after a rest with every write in a commit.
+    pub fn cached(store: &super::Store) -> u64 {
+        store.front.as_ref().expect("a writer store").shared.cached.load(std::sync::atomic::Ordering::Relaxed)
+    }
     /// The bytes that a writer store holds to know which texts repeat (`src/seen.rs`).
     pub fn seen_bytes(store: &super::Store) -> usize {
         store.seen.as_ref().map_or(0, |s| s.bytes())
@@ -2028,9 +2040,10 @@ pub mod testing {
         store.accounts.as_ref().map_or([0; 11], |b| std::array::from_fn(|i| b.w().notes()[i]))
     }
     /// The texts with a pointer by who made their words (`plan::budget`): the writer thread before the table changed, the
-    /// writer thread later in a load, a thread next to it, and with no room (0 in a correct build).
-    pub fn words_made(store: &super::Store) -> [u64; 4] {
-        store.accounts.as_ref().map_or([0; 4], |b| std::array::from_fn(|i| b.w().notes()[crate::plan::budget::WORDS_NOW + i]))
+    /// writer thread later in a load, a thread next to it, and with no room (0 in a correct build). And the most documents
+    /// that waited at once (1: none waited for another one).
+    pub fn words_made(store: &super::Store) -> [u64; 5] {
+        store.accounts.as_ref().map_or([0; 5], |b| std::array::from_fn(|i| b.w().notes()[crate::plan::budget::WORDS_NOW + i]))
     }
     /// Gate 6 (the ledger of the window, rule G6-BUDGET; the design of gate 6, 2.6 (a) and (c)): the three byte
     /// budgets of one store as JSON, read when it is called. W and its two sublimits (`words`, `reload`; null for a
@@ -2541,12 +2554,12 @@ struct Item {
     at_least: u64,
 }
 
-/// The documents of a batch whose texts wait for the rest of their plans, in the order of the writes. With no load it is one:
-/// `Writer::finish_texts` comes after each span.
+/// The documents of a batch that wait, in the order of the writes: from the first one whose words are made later on. With
+/// none (no load, or pieces off) it is one: `Writer::finish_texts` comes after each span.
 struct Waiting {
     docs: Vec<WaitingDoc>,
     room: crate::plan::Room,
-    /// Of the documents of the batch that the group has: their text and the memory they hold.
+    /// Of the documents of the batch that the group has: their text, as it was sent, and the memory they hold.
     text: usize,
     held: usize,
 }
@@ -2658,6 +2671,8 @@ struct Shared {
     loading: AtomicBool,
     /// `testing::joining`.
     joining: AtomicBool,
+    /// `testing::cached`.
+    cached: std::sync::atomic::AtomicU64,
 }
 
 use crate::space::{COMMIT_ROOM, MERGE_ROOM};
@@ -2832,6 +2847,8 @@ struct Writer {
     purse: crate::load::Purse,
     /// `testing::PUSH_OUT`.
     push_out: u64,
+    /// `testing::REST_MS`.
+    rest_ms: u64,
     /// `testing::piece_counts`.
     planned: Arc<[std::sync::atomic::AtomicU64; 32]>,
 }
@@ -3349,7 +3366,8 @@ impl Writer {
                         testing::REBUILD_DONE[5].fetch_add(1, Relaxed);
                     } else {
                         waiting.docs.push(WaitingDoc { item: k, trace: num, doc, text: text as usize, held, plans, cuts });
-                        if !self.bulk.on() {
+                        // Nothing waits for its words (no load, no pointer so far, pieces off): the group gets it now.
+                        if !waiting.room.taken() {
                             self.finish_texts(&mut waiting)?;
                         }
                     }
@@ -3400,6 +3418,7 @@ impl Writer {
     /// Makes the documents that wait, in the order of the writes, and gives them to the index. First the rests of their plans:
     /// in a load side by side (`plan::finish_all`).
     fn finish_texts(&mut self, waiting: &mut Waiting) -> Result<()> {
+        self.batch_words.budget().w().note_max(crate::plan::budget::MOST_WAITING, waiting.docs.len() as u64);
         let later = |x: &WaitingDoc, w: usize| x.plans[w].as_ref().is_some_and(|p| p.todo.is_some());
         let rests: Vec<(usize, usize)> = waiting.docs.iter().enumerate().flat_map(|(i, x)| (0..2).filter(move |w| later(x, *w)).map(move |w| (i, w))).collect();
         if !rests.is_empty() {
@@ -3427,7 +3446,7 @@ impl Writer {
                 }
             }
         }
-        for WaitingDoc { item, trace, mut doc, mut text, mut held, plans, .. } in waiting.docs.drain(..) {
+        for WaitingDoc { item, trace, mut doc, text, mut held, plans, .. } in waiting.docs.drain(..) {
             let texts: [Option<(&str, Option<&Planned>)>; 2] = std::array::from_fn(|w| self.batch_texts[item][w].as_deref().map(|t| (t, plans[w].as_ref())));
             // The document is made in its own phase (a mark for the tests' allocator, F69): it goes to
             // Tantivy's queue, and its bytes are not the pieces'.
@@ -3436,10 +3455,8 @@ impl Writer {
                 // The texts are in the batch (the queue counts them until it is done), and the document is
                 // a copy of a part of them: its room in the load comes before it.
                 let room = self.bulk.room(&self.index, self.fields.texts_room(&doc, &texts))?;
-                // What the group gets: less text and other bytes than the span has.
-                text -= texts.iter().flatten().filter_map(|(t, plan)| plan.map(|p| t.len() - p.own_bytes(t.len()))).sum::<usize>();
                 doc = self.fields.put_texts(doc, texts, room);
-                held = doc.held_bytes();
+                held = doc.held_bytes(); // (`text` stays the text that was sent: bulk.rs, "Pieces")
             }
             doc.add_u64(self.fields.trace_num, trace);
             drop(_docs);
@@ -3778,9 +3795,8 @@ impl Writer {
         if own.concat().is_empty() || !self.pointed(&s, &own.concat(), replaced, &mut stays)? {
             return Ok(Stored::Other);
         }
-        let mut texts = crate::owners::Texts::new(self.fields, std::borrow::Cow::Borrowed(s.segment_readers()), crate::owners::CALL_CACHE, self.view.owner_counts.clone(), packs);
-        let old = self.fields.from_doc(&texts.whole(seg, a.doc_id, s.doc(a)?)?)?;
-        let new = self.fields.from_doc(doc)?;
+        let old = crate::owners::Texts::new(self.fields, crate::owners::Owners::Commit(&s), crate::owners::CALL_CACHE, self.view.owner_counts.clone(), packs).exact(&s, a)?;
+        let new = crate::stored::Parts::of(&self.fields, doc)?.exact_span([None, None])?;
         if same_span(&old, &new) {
             return Ok(Stored::Same);
         }
@@ -3864,7 +3880,7 @@ impl Writer {
         // The last commit: one searcher, held for the whole rebuild. A text with a pointer is put together from its
         // owners, live in that commit (also an owner that this commit replaced, 5.2): one resolver for the rebuild.
         let (searcher, packs) = self.view.spans();
-        let mut texts = crate::owners::Texts::new(fs, std::borrow::Cow::Borrowed(searcher.segment_readers()), match testing::REBUILD_CACHE.load(Relaxed) {
+        let mut texts = crate::owners::Texts::new(fs, crate::owners::Owners::Commit(&searcher), match testing::REBUILD_CACHE.load(Relaxed) {
             0 => crate::owners::REBUILD_CACHE,
             n => n,
         }, self.view.owner_counts.clone(), packs);
@@ -3993,10 +4009,11 @@ impl Writer {
         Ok(())
     }
 
-    /// The caches may no longer match the index: read from the index again.
+    /// The caches may no longer match the index, or nobody needs them (`rest`): read from the index again.
     fn forget(&mut self) {
         self.cache = FactCache::default();
-        self.rows.clear();
+        self.rows = HashMap::new();
+        self.shared.cached.store(0, Relaxed);
     }
 
     /// `Store::drop_before` on the writer thread: every span that started before `cutoff` (a whole hour) goes, and
@@ -4450,11 +4467,11 @@ impl Writer {
         drop(committing);
         if !traces_only {
             let part = Instant::now();
-            self.reader.reload()?;
+            self.reader.reload_changed()?;
             testing::add_time(12, part);
         }
         let part = Instant::now();
-        self.treader.reload()?;
+        self.treader.reload_changed()?;
         self.known.committed(&self.treader.searcher());
         testing::add_time(13, part);
         let part = Instant::now();
@@ -4485,6 +4502,7 @@ impl Writer {
                 _ => self.rows.insert(k, t),
             };
         }
+        self.shared.cached.store((self.cache.traces.len() + self.rows.len()) as u64, Relaxed);
         testing::add_time(14, part);
         testing::add_time(1, all);
         testing::add_usage(43, false, used.0);
@@ -4553,10 +4571,14 @@ impl Writer {
         // could not end before it: a commit in the middle of a group leaves one segment more.
         let groups = self.bulk.groups() - self.groups_committed;
         let last = self.bulk.between_groups() && groups > 0;
+        // The facts and the pieces share a part of the memory, and most loads need little of it for the pieces (D739). When
+        // the pieces take more, a commit gives back what the facts have.
+        let facts = facts + self.batch_words.budget().w().reserved().min(l.pieces_bytes);
+        let commit_facts = l.commit_facts.saturating_add(l.pieces_bytes);
         reached(text, l.commit_text)
             || (self.opts.durability != Durability::None && reached(self.uncommitted_bytes, l.commit_log))
-            || facts >= l.commit_facts
-            || (last && facts + facts / groups as usize > l.commit_facts)
+            || facts >= commit_facts
+            || (last && facts + facts / groups as usize > commit_facts)
             // (By four fifths of the time: a group can take longer than those before it. On a slow machine a group takes
             // more than the last fifth, so the rule looks at the next one, not at the time that is left.)
             || (last && self.opts.commit_interval.zip(self.since).is_some_and(|(every, since)| {
@@ -4644,14 +4666,23 @@ impl Writer {
     }
 
     /// No write came for so many minutes: what the store remembers of its texts goes when other stores need the room, and
-    /// after `REST_MINUTES` in any case, then with the tables of the cached traces (D680). A store that is open and has
-    /// no traffic holds nothing for pieces; a trace that goes on loads its tables again. False: it has nothing more.
+    /// after `REST_MINUTES` in any case, then with all that is cached of the traces: their tables (D680), their facts
+    /// and the rows of the saved sums (D756). A store that is open and has no traffic holds nothing of the spans it got; the
+    /// next commit reads what it needs of a trace from the index, as after an open. With a write that is in no commit
+    /// yet only the tables go. False: it has nothing more.
     fn rest(&mut self, minutes: u32) -> bool {
         if let Some(s) = &self.seen {
             s.rest(minutes);
         }
         let last = minutes >= crate::seen::REST_MINUTES;
-        if last {
+        if last && !self.dirty {
+            // (About 450 bytes a span. The allocator of glibc keeps freed memory; not worth the call for a small store.)
+            let much = self.cache.spans >= 10_000;
+            self.forget();
+            if much {
+                crate::bulk::give_back();
+            }
+        } else if last {
             self.cache.forget_tables(|_, _| true);
         }
         !last
@@ -4676,7 +4707,7 @@ impl Writer {
         for (index, reader) in [(&self.index, &self.reader), (&self.traces, &self.treader)] {
             let now: HashSet<SegmentId> = index.index().searchable_segment_ids()?.into_iter().collect();
             if now != reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect() {
-                reader.reload()?;
+                reader.reload_changed()?;
                 self.show();
             }
         }
@@ -4710,16 +4741,22 @@ impl Writer {
         // When the merges start that waited for the end of a load (`Writer::end_load`), of this process or of the one
         // before. And when the readers follow them (`follow_merges`).
         let mut calm: Option<Instant> = None;
-        // A store that writes pieces and gets quiet: when it looks if it gives their memory back (`Writer::rest`).
-        let minute = || Duration::from_millis(testing::REST_MINUTE_MS.load(Relaxed));
+        // A store that gets quiet: when it looks if it gives its memory back (`Writer::rest`).
+        let own = self.rest_ms;
+        let minute = || Duration::from_millis(if own > 0 { own } else { testing::REST_MINUTE_MS.load(Relaxed) });
         // (From the start: the replay of the log at the open filled the memory with no `Op` message.)
-        let mut rest: Option<Instant> = self.pieces.then(|| Instant::now() + minute());
+        let mut rest = Some(Instant::now() + minute());
         loop {
             shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
             shared.loading.store(self.bulk.on(), Relaxed);
             shared.joining.store(self.join_due || self.joining, Relaxed);
             if (self.join_due || self.joining) && !self.dirty && calm.is_none() {
                 calm = Some(Instant::now() + crate::bulk::CALM);
+            }
+            // (A commit puts its traces into the cache, also one by hand long after the last write: look again.)
+            // Not with a write that is in no commit: `rest` keeps them then, and the store would look every minute for ever.
+            if !self.dirty && (!self.cache.traces.is_empty() || !self.rows.is_empty()) {
+                rest.get_or_insert_with(|| Instant::now() + minute());
             }
             // Looked at before every message too: under steady load the wait below never times out.
             if next_drop.is_some_and(|t| Instant::now() >= t) {
@@ -4763,7 +4800,7 @@ impl Writer {
                     *shared.queued.lock().unwrap() -= bytes;
                     shared.space.notify_all();
                     self.last_op = Instant::now();
-                    rest = self.pieces.then(|| self.last_op + minute());
+                    rest = Some(self.last_op + minute());
                     self.since.get_or_insert(self.last_op);
                     deadline = self.deadline(deadline);
                     // Commit now if the timer ran out (under steady load the queue is never empty, so the
@@ -4928,8 +4965,6 @@ impl Writer {
                         None => self.wal.lock().unwrap().tidy().map(|()| self.last_opstamp).inspect_err(|e| fail(&shared, e)),
                     };
                     deadline = None;
-                    // (A commit puts the tables of its traces into the cache: the quiet timer looks again.)
-                    rest = rest.or(self.pieces.then(|| Instant::now() + minute()));
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                 }
@@ -5268,17 +5303,20 @@ fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize, pack
     Ok((index, seq))
 }
 
-/// How many decompressed blocks of stored documents a reader keeps per segment: Tantivy's 100 for its 16 KB
-/// blocks, and fewer for bigger blocks, so that the blocks kept are about 4 MB at most. Without this limit a store
-/// with 1 MB blocks could keep 100 MB per segment.
-fn doc_cache_blocks(block_bytes: usize) -> usize {
-    ((4 << 20) / block_bytes.max(1)).clamp(1, 100)
-}
+/// The unpacked blocks of stored spans that a store keeps for its reads, in bytes, for all its segments together (F205).
+/// A page of the 50 newest results with previews needs up to about 20 blocks of 1 MiB, and the next page or another
+/// filter mostly the same ones. The block used longest ago goes first, but the last one stays, whatever its size; a
+/// commit takes away only the blocks of segments that are gone. (Before: 4 blocks for each segment, and none after a
+/// commit.)
+// ponytail: for each open store; one limit for the process when many open tenants need it
+pub(crate) const UNPACKED_BYTES: usize = 32 << 20;
+/// The same for the traces index, whose blocks are small (`TRACES_DOC_STORE`).
+const TRACES_UNPACKED_BYTES: usize = 8 << 20;
 
-/// The reader of one index. It reloads only when the store tells it to.
-fn reader(index: &Index) -> Result<IndexReader> {
-    let blocks = doc_cache_blocks(index.settings().docstore_blocksize);
-    Ok(index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_cache_num_blocks(blocks).try_into()?)
+/// The readers of the two indexes. They reload only when the store tells them to.
+fn readers(spans: &Index, traces: &Index) -> Result<[IndexReader; 2]> {
+    let reader = |index: &Index, bytes: usize| index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_blocks(SharedBlocks::new(bytes)).try_into();
+    Ok([reader(spans, UNPACKED_BYTES)?, reader(traces, TRACES_UNPACKED_BYTES)?])
 }
 
 /// The doc store of the traces index: blocks of 16,384 bytes and zstd level 3, whatever
@@ -5621,7 +5659,7 @@ impl Follow {
                     // The packs of this commit are opened as files before it is shown (docs/pack-design.md 7.1). A file
                     // that is not there is tried again with the newest `meta.json`, as a segment file.
                     let opened = (|| -> Result<([IndexReader; 2], Arc<crate::packs::Set>)> {
-                        let readers = [reader(&ix[0])?, reader(&ix[1])?];
+                        let readers = readers(&ix[0], &ix[1])?;
                         Ok((readers, crate::packs::Set::open(&dirs[0], &named_packs(&metas[0], &what)?, &crate::packs::Set::none())?))
                     })();
                     match opened {
@@ -6413,7 +6451,7 @@ impl Store {
             tokenizer::register(i);
         }
         let fields = Fields::new(&index.schema())?;
-        let (reader, treader) = (reader(&index)?, reader(&tindex)?);
+        let [reader, treader] = readers(&index, &tindex)?;
         // The packs that the last commit of the span index names, open as files: a lost one stops the open.
         let (packs, next_pack) = match index.load_metas()?.payload {
             Some(p) => payload_packs(&p, &path.display().to_string())?,
@@ -6511,12 +6549,13 @@ impl Store {
             // A store that makes pieces, or has some, has the writer's account W next to the groups (bulk.rs), and the
             // memory of what its texts have in common.
             let pieces = if cut || next_piece > 0 { accounts.w().limit() + if cut { SEEN_BYTES } else { 0 } } else { 0 };
+            let pieces_bytes = pieces.min(accounts.w().limit());
             let load_limits = testing::BULK.get().or_else(|| {
                 let cores = match testing::BULK_CORES.get() {
                     0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
                     n => n,
                 };
-                crate::bulk::limits(&opts, cores, pieces).map(|l| testing::BulkLimits { slow_ms: testing::BULK_SLOW_MS.get(), ..l })
+                crate::bulk::limits(&opts, cores, pieces).map(|l| testing::BulkLimits { pieces_bytes, slow_ms: testing::BULK_SLOW_MS.get(), ..l })
             });
             let mut w = Writer {
                 // In a format with packs every delete of the span index knows which segments came after it: a ready
@@ -6627,6 +6666,7 @@ impl Store {
                 seen: seen.clone(),
                 purse: crate::load::Purse::new(testing::CUT_ALL.get()),
                 push_out: testing::PUSH_OUT.get(),
+                rest_ms: testing::REST_MS.get(),
                 load_limits: {
                     let [recipe, bytes, text, fail_after] = testing::LOAD_LIMITS.get();
                     let or = |v: u64, d: u64| if v == 0 { d } else { v };
@@ -7236,13 +7276,18 @@ impl Store {
     }
 
     /// Adds scores. A score replaces the stored score with the same target (trace, span or session), name, source,
-    /// author and eval id. A batch with one invalid score is refused whole (`Score`: the rules of the types).
+    /// author and eval id. A batch with one invalid score is refused whole (`Score`: the rules of the types). These parts
+    /// have at most 65,530 bytes together, and 3 bytes between them count too, or 6 when the score has a session, an author
+    /// or an eval id: the index cannot hold a longer key.
     pub fn write_scores(&self, scores: impl IntoIterator<Item = Score>) -> Result<usize> {
         if self.front.is_none() {
             return Err(Error::ReadOnly);
         }
         // Normalized before the log record is made: the record then holds what the index holds (and no NaN).
         let mut scores: Vec<Score> = scores.into_iter().map(Score::normalized).collect::<Result<_>>()?;
+        if !testing::OLD_IDS.get() {
+            scores.iter().try_for_each(Score::check_key)?;
+        }
         // Masked before the log record too (`Options::mask`): the label and the comment.
         let masked = self.mask.as_ref().map(|m| {
             let mut tally = m.tally();
@@ -7700,11 +7745,6 @@ mod tests {
     /// capacity, and how much the memory of the process (`phys_footprint`, macOS) grows when it is built. Prints.
     /// `CACHE_LAYOUT=list` builds the plain list that the cache held before ANU-64, for the comparison. Run each in
     /// a process of its own:
-    #[test]
-    fn the_block_cache_is_bounded_in_bytes() {
-        // Tantivy's 100 blocks at the default size (no change), then about 4 MB, and never none.
-        assert_eq!([16_384, 65_536, 262_144, 1 << 20, 1 << 28, 0].map(doc_cache_blocks), [100, 64, 16, 4, 1, 100]);
-    }
 
     fn words(tag: &str, n: usize) -> String {
         (0..n).map(|i| format!("{tag}{}", (i * 7_919 + tag.len()) % 997)).collect::<Vec<_>>().join(" ")

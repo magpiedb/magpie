@@ -98,7 +98,14 @@ fn score(r: &mut Rng) -> Score {
     }
     s.source = r.chance(40).then(|| r.pick(&["human", "judge"]).to_string());
     s.author_id = r.chance(30).then(|| format!("a{}", r.below(2)));
-    s.eval_id = r.chance(30).then(|| if r.chance(10) { "E".repeat(65_531) } else { format!("e{}", r.below(2)) });
+    s.eval_id = r.chance(30).then(|| {
+        if r.chance(10) {
+            testing::OLD_IDS.set(true); // a store of an older build can have such a key
+            "E".repeat(65_531)
+        } else {
+            format!("e{}", r.below(2))
+        }
+    });
     s
 }
 
@@ -318,6 +325,7 @@ fn a_text_too_long_for_a_term_is_not_found() {
     let st = Store::open(&dir.0, opts()).unwrap();
     st.write(vec![Span::new("a", "s", "agent_run", 1)]).unwrap();
     let of = |n: usize| "E".repeat(n);
+    testing::OLD_IDS.set(true); // a store of an older build can have it: the key of both scores is too long
     for n in [65_530, 65_531] {
         let mut s = Score::new("a", format!("q{n}"), 0.5, 1);
         s.eval_id = Some(of(n));

@@ -9,6 +9,8 @@ pub static COUNTS: Counts = Counts {
     copied_positions: AtomicU64::new(0),
     linked_docs: AtomicU64::new(0),
     linked_bytes: AtomicU64::new(0),
+    loaded_segments: AtomicU64::new(0),
+    whole_metas: AtomicU64::new(0),
 };
 
 /// See [`COUNTS`].
@@ -21,4 +23,8 @@ pub struct Counts {
     pub linked_docs: AtomicU64,
     /// The bytes of them that were not read again.
     pub linked_bytes: AtomicU64,
+    /// Segments that an `IndexReader` opened, at its start and in its reloads.
+    pub loaded_segments: AtomicU64,
+    /// Reads of a `meta.json` that made all of it, the schema too (index_meta.rs).
+    pub whole_metas: AtomicU64,
 }

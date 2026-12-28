@@ -94,6 +94,7 @@ From Rule 1 of the root `AGENTS.md`: no claim without proof. Each line is a mist
 - ANU-149 gave each delete a second log record (its outcome, D699). 11 of the 82 S3 tests count log records and failed, a 12th panicked and ended the run before 25 more (F184). Nobody saw it: with no MinIO (`MINIO_BIN`, or `minio` on the `PATH`) and no `S3_TEST_BUCKET` they print SKIPPED, which is not a pass. Run a change of the write log against the S3 tests with MinIO before the merge (`crates/s3/AGENTS.md`, "MinIO and tests").
 - Slow tests here were slow for no use (F188): a read waited its full 10 s for a mark that never goes, a helper copied its whole input for each layer, and independent seeds ran one after the other. Before you cut what a slow test checks, look at what it waits for. `results/test-purge-2026-12-25/good-tests.tsv` names the tests with a record of a bug they caught: do not weaken one to save time.
 - Two of the CI failures that looked like flakes were real bugs of the product (a lock kept by a child process; a backup that gave up on a busy machine). Read the cause of a "flake" before you blame the test (F188).
+- A test that fails once on GitHub is not always a race. `the_words_of_a_load_are_made_side_by_side` failed on the random keys of a store (`Seen::sort`, 2026-12-28). A loop of 4,000 key sets on the cut alone gave the two numbers of the failure in 22 s. Look for `RandomState` before you look for a race.
 
 ## The launch proof campaign
 

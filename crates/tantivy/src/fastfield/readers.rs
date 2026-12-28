@@ -1,12 +1,13 @@
 use std::io;
 use std::net::Ipv6Addr;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use columnar::{
     BytesColumn, Column, ColumnType, ColumnValues, ColumnarReader, DynamicColumn,
     DynamicColumnHandle, HasAssociatedColumnType, StrColumn,
 };
 use common::ByteCount;
+use rustc_hash::FxHashMap;
 
 use crate::core::json_utils::{encode_column_name, json_path_sep_to_dot};
 use crate::directory::FileSlice;
@@ -22,12 +23,15 @@ use crate::TantivyError;
 pub struct FastFieldReaders {
     columnar: Arc<ColumnarReader>,
     schema: Schema,
+    /// Magpie: the columns that `dynamic_column_handle` looked up, by name. A look at the dictionary of the columns
+    /// walks a block of it, and a read of one document asks for a handful of columns.
+    found: Arc<RwLock<FxHashMap<String, Vec<DynamicColumnHandle>>>>,
 }
 
 impl FastFieldReaders {
     pub(crate) fn open(fast_field_file: FileSlice, schema: Schema) -> io::Result<FastFieldReaders> {
         let columnar = Arc::new(ColumnarReader::open(fast_field_file)?);
-        Ok(FastFieldReaders { columnar, schema })
+        Ok(FastFieldReaders { columnar, schema, found: Arc::default() })
     }
 
     fn resolve_field(&self, column_name: &str) -> crate::Result<Option<String>> {
@@ -222,12 +226,16 @@ impl FastFieldReaders {
         let Some(resolved_field_name) = self.resolve_field(field_name)? else {
             return Ok(None);
         };
-        let dynamic_column_handle_opt = self
-            .columnar
-            .read_columns(&resolved_field_name)?
-            .into_iter()
-            .find(|column| column.column_type() == column_type);
-        Ok(dynamic_column_handle_opt)
+        let of_type = |columns: &Vec<DynamicColumnHandle>| {
+            columns.iter().find(|column| column.column_type() == column_type).cloned()
+        };
+        if let Some(columns) = self.found.read().unwrap().get(&resolved_field_name) {
+            return Ok(of_type(columns));
+        }
+        let columns = self.columnar.read_columns(&resolved_field_name)?;
+        let handle = of_type(&columns);
+        self.found.write().unwrap().insert(resolved_field_name, columns);
+        Ok(handle)
     }
 
     /// Returns all `dynamic_column_handle` that match the given field name.
@@ -514,5 +522,68 @@ mod tests {
             .dynamic_subpath_column_handles("json.foo")
             .unwrap();
         assert_eq!(foo_subcolumns.len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod magpie_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use columnar::ColumnType;
+    use common::file_slice::{FileHandle, FileSlice};
+    use common::{HasLen, OwnedBytes};
+
+    use super::FastFieldReaders;
+    use crate::index::SegmentComponent;
+    use crate::schema::{Schema, FAST, STORED};
+    use crate::{Index, IndexWriter};
+
+    /// The bytes of a file, and how many times somebody read them.
+    #[derive(Debug)]
+    struct Counted(OwnedBytes, Arc<AtomicUsize>);
+
+    impl HasLen for Counted {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+    }
+
+    impl FileHandle for Counted {
+        fn read_bytes(&self, range: std::ops::Range<usize>) -> std::io::Result<OwnedBytes> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            Ok(self.0.slice(range))
+        }
+    }
+
+    /// Magpie: the dictionary of the columns is read once for a name, also for a name with no column, and for every
+    /// copy of the reader.
+    #[test]
+    fn a_column_is_looked_up_once() -> crate::Result<()> {
+        let mut schema = Schema::builder();
+        let number = schema.add_u64_field("number", FAST);
+        schema.add_i64_field("nobody", FAST);
+        schema.add_u64_field("slow", STORED);
+        let index = Index::create_in_ram(schema.build());
+        let mut writer: IndexWriter = index.writer_for_tests()?;
+        writer.add_document(doc!(number => 7u64))?;
+        writer.commit()?;
+        let columns = index.searchable_segments()?[0].open_read(SegmentComponent::FastFields)?;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let file = Counted(columns.read_bytes()?, reads.clone());
+        let fast = FastFieldReaders::open(FileSlice::new(Arc::new(file)), index.schema())?;
+        let look = |fast: &FastFieldReaders, name: &str, of: ColumnType| {
+            let before = reads.load(Ordering::Relaxed);
+            let found = fast.dynamic_column_handle(name, of).unwrap().is_some();
+            (found, reads.load(Ordering::Relaxed) - before)
+        };
+        assert_eq!(look(&fast, "number", ColumnType::U64), (true, 1));
+        assert_eq!(look(&fast, "number", ColumnType::U64), (true, 0));
+        assert_eq!(look(&fast.clone(), "number", ColumnType::I64), (false, 0));
+        assert_eq!(look(&fast, "nobody", ColumnType::U64), (false, 1));
+        assert_eq!(look(&fast.clone(), "nobody", ColumnType::U64), (false, 0));
+        assert_eq!(fast.u64("number")?.first(0), Some(7));
+        assert!(fast.u64("slow").is_err() && fast.u64("slow").is_err());
+        Ok(())
     }
 }

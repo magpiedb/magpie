@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::{fmt, io};
@@ -16,7 +17,7 @@ use crate::index::{Index, InvertedIndexReader, Segment, SegmentComponent, Segmen
 use crate::json_utils::json_path_sep_to_dot;
 use crate::schema::{Field, IndexRecordOption, Schema, Type};
 use crate::space_usage::{ComponentSpaceUsage, SegmentSpaceUsage};
-use crate::store::StoreReader;
+use crate::store::{SharedBlocks, StoreReader};
 use crate::termdict::TermDictionary;
 use crate::{DocId, Opstamp};
 
@@ -147,6 +148,12 @@ impl SegmentReader {
         StoreReader::open(self.store_file.clone(), cache_num_blocks)
     }
 
+    /// The reader of the stored documents that keeps its unpacked blocks in `blocks`, together with other readers
+    /// (change 12 of CHANGES-FROM-TANTIVY.md).
+    pub fn get_store_reader_shared(&self, blocks: &Arc<SharedBlocks>) -> io::Result<StoreReader> {
+        StoreReader::open_shared(self.store_file.clone(), blocks.clone(), self.segment_id())
+    }
+
     /// Open a new segment for reading.
     pub fn open(segment: &Segment) -> crate::Result<SegmentReader> {
         Self::open_with_custom_alive_set(segment, None)
@@ -265,12 +272,75 @@ impl SegmentReader {
                     field_entry.name()
                 ))
             })?;
+        self.open_inverted_index(field, record_option, postings_file, termdict_file)
+    }
 
+    /// Opens the inverted indexes of `fields` that are not open yet, for a caller that reads all of
+    /// them: the dictionaries that are neighbours in the file are read with one read, so a folder
+    /// that fetches over the network makes one request for them.
+    ///
+    /// The bytes between two dictionaries are read too, and stay in memory with them: at most 5% of
+    /// the bytes of the dictionaries read together. A dictionary with no such neighbour is left to
+    /// `inverted_index`. On a mapped file nothing is copied.
+    pub fn open_inverted_indexes(&self, fields: &[Field]) -> crate::Result<()> {
+        let mut missing: Vec<(Range<usize>, Field)> = Vec::new();
+        {
+            let open = self
+                .inv_idx_reader_cache
+                .read()
+                .expect("Lock poisoned. This should never happen");
+            for &field in fields {
+                if !open.contains_key(&field) {
+                    missing.extend(self.termdict_composite.range(field).map(|r| (r, field)));
+                }
+            }
+        }
+        missing.sort_unstable_by_key(|(range, _)| range.start);
+        missing.dedup();
+        let mut from = 0;
+        while from < missing.len() {
+            let (start, mut end) = (missing[from].0.start, missing[from].0.end);
+            let (mut wanted, mut between, mut to) = (end - start, 0, from + 1);
+            while let Some((next, _)) = missing.get(to) {
+                let gap = between + next.start.saturating_sub(end);
+                if gap * 20 > wanted + next.len() {
+                    break;
+                }
+                (wanted, between, end) = (wanted + next.len(), gap, next.end.max(end));
+                to += 1;
+            }
+            if to - from > 1 {
+                let bytes = self.termdict_composite.slice(start..end).read_bytes()?;
+                for (range, field) in &missing[from..to] {
+                    let record_option =
+                        self.schema.get_field_entry(*field).field_type().get_index_record_option();
+                    let (Some(record_option), Some(postings)) =
+                        (record_option, self.postings_composite.open_read(*field))
+                    else {
+                        continue; // `inverted_index` answers with an empty one
+                    };
+                    let dict = bytes.slice(range.start - start..range.end - start);
+                    let dict = FileSlice::new(Arc::new(dict));
+                    self.open_inverted_index(*field, record_option, postings, dict)?;
+                }
+            }
+            from = to;
+        }
+        Ok(())
+    }
+
+    fn open_inverted_index(
+        &self,
+        field: Field,
+        record_option: IndexRecordOption,
+        postings_file: FileSlice,
+        termdict_file: FileSlice,
+    ) -> crate::Result<Arc<InvertedIndexReader>> {
         let positions_file = self.positions_composite.open_read(field).ok_or_else(|| {
             let error_msg = format!(
                 "Failed to open field {:?}'s positions in the composite file. Has the schema been \
                  modified?",
-                field_entry.name()
+                self.schema.get_field_name(field)
             );
             DataCorruption::comment_only(error_msg)
         })?;

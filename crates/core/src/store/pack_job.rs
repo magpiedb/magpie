@@ -18,7 +18,6 @@
 //! A job that does not publish removes its pack file and its temporary files. Its segment is in no commit: Tantivy
 //! removes the files at the next commit, and an open removes them first (`remove_unfinished`).
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hasher;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -31,7 +30,7 @@ use tantivy::{DocAddress, SegmentMeta};
 
 use super::publish::{step, Ask, Outcome, PackStatus, Published, Ready, Watch, Watched, QUIET, WRONG};
 use super::*;
-use crate::owners::{Texts, REBUILD_CACHE};
+use crate::owners::{Owners, Texts, REBUILD_CACHE};
 use crate::pack::util::Fault;
 use crate::pack::write::{Over, Shape, SHAPE};
 use crate::pack::{check, write};
@@ -585,7 +584,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
     let mut spill = Spill { file: fs::OpenOptions::new().read(true).write(true).create_new(true).open(&spill_path)?, len: 0 };
     let segment = ctx.index.new_segment();
     let mut docs_out = SegmentWriter::for_segment(SEGMENT_HEAP, segment.clone())?;
-    let mut texts = Texts::new(fs, Cow::Borrowed(s.segment_readers()), REBUILD_CACHE, ctx.counts.clone(), set.clone());
+    let mut texts = Texts::new(fs, Owners::Commit(&s), REBUILD_CACHE, ctx.counts.clone(), set.clone());
     let mut facts = Facts::new(&fs, &s.schema());
     let mut columns: HashMap<u32, CopyColumns> = HashMap::new();
     let (wrong, mut written) = (WRONG.load(Relaxed), 0u64);
@@ -634,7 +633,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
             out.whole_text += (input.len() + output.len()) as u64;
             of_trace.push((new, Row { at, input: input.len() as u32, output: output.len() as u32, started_at: *started_at, facts: source_facts }));
         }
-        texts.keep_few_stores();
+        // (The unpacked blocks of the owners are those of the searcher, with its one limit: main, D721.)
         if let Some((over, why)) = not {
             if !over {
                 writer.drop_trace().map_err(fault)?;

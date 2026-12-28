@@ -12192,6 +12192,75 @@ On loopback it is level (215 to 199 ms, 166 to 163 ms). With one run of 2,000 tu
 
 **OPEN.** Many tenants, `pieces` under this load, days of load, query times on S3.
 
+## F205. Reading stored text: with pieces on it now costs less than it did with pieces off
+
+**Status: COUNTED** (instructions, unpacked blocks, requests). No times: other work ran on the machine. Date: 2026-12-27. Machine: the Mac of F21. Files: `results/pieces-reads-2026-12-27/`. They hold counts and hashes, no text.
+
+**In plain words.** To show a run, Magpie unpacks the box that holds it and copies the text out. It copied each text up to six times. It also threw the unpacked box away too early and unpacked it again. Now it copies once and keeps the boxes that are in use.
+
+**The causes, by counts.**
+
+- `get_trace`: each stored value was copied three times on its way to the answer, a piece of another span six times.
+- `get_span`, long previews, the light list, the diff: each call unpacked the block of its span again. With pieces on, the block of the owner was unpacked a second time, for a reader of its own.
+- A result page: a store kept 4 unpacked blocks for each segment. The 50 rows of the page of `heavy` lie in 9 blocks, so each call unpacked all 9 again.
+- A block of a store with pieces costs more to unpack: 7.4 instructions for each unpacked byte against 6.0 on `small`. So the same fault was larger with pieces on.
+- Each read looked its columns up by name in every segment, again at each call. In a profile of `dev` with pieces off that was 29% of `get_trace` and 43% of `get_span` (the example `reads` with `READS_LOOP`).
+
+**What changed.**
+
+- A stored span is read where it lies in its block, and only what the answer keeps is copied (`stored.rs`, D720).
+- `get_trace` copies a piece out of the finished text of the answer that has it.
+- All segments of a store share one limit of unpacked blocks, 32 MiB (D721). A commit takes only the blocks of segments that are gone.
+- An owner is looked for in the segment of its reader first (D722).
+- Our Tantivy looks a column up once, and reads the head of a word list only when it is asked for (D723).
+
+**Instructions of one warm call.** In brackets: the blocks that the call unpacked. Before: commit 542920d8. Every answer is the same in the four columns. The tables come from `table.py` in the folder of the results.
+
+`small`, after the load:
+
+| Read | before, off | before, on | now, off | now, on |
+|---|---|---|---|---|
+| 20 whole traces | 6.6 M | 7.6 M | 3.4 M | 4.0 M |
+| 100 single spans | 575.7 M (99) | 818.6 M (112) | 9.6 M | 12.7 M |
+| the light list of 20 traces | 196.0 M (20) | 222.0 M (20) | 48.6 M | 49.5 M |
+| a page of 20 traces for an agent | 324.3 M (40) | 476.7 M (51) | 52.5 M | 71.6 M |
+| 10 diffs of two runs | 195.9 M (20) | 316.9 M (31) | 37.8 M | 51.8 M |
+| a result page, no previews | 11.2 M | 13.0 M | 10.5 M | 11.5 M |
+| a result page, previews of 100 characters | 13.8 M | 17.5 M | 11.5 M | 10.3 M |
+| a result page, previews of 2,000 characters | 15.0 M | 118.5 M (13) | 13.3 M | 14.0 M |
+| the export of 20 traces | 126.3 M (20) | 242.5 M (31) | 122.9 M (20) | 151.0 M (20) |
+
+**On S3, with an empty cache.** `reads <data> <store> cold` counts the ranged requests by the rule of the S3 reader (blocks of 256 KB, one request for each run of missing blocks). No bucket was used.
+
+`small`, after the load:
+
+| Read | before, off | before, on | now, off | now, on |
+|---|---|---|---|---|
+| one trace | 40 (10.6 MB) | 50 (13.3 MB) | 22 (5.9 MB) | 27 (7.2 MB) |
+| one span | 43 (12.1 MB) | 58 (16.9 MB) | 25 (7.4 MB) | 30 (8.5 MB) |
+| a result page, no previews | 133 (51.6 MB) | 277 (87.3 MB) | 114 (46.7 MB) | 253 (81.0 MB) |
+| a result page, previews of 100 characters | 153 (59.5 MB) | 297 (96.5 MB) | 134 (54.5 MB) | 273 (90.2 MB) |
+| a result page, previews of 2,000 characters | 153 (59.5 MB) | 321 (102.8 MB) | 134 (54.5 MB) | 295 (95.9 MB) |
+
+- The store with pieces has 24 span segments here and the one without has 19: the two loads merged at other moments. A read of one trace asks one word list of each segment. For each segment the two stores now ask the same.
+- A result page still asks for twice as much with pieces on. That is the word search: it looks into four word lists of each segment, not two. The previews add nothing to it, long previews 22 requests.
+- The 253 requests by the kind of the file: 135 for word lists, 71 for the documents of a word, 47 for columns. With pieces off: 57, 19 and 38.
+- With blocks of 1 MiB in the S3 reader the page asks for 55 requests and not 114 (off), 117 and not 253 (on), and for 1.2 to 1.6 times the bytes. A trace gets the same number and 4 times the bytes. Not measured on Amazon S3, so the default stays (D724).
+
+**Proof.**
+
+- `tests/read_cost.rs`: the blocks that a call unpacks, each owner read once, the bytes that `get_trace` asks for. It fails on the code before.
+- `tests/cold_reads.rs`, `a_cold_read_of_one_span_asks_nothing_of_the_other_segments`: the files that a cold `get_span` reads.
+- `tests/trace_memory.rs`: `get_trace` with pieces on takes the memory of pieces off (D611 holds).
+- The planted faults of this change: `plant.py` in the folder of the results.
+
+**Limits.**
+
+- The first read of a block still costs more with pieces on: the block unpacks slower.
+- The export unpacks each block once on both sides. What is left of its difference is that.
+- One block that is larger than the limit of 32 MiB stays until the next one comes (a span of 48 MiB is one block).
+- The limit is for each open store. The memory of a server with many tenants in use was not measured.
+
 ## F208. A load with pieces left more segments than one without; now it leaves as many or fewer
 
 **Status: COUNTED, no time is a result.** Date: 2026-12-27. One laptop, 10 CPUs, busy with other work. One run for each number. Files: `results/anu72-writes/segments.jsonl`. Decisions D730, D733 to D735.
@@ -12569,3 +12638,283 @@ As the bench loads it (`-x`: after the extra load):
 **Limits.** Instructions of one warm call on one machine, not times. `errorText` is never cut: its numbers are the segments only.
 
 **Run it.** `WIDE=1 CASES="q1 rare word;common word;q8 common word, kind, from;errorText word" python3 results/pieces-on-search/table.py phrase small@-one-x small heavy`.
+
+## F216. The first load, 0.4.0 against the build with the words side by side: 13% less time on `heavy` with pieces, and nothing slower with pieces off
+
+**Status: MEASURED.** Date: 2026-12-27, 23:02 to 23:15. One laptop, on AC power, one session, 4 rounds, the two builds in turns. A = main at 970796d5 (0.4.0), B = 1f5854d3 (A with D736 and D737). Files: `results/pieces-first-load-ab/`.
+
+Seconds of a first load, median of 4, and B divided by A:
+
+| Set | Off: A | Off: B | Off: B/A | On: A | On: B | On: B/A |
+|---|---|---|---|---|---|---|
+| `heavy` | 11.14 | 11.02 | 0.99 | 16.25 | 14.11 | 0.87 |
+| `small` | 4.45 | 4.55 | 1.02 | 6.62 | 6.62 | 1.00 |
+| `real-wildchat` | 5.10 | 4.95 | 0.97 | 7.09 | 7.14 | 1.01 |
+| `real-swe-smith` | 3.77 | 3.77 | 1.00 | 5.59 | 5.50 | 0.98 |
+| `real-lmcache` | 2.46 | 2.40 | 0.97 | 3.96 | 3.86 | 0.97 |
+
+**What is still over the line.** The goal is a load with pieces that takes at most 1.2 times the time of one without. With B it takes 1.28 (`heavy`), 1.46 (`small`), 1.44 (`real-wildchat`), 1.46 (`real-swe-smith`) and 1.61 (`real-lmcache`) times.
+
+**The same in A and B.** The segments are equal in every cell, and the bytes on disk differ by less than 0.01%. Every answer was checked.
+
+**The memory.** The peak of `heavy` with pieces went from 1,125 to 1,401 MB. Without pieces it is 1,529 MB. The limit of a load is the same.
+
+**Where the memory goes, as far as counted.** More groups are in work at the same time: 5.1 to 5.6 on average in three traces, 2.8 and 4.5 in two traces of the build before (5.8 without pieces, one trace). The account of the pieces took 53 MiB more. Not measured: who holds each byte. File: `results/anu72-writes/groups-at-once.txt`.
+
+**Limits.** One laptop and one session. The three real sets are private, so a reader can run `heavy` and `small` only.
+
+**Run it.** `WTA=<checkout A> WTB=<checkout B> results/pieces-first-load-ab/ab-two.sh <out> 4 heavy small`, then `python3 results/pieces-first-load-ab/sum-two.py <out>/on`.
+
+## F217. A load of texts that repeat had three large groups in a commit, and five of eight workers had nothing to do
+
+**Status: MEASURED.** Decision D738.
+
+- The counts: 2026-12-27, one laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl`.
+- The times: 2026-12-28, 02:27 to 02:36, the same laptop with no other work and ON BATTERY, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-groups/`.
+
+**The cause.** A load commits after 710 MiB of text as it was sent (on this laptop). A group ended after 128 MiB of the text that the pieces LEFT. On `real-lmcache` little is left, so a commit had three large groups. The writer thread then waits for the last of them.
+
+**The change.** A group counts the text as it was sent, as the commit does. The other limit of a group is the memory of its documents, and that one did not change.
+
+The groups in each commit of a load, from a trace of the writer thread:
+
+| Set | Off | On, before | On, now |
+|---|---|---|---|
+| `real-lmcache` | 14, 14, 14, 2 | 3, 3, 3 | 7, 8, 7, 2 |
+| `small` | 12, 4 | 6, 7, 3 | 6, 7, 3 |
+| `heavy` | 10, 10, 10, 10, 11, 10, 3 | the same | the same |
+| `real-swe-smith` | 11, 4 | 8, 3 | 8, 3 |
+| `real-wildchat` | 12 | 8, 3 | 8, 3 |
+
+What it costs on `real-lmcache`: 24 segments and not 9 (44 without pieces), 0.9% more bytes on disk, and 1.6% more instructions. The peak of the memory went down. The other sets keep their segments and their bytes.
+
+**The times on `real-lmcache` with pieces**, median of 3:
+
+| | Before (1f5854d3) | Now (dd6acd3e) |
+|---|---|---|
+| first load | 3.77 s | 3.42 s |
+| the same, divided by a load without pieces | 1.68 | 1.54 |
+| peak of the memory | 719 MB | 622 MB |
+| open | 2.6 ms | 4.3 ms |
+| slowest query (Q4) | 0.51 ms | 0.50 ms |
+| Q2, the newest spans | 0.26 ms | 0.28 ms |
+| slowest first run of a query (Q1) | 5.7 ms | 18.9 ms |
+
+**The other sets.** With pieces a load of the other four takes 1.01 times as long as before. Without pieces all five take 0.99 to 1.01 times as long. The segments are equal in each of these cells, and every answer was checked.
+
+**Still over the goal of 1.2.** With pieces a load takes 1.22 (`heavy`), 1.44 (`small`), 1.56 (`real-wildchat`), 1.47 (`real-swe-smith`) and 1.54 (`real-lmcache`) times as long as without.
+
+**Limits.** The laptop was on battery, so compare only the two builds of this session (F21). The first run of a query has one value for each round, from 1.8 to 23.7 ms for Q1 now.
+
+**What stays.** `small` and `real-wildchat` have one commit more with pieces than without: F218.
+
+**Test.** `a_load_with_pieces_starts_and_ends_its_groups_where_a_load_without_them_does` counts the groups: 61 without pieces and 1 with them before the change, now the same.
+
+## F218. A load with pieces committed once more on two sets, for memory that its pieces did not use
+
+**Status: MEASURED.** Decision D739.
+
+- The counts: 2026-12-27, one laptop, 10 CPUs, with other work, one run for each number. File: `results/anu72-writes/load-groups.jsonl` (the rows with D739; in two of them the build cut the texts next to the log record too, D750).
+- The times: 2026-12-28, 11:00 to 11:10, the same laptop on AC power, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-facts/`.
+
+**The cause.** A load commits when the facts of its spans fill their part of the memory. With pieces that part was 320 MiB and not 512, because the most that the pieces may ever hold (128 MiB) came off it. The pieces of `small` held at most 26 MiB, those of `real-wildchat` 7.
+
+**The change.** The facts and the pieces share one part of the memory. A commit comes when the two together fill it. The limit of a load is the same.
+
+The groups in each commit of a load:
+
+| Set | Off | On, before | On, now |
+|---|---|---|---|
+| `small` | 12, 4 | 6, 7, 3 | 9, 7 |
+| `real-wildchat` | 12 | 8, 3 | 11 |
+
+The other three sets commit for their text, and their commits are the same as before. The segments of the two sets did not change, and their bytes changed by less than 0.1%.
+
+**The memory.** The peaks of two runs, in MiB: 1,363 and 1,631 on `small`, 1,599 and 1,826 on `real-wildchat`. The build before had 1,228 to 1,554 and 1,456 to 1,822. Without pieces it is 1,753 and 1,958. Two runs of one build differ this much, because the laptop had other work.
+
+**The instructions** are the same within 0.7%.
+
+**The times with pieces**, median of 3. Before is dd6acd3e, now is 45dfd630:
+
+| Set | Load, before | Load, now | Peak memory, before | Peak memory, now |
+|---|---|---|---|---|
+| `small` | 6.70 s | 6.31 s | 1,559 MB | 1,717 MB |
+| `real-wildchat` | 6.96 s | 6.37 s | 1,567 MB | 1,820 MB |
+| `heavy` | 13.20 s | 13.09 s | 1,416 MB | 1,399 MB |
+| `real-swe-smith` | 5.60 s | 5.74 s | 1,006 MB | 941 MB |
+| `real-lmcache` | 3.48 s | 3.55 s | 657 MB | 640 MB |
+
+**The peak goes up on the two sets** that now commit less often, because more facts wait for a commit: at most 407 MiB and not 303 on `small`, 405 and not 314 on `real-wildchat`. It stays under the peak without pieces: 1,792 MB (`small`) and 2,216 MB (`real-wildchat`).
+
+**Without pieces** D739 changes nothing: `pieces_bytes` is 0, so the rule of a commit is the old one. The loads took 0.97 to 1.04 times as long, and the peaks were 0.97 to 1.07 times as high. That is the noise of 3 rounds: on `real-wildchat` dd6acd3e alone had 2,079 MB here and 2,157 MB in the session of F217.
+
+**Still over the goal of 1.2.** With pieces a load takes 1.21 (`heavy`), 1.31 (`small`), 1.43 (`real-wildchat`), 1.44 (`real-swe-smith`) and 1.52 (`real-lmcache`) times as long as without.
+
+**Limits.** The laptop had started 16 minutes before, and a scan of the system used about half a CPU for a part of the run.
+
+**Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.
+
+## F220. The first text count of an S3 reader read each word list with up to three requests; now it makes one or two for a segment
+
+**Status: MEASURED (counts, not times).** Date: 2026-12-27. Decision D755. Files: `results/s3-term-requests-2026-12-27/`. A bucket in memory, 3 segments, made-up text, blocks of 256 KB, an empty cache.
+
+**Where the requests came from.** A `.term` file holds the word lists of all fields. Opening one list read its end, then its start, then the rest: three requests. A text count opens two lists for a segment, and with `pieces` up to seven, each by itself.
+
+**The change.**
+
+- A word list is opened with one read. All of its bytes were always read.
+- The lists that a text search needs in a segment are read together. Two lists are joined while the bytes between them are at most 5% of the lists.
+
+Requests, blocks and KB of the first count, the open of the store not counted:
+
+| Question | `pieces` | Before | Now |
+|---|---|---|---|
+| A word | off | 9, 18, 4,608 | 3, 18, 4,608 |
+| A word | on | 14, 23, 5,888 | 3, 23, 5,888 |
+| A phrase | off | 12, 21, 5,376 | 6, 21, 5,376 |
+| A phrase | on | 17, 23, 5,888 | 3, 23, 5,888 |
+| `contains` | off | 9, 18, 4,608 | 3, 18, 4,608 |
+| `contains` | on | 17, 23, 5,888 | 3, 23, 5,888 |
+| A word, 400 words in `attributes` | off | 12, 21, 5,376 | 3, 21, 5,376 |
+| A word, 400 words in `attributes` | on | 15, 27, 6,912 | 6, 27, 6,912 |
+
+**What stays the same.** Every answer. A second count makes no request. The cache folder keeps its limit. A question with only a trace id makes the requests it made before.
+
+**A cache smaller than one list** (64 KB, blocks of 8 KB): a word with `pieces` takes 15 requests, before 48. The joined bytes go to the lists directly, never back through the cache.
+
+**Together with F205**, which came to `main` later (counted at 7ae46882, files `after-f205*.txt`):
+
+- Every count of the table is the same.
+- With blocks of 8 KB there are fewer requests: a list that is opened no longer reads the start of its part of the `.idx` file. The word with the small cache takes 6 requests, not 15.
+- No question makes more requests or reads more bytes than before the change.
+
+**Limits.**
+
+- The bytes with `pieces` are still more than without: 28% here. Its extra word lists are read whole. Only another file format could change that.
+- Without F205, a `contains` of several pieces that finds no word reads up to 1.9% more bytes with `pieces` than before (blocks of 8 KB).
+- The list of `attributes` lies between the lists of the texts and those of the pointers. When it is large, a segment takes two requests.
+- One larger read holds its blocks and the joined bytes in memory together until the lists are open. How much on a large store: not measured.
+- Not run on a real bucket, nor on a large store.
+- The table is of the change on `main` at 07c4f4e. The state before the change was not counted again with F205.
+
+## F222. An open store with no write held 5.2 MB, most of it for two empty queues; now 0.9 MB
+
+**Status: MEASURED** (memory and counts; no times). Date: 2026-12-28. Main before and after the change (#97): ba21f343 and d077bf54.
+
+**The cause.** An open store has two index writers. Each has a queue of 10,000 places, and the whole queue is made when the store opens. A place had room for four documents, 248 bytes. The store sends one document at a time.
+
+**The change.** A place holds a pointer, 32 bytes (change 15 of our Tantivy). The queue still has 10,000 places, so a caller waits at the same document as before.
+
+100 open stores with no write, for each store, the middle of 3 runs (lowest to highest), on Linux:
+
+| | Before | Now |
+|---|---|---|
+| held by the program, with pieces and without | 5.25 MB | 0.93 MB |
+| memory of the system, with pieces | 5.96 MB (5.73 to 6.02) | 1.62 MB (1.57 to 1.89) |
+| memory of the system, without | 6.06 MB (5.85 to 6.23) | 1.62 MB (1.51 to 1.82) |
+
+**The work is the same.** A commit of one span takes 63.0 million instructions before and 63.1 now. A load takes 518,083 for each span before and 517,957 now.
+
+**The same on a Mac**, with the harness of F25: memory of the process for each open store, the middle of 3 runs, with pieces. "Main" is 0bd5615a, with the changes of F223 and F224 too.
+
+| | 0.4.0, 10 stores | Main, 10 stores | 0.4.0, 100 stores | Main, 100 stores |
+|---|---|---|---|---|
+| after the open, no write | 7.2 MB | 1.9 MB | 5.9 MB | 1.3 MB |
+| after the first write and commit of each | 17.2 MB | 10.1 MB | 10.5 MB | 3.6 MB |
+| after the second | 24.1 MB | 14.5 MB | 8.3 MB | 2.4 MB |
+
+The first of 10 stores gets 10,000 spans, the tenth 1,000; of 100 stores the last ones get 100. Without pieces the numbers are near these. Every run is in `results/compute-2026-12-27/writer-queue-memory/tenants-memory.json`. Command: `magpie-tenants many --tenants 100 --pieces`.
+
+**Test.** `an_open_store_with_no_write_holds_little` (`tests/tenant_memory.rs`).
+
+**Limits.** Made-up spans. No write log in the runs on Linux. Not measured: a server with real traffic.
+
+**Run it.** The head of `results/compute-2026-12-27/measure.rs`, then `run.py writer-queue-memory <before> <after>` next to it. Raw lines: `results/compute-2026-12-27/writer-queue-memory/measure-main.txt`.
+
+## F223. A commit of one span made the schema ten times and filled two tables of 4 MB; now it takes 26% fewer instructions
+
+**Status: MEASURED** (counts; no times). Date: 2026-12-28. Three states of main: d077bf54, e3052884 (with #98) and 98b3926d (with #99 too).
+
+**The first cause.** `meta.json` lists the segments of an index, and it holds the whole schema too. A commit made the schema from it 10 times, only to look at the segments. Now it reads the segments alone (change 16 of our Tantivy).
+
+**The second cause.** Each new segment has a table of its terms. It had 512K places from the start, 4 MB, and a commit makes one for each of the two indexes. Now it starts with 4,096 places, 32 KB, and grows (change 17).
+
+For each commit of one span in a small store, on Linux:
+
+| | Before | With #98 | With #99 too |
+|---|---|---|---|
+| instructions | 63.0 million | 53.9 million | 46.4 million |
+| bytes asked for | 60.1 MB | 58.7 MB | 50.4 MB |
+| calls of the merge rule | 8.6 | 4.3 | 4.3 |
+| whole reads of `meta.json` | 10 | 0 | 0 |
+
+With 8 finished segments, #98 alone takes a commit from 72.7 to 63.5 million instructions.
+
+**Against release 0.4.0:** 62.9 million instructions for a commit of one span, and 46.4 on main (0bd5615a). With 71 finished segments: 156.8 and 138.1. File: `results/compute-2026-12-27/against-0.4.0.txt`.
+
+**A large load is the same.** It has 518,260 instructions for each span before #99 and 518,699 with it, and ends in the same 2 segments. The table still counts as 4 MB when the writer asks if a segment is full, so each segment ends at the same document.
+
+**Tests.** `a_small_commit_never_makes_the_schema_again` (`tests/commit_metas.rs`), `a_commit_of_one_span_makes_no_large_table` (`tests/write_memory.rs`), `a_load_ends_its_segments_where_tantivy_ends_them` (our Tantivy).
+
+**Limits.** Made-up spans and no write log, so the flush of the disk is not in the counts. The time of a commit was not measured on a quiet machine.
+
+**Run it.** As F222, with the topics `meta-json-parsed-once` and `term-table-start-small`. Raw lines: `measure-main.txt` in the folder of each topic. The 10 reads are a count of the test on the code before #98 (`meta-json-parsed-once/README.md`).
+
+## F224. A store of 500,000 spans with no traffic kept 517 MB until it closed; now it holds 79 MB after 15 minutes with no write
+
+**Status: MEASURED** (memory and counts; no times). Date: 2026-12-28. Main before and after the change (#101, D756): 98b3926d and 0bd5615a.
+
+**The cause.** A store keeps facts of the spans of its traces, up to 500,000 spans, so that the next commit need not read them from the index. A store with no traffic kept them until it closed.
+
+**The change.** After 15 minutes with no write they go, when each write is in a commit. The store then gives the free memory back to the system.
+
+One store after a quiet time, the middle of 3 runs (lowest to highest), on Linux:
+
+| Memory of the system | Before | Now |
+|---|---|---|
+| 500,000 spans, with pieces | 516.9 MB (512.4 to 519.9) | 78.5 MB (78.1 to 78.6) |
+| 500,000 spans, without | 481.1 MB (480.0 to 483.9) | 83.0 MB (81.9 to 83.1) |
+| 100,000 spans, with pieces | 125.0 MB (123.4 to 125.2) | 33.5 MB (33.0 to 33.7) |
+
+The program itself holds 1.2 MB then, before 191.0 MB (500,000 spans). Under traffic nothing changes: 190.9 MB before and now.
+
+**Against release 0.4.0**, 500,000 spans with pieces, in another run on GitHub: 530 MB, and 74 MB on main (0bd5615a). File: `results/compute-2026-12-27/against-0.4.0.txt`.
+
+**The price.** The next commit of an old trace reads the facts of that trace from the index, once for each trace: 100 facts for a trace of 100 spans. The time of that commit was not measured on a quiet machine.
+
+**Tests.** The answers must be those of a store that never rested:
+
+- `model_rest`: the random model test with a rest before most commits, with pieces and without.
+- `a_big_trace_that_gets_a_span_after_a_rest_is_exact`: a trace of 300 spans.
+- `a_kill_right_after_a_rest_loses_no_accepted_write`: a kill of the process at four moments around a rest.
+
+Each one fails with a bug that was put in for it (`quiet-store-drops-facts/plants-main.txt`).
+
+**Limits.** Made-up spans, no write log, and a "minute" of 50 ms in the runs. Not measured: a server with real traffic.
+
+**Run it.** As F222, with the topic `quiet-store-drops-facts`. Raw lines: `measure-main.txt` in its folder.
+
+## F225. After each commit the readers opened every segment again: 769 with 753 finished segments; now 3.3
+
+**Status: MEASURED** (counts; no times). Date: 2026-12-28. Main at 0bd5615a with the change (#100), and the same code with the old `reload` in its three places.
+
+**The cause.** A store makes new readers after each commit. Tantivy opens every segment for them, also those that the readers before had open (F140). So a small commit cost more in a store with more segments.
+
+**The change.** A segment with the same id and the same last delete comes from the reader before (change 19 of our Tantivy). Only the writer store does this. A read-only store still opens every segment, because there a file can get other bytes under the same name.
+
+For each commit of one span, on Linux:
+
+| Finished segments | Segments opened, before | Now | Instructions, before | Now |
+|---|---|---|---|---|
+| 8 | 19.8 | 3.3 | 55.9 million | 54.6 million |
+| 71 | 85.9 | 3.2 | 140.4 million | 132.5 million |
+| 300 | 313.1 | 3.3 | 113.1 million | 86.9 million |
+| 753 | 768.7 | 3.3 | 219.4 million | 154.5 million |
+
+It is more than 1, because the traces index replaces its commit record and its sums at each commit: one more segment there has a new delete.
+
+**Tests.** `a_reload_opens_only_what_is_new` (our Tantivy) and `the_merge_rule_reads_no_folder_and_looks_only_at_new_segments` (`tests/commit_cost.rs`), which counts the opened segments.
+
+**Limits.** Made-up spans, small segments (1,100 spans) and no write log. The instructions are of one long run less one short run. Why 71 segments need more than 300 was not looked at. The time of a commit was not measured on a quiet machine: F140 has 57 to 94 us for each segment that is opened, in a store of 1 billion spans.
+
+**Run it.** As F222, with the topics `reader-reuse`, `reader-reuse-300` and `reader-reuse-753`. For "before", write `reload()` for `reload_changed()` in `crates/core/src/store.rs`. Raw lines: `results/compute-2026-12-27/reader-reuse/measure-main.txt`.

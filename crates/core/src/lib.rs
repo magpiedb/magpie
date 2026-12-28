@@ -80,6 +80,7 @@ mod space;
 mod span;
 mod steps;
 mod store;
+mod stored;
 mod switch;
 mod termfile;
 mod tokenizer;
@@ -164,6 +165,12 @@ pub mod internals {
     /// each block of the doc store unpacked once for the spans that share it (export.rs). For the `get_trace` of MCP.
     pub fn map_spans<T>(st: &crate::Store, trace_id: &str, span_ids: &[&str], f: impl FnMut(&crate::Span) -> T) -> crate::Result<Vec<Option<T>>> {
         st.map_spans(trace_id, span_ids, f)
+    }
+
+    /// The rule of the length of a score's key, that `Store::write_scores` asks: for a door that refuses one score of a
+    /// request and takes the others. An empty optional field must be None.
+    pub fn check_score_key(s: &crate::Score) -> crate::Result<()> {
+        s.check_key()
     }
 
     /// A JSON text as a `Value`, with every key of an object a plain key (json.rs). `serde_json::from_str::<Value>`

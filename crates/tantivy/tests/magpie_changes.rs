@@ -6,17 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{
-    Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr,
+    Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr,
 };
 use tantivy::indexer::{NoMergePolicy, SingleSegmentIndexWriter, UserOperation};
 use tantivy::postings::{Postings, COUNTS};
 use tantivy::schema::{Field, IndexRecordOption};
-use tantivy::{DocSet, Index, IndexWriter, Term, TERMINATED};
+use tantivy::{DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, Term, TERMINATED};
 
 /// `COUNTS` is of the process: one test at a time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -36,7 +36,9 @@ macro_rules! engine {
             use $tantivy::tokenizer::{
                 LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer, TokenizerManager,
             };
-            use $tantivy::{Index, IndexSettings, IndexSortByField, IndexWriter, Order, TantivyDocument};
+            use $tantivy::{
+                Index, IndexSettings, IndexSortByField, IndexWriter, Order, SegmentReader, TantivyDocument,
+            };
 
             /// A field of every kind that a merge tells apart, all with the words of one text.
             fn schema() -> Schema {
@@ -132,10 +134,30 @@ macro_rules! engine {
                 index
             }
 
+            /// A load with `memory` bytes and no commit until its end: each segment that the writer ended, with its
+            /// number of documents, in the order of the documents. (Only two of the three engines run it.)
+            #[allow(dead_code)]
+            pub fn load(texts: &[String], memory: usize) -> Vec<(u32, super::Files)> {
+                let index = index(false);
+                let mut writer: IndexWriter = index.writer_with_num_threads(1, memory).unwrap();
+                writer.set_merge_policy(Box::new(NoMergePolicy));
+                for (n, text) in texts.iter().enumerate() {
+                    writer.add_document(document(&index.schema(), n, text)).unwrap();
+                }
+                writer.commit().unwrap();
+                let searcher = index.reader().unwrap().searcher();
+                let mut segments: Vec<&SegmentReader> = searcher.segment_readers().iter().collect();
+                segments.sort_by_key(|s| s.fast_fields().u64("order").unwrap().first(0));
+                segments.into_iter().map(|s| (s.max_doc(), segment_files(s))).collect()
+            }
+
             pub fn files(index: &Index) -> super::Files {
                 let searcher = index.reader().unwrap().searcher();
                 assert_eq!(searcher.segment_readers().len(), 1);
-                let segment = searcher.segment_reader(0);
+                segment_files(searcher.segment_reader(0))
+            }
+
+            fn segment_files(segment: &SegmentReader) -> super::Files {
                 [
                     ("words", SegmentComponent::Terms),
                     ("documents", SegmentComponent::Postings),
@@ -371,6 +393,30 @@ fn a_sorted_segment_has_no_links() {
     assert_eq!(COUNTS.linked_docs.load(Ordering::Relaxed), before);
 }
 
+/// The table of the terms starts small, and says the size that Tantivy gives it from the start (change 17): the segments
+/// of a load end at the same documents, with the same bytes.
+#[test]
+fn a_load_ends_its_segments_where_tantivy_ends_them() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut random = Random(3);
+    // Most words are new ones, so the table grows over its first slots many times.
+    let mut new = 0;
+    let texts: Vec<String> = (0..12_000)
+        .map(|_| {
+            let words = (0..random.next(40)).map(|i| {
+                new += usize::from(i % 4 != 0);
+                format!("w{}", if i % 4 == 0 { random.next(300) } else { 1_000 + new })
+            });
+            words.collect::<Vec<_>>().join(" ")
+        })
+        .collect();
+    let (got, want) = (in_full::load(&texts, 15_000_000), published::load(&texts, 15_000_000));
+    let sizes = |s: &[(u32, Files)]| s.iter().map(|(docs, _)| *docs).collect::<Vec<_>>();
+    assert_eq!(sizes(&got), sizes(&want));
+    assert!(want.len() >= 3, "{:?}", sizes(&want));
+    assert!(got == want, "the segments of the load do not have the same bytes");
+}
+
 // ---------------------------------------------------------------- the list of managed files (change 9)
 
 const LIST: &str = ".managed.json";
@@ -387,8 +433,12 @@ struct Seen {
     copies: Option<(PathBuf, Vec<String>)>,
     /// The write with this name fails, and every later one, or only this one (`once`).
     fail_from: Option<String>,
+    /// The bytes of each read of a `.term` file.
+    term_reads: Vec<std::ops::Range<usize>>,
     once: bool,
     failing: bool,
+    /// Each file that was opened for reading, and its bytes for as long as somebody holds a part of them.
+    opened: Vec<(String, Weak<[u8]>)>,
 }
 
 /// A folder on disk that says what is written in which order.
@@ -449,9 +499,28 @@ impl Watched {
     }
 }
 
+#[derive(Debug)]
+struct WatchedTerms(Arc<dyn FileHandle>, Arc<Mutex<Seen>>);
+
+impl tantivy::HasLen for WatchedTerms {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl FileHandle for WatchedTerms {
+    fn read_bytes(&self, range: std::ops::Range<usize>) -> io::Result<tantivy::directory::OwnedBytes> {
+        self.1.lock().unwrap().term_reads.push(range.clone());
+        self.0.read_bytes(range)
+    }
+}
+
 impl Directory for Watched {
     fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
-        self.inner.get_file_handle(path)
+        let bytes: Arc<[u8]> = Arc::from(&self.inner.open_read(path)?.read_bytes().unwrap()[..]);
+        self.seen.lock().unwrap().opened.push((path.display().to_string(), Arc::downgrade(&bytes)));
+        let file: Arc<dyn FileHandle> = Arc::new(OwnedBytes::new(bytes));
+        Ok(if path.extension().is_some_and(|e| e == "term") { Arc::new(WatchedTerms(file, self.seen.clone())) } else { file })
     }
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {
         self.inner.delete(path)
@@ -573,6 +642,70 @@ fn a_new_segment_writes_the_list_of_files_once() {
     check_new_segment(&folder.take_ops(), false, "one segment");
 }
 
+/// The numbers of the documents that a searcher sees.
+fn seen_by(searcher: &Searcher) -> BTreeSet<u64> {
+    let numbers = |s: &tantivy::SegmentReader| -> Vec<u64> {
+        let order = s.fast_fields().u64("order").unwrap();
+        s.doc_ids_alive().map(|doc| order.first(doc).unwrap()).collect()
+    };
+    searcher.segment_readers().iter().flat_map(numbers).collect()
+}
+
+/// `reload_changed` opens a segment that is new or has new deletes, and no other. `reload` opens all of them.
+#[test]
+fn a_reload_opens_only_what_is_new() {
+    for changed in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, index) = watched_index(dir.path(), false);
+        let mut writer = one_writer(&index);
+        let reader: IndexReader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into().unwrap();
+        // The segments that a reload opens.
+        let opened = || folder.seen.lock().unwrap().opened.clone();
+        let reload = || {
+            let before = opened().len();
+            if changed { reader.reload_changed() } else { reader.reload() }.unwrap();
+            opened()[before..].iter().filter(|(name, _)| name.ends_with(".term")).count()
+        };
+        let mut want = BTreeSet::new();
+        for commit in 0..9 {
+            for n in commit * 3..commit * 3 + 3 {
+                writer.add_document(numbered(&index, n)).unwrap();
+                want.insert(n);
+            }
+            writer.commit().unwrap();
+            assert_eq!(reload(), if changed { 1 } else { commit as usize + 1 }, "commit {commit}");
+            assert_eq!(seen_by(&reader.searcher()), want);
+        }
+        assert_eq!(reload(), if changed { 0 } else { 9 }, "nothing new");
+
+        // Two deletes in one segment, one after the other. The searcher from before them does not see them.
+        let before = reader.searcher();
+        let all = want.clone();
+        for n in [4, 5] {
+            writer.delete_term(Term::from_field_text(index.schema().get_field("text").unwrap(), &format!("n{n}")));
+            writer.commit().unwrap();
+            assert_eq!(reload(), if changed { 1 } else { 9 }, "the delete of {n}");
+            want.remove(&n);
+            assert_eq!(seen_by(&reader.searcher()), want);
+        }
+        assert_eq!(seen_by(&before), all);
+        drop(before);
+
+        // The segments of a merge go: their files leave the folder, and nobody holds them open.
+        let old = opened();
+        assert_eq!(old.iter().filter(|(name, file)| name.ends_with(".term") && file.strong_count() > 0).count(), 9);
+        writer.merge(&index.searchable_segment_ids().unwrap()).wait().unwrap();
+        assert_eq!(reload(), 1, "a merge");
+        assert_eq!(seen_by(&reader.searcher()), want);
+        writer.garbage_collect_files().wait().unwrap();
+        writer.wait_merging_threads().unwrap();
+        for (name, file) in &old {
+            assert_eq!(file.strong_count(), 0, "{name} is open after the merge");
+        }
+        assert_eq!(names(dir.path()).len(), PARTS.len() + 2, "{:?}", names(dir.path())); // and the two lists
+    }
+}
+
 /// Opens an index that a stop left, writes to it, and checks that nothing of the unfinished segment stays: no file,
 /// no name on the list.
 fn goes_on(root: &Path, want: std::ops::RangeInclusive<u64>, what: &str) {
@@ -674,6 +807,63 @@ fn a_new_segment_that_cannot_be_written_leaves_nothing() {
     }
 }
 
+/// Blocks that the readers of all segments share (`SharedBlocks`): never more bytes than the limit, but always the last
+/// block; a commit keeps those of the segments that stay, and a merge lets go of those of the segments that went. The
+/// bytes that `Searcher::store_reader` gives of a document are in the block: they hold its text.
+#[test]
+fn the_blocks_of_all_segments_have_one_limit() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut schema = tantivy::schema::Schema::builder();
+    let text = schema.add_text_field("text", tantivy::schema::STORED);
+    let mut index = Index::create_in_ram(schema.build());
+    index.settings_mut().docstore_blocksize = 1_000;
+    let mut writer: IndexWriter = index.writer_with_num_threads(1, 20_000_000).unwrap();
+    writer.set_merge_policy(Box::new(NoMergePolicy));
+    // Documents of about 700 bytes, two in a block of about 1,400; the 41st has 50,000.
+    let mut write = |docs: std::ops::Range<usize>| {
+        for i in docs {
+            writer.add_document(tantivy::doc!(text => format!("{i:06} ").repeat(if i == 40 { 7_000 } else { 100 }))).unwrap();
+        }
+        writer.commit().unwrap();
+    };
+    write(0..20);
+    write(20..40);
+    let blocks = tantivy::store::SharedBlocks::new(10_000);
+    let reader = index.reader_builder().reload_policy(tantivy::ReloadPolicy::Manual).doc_store_blocks(blocks.clone()).try_into().unwrap();
+    let unpacked = || tantivy::store::UNPACKED[0].load(Ordering::Relaxed);
+    // How many blocks a read of these documents of every segment unpacks; each answer is looked at.
+    let read = |docs: std::ops::Range<u32>| {
+        let (s, before) = (reader.searcher(), unpacked());
+        let mut ords: Vec<u32> = (0..s.segment_readers().len() as u32).collect();
+        ords.sort_by_key(|ord| std::cmp::Reverse(s.segment_reader(*ord).max_doc())); // the big document last
+        for ord in ords {
+            for doc in docs.clone().filter(|d| *d < s.segment_reader(ord).max_doc()) {
+                let of = s.doc::<tantivy::TantivyDocument>(tantivy::DocAddress::new(ord, doc)).unwrap();
+                let of = tantivy::schema::Value::as_str(&of.get_first(text).unwrap()).unwrap().to_string();
+                let number: usize = of[..6].parse().unwrap();
+                let bytes = s.store_reader(ord).get_document_bytes(doc).unwrap();
+                assert!(bytes.as_slice().ends_with(of.as_bytes()));
+                assert_eq!((number % 20, of.len()), (doc as usize, if number == 40 { 49_000 } else { 700 }));
+            }
+        }
+        unpacked() - before
+    };
+    assert_eq!((read(0..4), read(0..4)), (4, 0), "two blocks of each segment, and the second time none");
+    assert!(blocks.bytes() > 4 * 1_400 && blocks.bytes() <= 10_000);
+    assert_eq!((read(0..20), read(0..20)), (18, 20), "more than the limit: the oldest went, also before they came again");
+    assert!(blocks.bytes() <= 10_000);
+    assert_eq!(read(0..4), 4);
+    write(40..41);
+    reader.reload().unwrap();
+    assert_eq!(read(1..4), 0, "a commit takes no block of a segment that stays");
+    assert_eq!((read(0..1), blocks.bytes() > 49_000), (1, true), "one block that is larger than the limit");
+    assert_eq!(read(0..1), 3, "it is the last of three segments: it stays alone, and goes when the next one comes");
+    let old = index.searchable_segment_ids().unwrap();
+    writer.merge(&old).wait().unwrap();
+    reader.reload().unwrap();
+    assert_eq!((reader.searcher().segment_readers().len(), blocks.bytes()), (1, 0), "no block of a segment that is gone");
+}
+
 /// A worker that meets a full disk ends, and the caller gets the error of the disk, whoever sees it first: an add after
 /// the worker has ended, the commit, or the end of the writer. (Before, only the commit said why. The others said that a
 /// worker thread had an error, and Magpie did not see that the disk was full.)
@@ -704,4 +894,110 @@ fn a_worker_that_fails_says_why_in_every_order() {
         };
         assert!(error.to_string().contains("no room (test)"), "{first}: {error}");
     }
+}
+
+/// `n` words that no other field has.
+fn words_of(field: Field, n: u64) -> String {
+    let word = |n: u64| format!("w{:x}", (n + field.field_id() as u64 * 10_000).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    (0..n).map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// Everything of the list of a field: each word with its entry, and each document of it with the count and the positions.
+fn list_of(seg: &tantivy::SegmentReader, field: Field) -> Vec<(Vec<u8>, tantivy::postings::TermInfo, Vec<(u32, u32, Vec<u32>)>)> {
+    let list = seg.inverted_index(field).unwrap();
+    let (mut out, mut stream) = (Vec::new(), list.terms().stream().unwrap());
+    while stream.advance() {
+        let mut found = list.read_postings_from_terminfo(stream.value(), IndexRecordOption::WithFreqsAndPositions).unwrap();
+        let mut docs = Vec::new();
+        while found.doc() != TERMINATED {
+            let mut at = Vec::new();
+            found.positions(&mut at);
+            docs.push((found.doc(), found.term_freq(), at));
+            found.advance();
+        }
+        out.push((stream.key().to_vec(), stream.value().clone(), docs));
+    }
+    out
+}
+
+/// `open_inverted_indexes`: dictionaries that are neighbours are read with one read, one behind a large gap is left
+/// alone, and each has the words and the lists that it has when it is opened by itself.
+#[test]
+fn neighbour_dictionaries_are_read_with_one_read() {
+    use tantivy::schema::{TextFieldIndexing, TextOptions, TEXT};
+    let root = tempfile::tempdir().unwrap();
+    let mut schema = tantivy::schema::Schema::builder();
+    // `b` keeps only the documents of a word: the lists of `a` and `b` are read in two ways.
+    let basic = TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer("default").set_index_option(IndexRecordOption::Basic));
+    // In the order of the file. `tiny` is a gap of less than 5%, `big` is not.
+    let fields = [("a", TEXT), ("tiny", TEXT), ("b", basic), ("big", TEXT), ("c", TEXT)].map(|(name, how)| schema.add_text_field(name, how));
+    let unused = schema.add_text_field("unused", TEXT);
+    let [a, tiny, b, big, c] = fields;
+    let folder = Watched::new(root.path());
+    let index = Index::create(folder.clone(), schema.build(), tantivy::IndexSettings { docstore_compression: tantivy::store::Compressor::None, ..Default::default() }).unwrap();
+    let mut writer = one_writer(&index);
+    let mut doc = tantivy::TantivyDocument::default();
+    for (field, words) in [(a, 2000), (tiny, 3), (b, 1500), (big, 3000), (c, 1000)] {
+        doc.add_text(field, words_of(field, words));
+    }
+    writer.add_document(doc).unwrap();
+    // A word in more documents than a block of a list has (128), with another count in each.
+    for n in 1..=300 {
+        writer.add_document(tantivy::doc!(a => "often ".repeat(1 + n % 3), b => "often ".repeat(1 + n % 3))).unwrap();
+    }
+    writer.commit().unwrap();
+    let take = || std::mem::take(&mut folder.seen.lock().unwrap().term_reads);
+    // Each by itself: one read for each.
+    let alone = index.reader().unwrap().searcher();
+    take();
+    let want = fields.map(|f| list_of(alone.segment_reader(0), f));
+    assert_eq!(want.each_ref().map(Vec::len), [2001, 3, 1501, 3000, 1000]);
+    let often = |list: &Vec<(Vec<u8>, _, Vec<(u32, u32, Vec<u32>)>)>| list.iter().find(|w| w.0 == b"often").unwrap().2.clone();
+    assert_eq!((often(&want[0]).len(), often(&want[0])[1].clone()), (300, (2, 3, vec![0, 1, 2])));
+    assert_eq!((often(&want[2]).len(), often(&want[2])[1].clone()), (300, (2, 1, vec![])));
+    let one_by_one = take();
+    assert_eq!(one_by_one.len(), 5, "{one_by_one:?}");
+    // Together, in any order, with a field that has no word and one named twice.
+    let together = index.reader().unwrap().searcher();
+    let seg = together.segment_reader(0);
+    take();
+    seg.open_inverted_indexes(&[c, unused, b, a, b]).unwrap();
+    assert_eq!(take(), [one_by_one[0].start..one_by_one[2].end], "a and b with one read, c not yet");
+    assert!([list_of(seg, a), list_of(seg, b)] == [want[0].clone(), want[2].clone()], "a list that was opened with its neighbour is another one");
+    assert!(take().is_empty());
+    seg.open_inverted_indexes(&[a, b, c]).unwrap();
+    assert!(take().is_empty(), "a and b are open, and c has no neighbour to be read with");
+    assert!(list_of(seg, c) == want[4]);
+    assert_eq!(take(), [one_by_one[4].clone()]);
+    assert!([list_of(seg, tiny), list_of(seg, big)] == [want[1].clone(), want[3].clone()]);
+    assert!(list_of(seg, unused).is_empty());
+}
+
+/// The bytes between the dictionaries of one read are counted together: two gaps that are each under 5% of them, and over
+/// it in sum, end the read before the second one.
+#[test]
+fn many_small_gaps_do_not_add_up_in_one_read() {
+    let root = tempfile::tempdir().unwrap();
+    let mut schema = tantivy::schema::Schema::builder();
+    let fields = ["a", "gap1", "b", "gap2", "c"].map(|name| schema.add_text_field(name, tantivy::schema::TEXT));
+    let folder = Watched::new(root.path());
+    let index = Index::create(folder.clone(), schema.build(), tantivy::IndexSettings { docstore_compression: tantivy::store::Compressor::None, ..Default::default() }).unwrap();
+    let mut writer = one_writer(&index);
+    let mut doc = tantivy::TantivyDocument::default();
+    for (field, words) in fields.into_iter().zip([2000, 150, 2000, 200, 2000]) {
+        doc.add_text(field, words_of(field, words));
+    }
+    writer.add_document(doc).unwrap();
+    writer.commit().unwrap();
+    let take = || std::mem::take(&mut folder.seen.lock().unwrap().term_reads);
+    let alone = index.reader().unwrap().searcher();
+    take();
+    fields.iter().for_each(|f| assert!(!list_of(alone.segment_reader(0), *f).is_empty()));
+    let at = take();
+    let [a, gap1, b, gap2, c] = [0, 1, 2, 3, 4].map(|i| at[i].len());
+    assert!(gap1 * 20 < a + b && gap2 * 20 < a + b + c && (gap1 + gap2) * 20 > a + b + c, "the sizes of this test: {at:?}");
+    let together = index.reader().unwrap().searcher();
+    take();
+    together.segment_reader(0).open_inverted_indexes(&[fields[0], fields[2], fields[4]]).unwrap();
+    assert_eq!(take(), [at[0].start..at[2].end]);
 }

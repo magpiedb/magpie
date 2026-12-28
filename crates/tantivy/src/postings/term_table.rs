@@ -1,7 +1,12 @@
 //! The table of the terms of a segment that is being written (a change of Magpie: CHANGES-FROM-TANTIVY.md, 3).
 //!
 //! This is `ArenaHashMap` of tantivy-stacker 0.27.0 (MIT, the same authors): the same slots, the same hash, the same
-//! growth, and so the same numbers of `mem_usage`, which end a segment. One thing is new: `look_ahead`.
+//! growth, and so the same numbers of `mem_usage`, which end a segment. Two things are new: `look_ahead`, and a table
+//! that starts small.
+//!
+//! The writer asks for 512K slots (4 MB) for each segment. All of them were filled at the start and read at the end,
+//! also for a commit of one span. Now the table has `FIRST_SLOTS` at the start and grows to the number that was asked.
+//! `mem_usage` counts the slots that were asked for from the start, so a segment ends at the same document as before.
 //!
 //! The table of a segment is larger than the cache of a CPU, so a word that is not one of the most common ones costs two
 //! waits for the memory: for its slot, and for its key. A CPU can wait for many such reads at once, but not when it has
@@ -13,6 +18,9 @@ use stacker::{Addr, MemoryArena};
 
 /// The words of one batch of `TermTable::look_ahead`.
 pub(crate) const BATCH: usize = 32;
+
+/// The slots of a new table (32 KB), if it was asked for more.
+const FIRST_SLOTS: usize = 1 << 12;
 
 /// The length of a key is stored in two bytes before it.
 const LEN: usize = 2;
@@ -40,6 +48,8 @@ pub(crate) struct TermTable {
     table: Vec<Slot>,
     mask: usize,
     len: usize,
+    /// The slots that `with_capacity` was asked for: `mem_usage` never counts fewer.
+    asked: usize,
     /// The keys and the values.
     entries: MemoryArena,
 }
@@ -73,19 +83,23 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 }
 
 impl TermTable {
-    /// `slots`: rounded down to a power of two.
-    pub fn with_capacity(slots: usize) -> TermTable {
-        let slots = 1 << slots.max(1).ilog2();
+    /// `asked`: rounded down to a power of two. The table starts with `FIRST_SLOTS` of them at most.
+    pub fn with_capacity(asked: usize) -> TermTable {
+        let asked = 1 << asked.max(1).ilog2();
+        let slots = asked.min(FIRST_SLOTS);
         TermTable {
             table: vec![EMPTY(); slots],
             mask: slots - 1,
             len: 0,
+            asked,
             entries: MemoryArena::default(),
         }
     }
 
+    /// The bytes of the table as if it had all the slots it was asked for, and of the keys and values. This number ends
+    /// a segment: with the real size, the segments of a load would end at other documents.
     pub fn mem_usage(&self) -> usize {
-        compute_table_memory_size(self.table.len()) + self.entries.mem_usage()
+        compute_table_memory_size(self.table.len().max(self.asked)) + self.entries.mem_usage()
     }
 
     pub fn len(&self) -> usize {
@@ -275,6 +289,26 @@ mod tests {
             .map(|(term, value)| (term.to_vec(), ours.read(value)))
             .collect();
         assert_eq!(got, all);
+    }
+
+    /// A table that was asked for many slots starts with few, and says the bytes of the table of the stacker after each
+    /// new term: before it has the slots that were asked for, and when it grows over them.
+    #[test]
+    fn a_large_table_starts_small_and_counts_as_a_large_one() {
+        const ASKED: usize = 4 * FIRST_SLOTS;
+        let mut ours = TermTable::with_capacity(ASKED);
+        let mut theirs = ArenaHashMap::with_capacity(ASKED);
+        assert_eq!(ours.table.len(), FIRST_SLOTS);
+        for n in 0..ASKED as u32 {
+            let term = n.to_le_bytes();
+            ours.mutate_or_create(&term, hash(&term), |_: Option<u32>| n);
+            theirs.mutate_or_create(&term, |_: Option<u32>| n);
+            assert_eq!(ours.mem_usage(), theirs.mem_usage(), "{n}");
+        }
+        assert_eq!(ours.table.len(), 2 * ASKED);
+        let mut got: Vec<u32> = ours.iter().map(|(_, value)| ours.read(value)).collect();
+        got.sort_unstable();
+        assert!(got.into_iter().eq(0..ASKED as u32));
     }
 
     #[test]

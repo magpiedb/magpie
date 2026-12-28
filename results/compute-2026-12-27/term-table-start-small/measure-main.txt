@@ -1,0 +1,45 @@
+https://github.com/magpiedb/magpie/actions/runs/52275766369
+BUILD /tmp/before: e3052884 Merge compute/writer-queue-memory into compute/meta-json-parsed-once
+BUILD /tmp/after: 98b3926d Merge compute/meta-json-parsed-once into compute/term-table-start-small
+CPU(s):                                  4
+Model name:                              AMD EPYC 7763 64-Core Processor
+RAW before (small 500) {"asked_mb": 58.666395442, "commits": 500, "page_faults": 1702.04, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 50.34388957, "commits": 500, "page_faults": 2295.016, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 50.344336946000006, "commits": 500, "page_faults": 2521.114, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 58.685711226, "commits": 500, "page_faults": 415.008, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 58.658748683999995, "commits": 500, "page_faults": 3236.844, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 50.345505038000006, "commits": 500, "page_faults": 2468.902, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 50.372416586, "commits": 500, "page_faults": 89.916, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 58.686823751999995, "commits": 500, "page_faults": 591.936, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 58.662237736, "commits": 500, "page_faults": 1904.854, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 50.344658130000006, "commits": 500, "page_faults": 2460.982, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 50.368813858, "commits": 500, "page_faults": 79.976, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 58.649721162, "commits": 500, "page_faults": 3672.496, "rule_calls": 4.284}
+RAW before (small 500) {"asked_mb": 58.65131874, "commits": 500, "page_faults": 3484.044, "rule_calls": 4.284}
+RAW after (small 500) {"asked_mb": 50.347319534, "commits": 500, "page_faults": 2589.17, "rule_calls": 4.284}
+TABLE small 500: the middle of 7 runs (lowest to highest)
+TABLE   asked_mb                                   58.66 (58.65 to 58.69)               50.35 (50.34 to 50.37)
+TABLE   commits                                    500 (500 to 500)                     500 (500 to 500)
+TABLE   page_faults                                1905 (415 to 3672)                   2461 (79.98 to 2589)
+TABLE   rule_calls                                 4.284 (4.284 to 4.284)               4.284 (4.284 to 4.284)
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW before (load 100000) {"segments_after": 2, "spans": 100000}
+RAW after (load 100000) {"segments_after": 2, "spans": 100000}
+TABLE load 100000: the middle of 7 runs (lowest to highest)
+TABLE   segments_after                             2 (2 to 2)                           2 (2 to 2)
+TABLE   spans                                      1e+05 (1e+05 to 1e+05)               1e+05 (1e+05 to 1e+05)
+INSTRUCTIONS before: (small 110) 5934812254 - (small 10) 542881972 = 53,919,303 for each commit
+INSTRUCTIONS after: (small 110) 5092883026 - (small 10) 455599422 = 46,372,836 for each commit
+INSTRUCTIONS before: (load 20000) 10517744272 - (load 500) 411682933 = 518,260 for each span
+INSTRUCTIONS after: (load 20000) 10518690718 - (load 500) 404058492 = 518,699 for each span

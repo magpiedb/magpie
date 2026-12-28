@@ -8,7 +8,7 @@
 //! The table of F159, one JSON line for each store, with the other reads of big answers:
 //! `TRACE_SPANS=100000 cargo test --release -p magpiedb --test trace_memory -- --nocapture` (`TRACE_ONLY=Twice`: one
 //! trace). With `TRACE_SPANS` the answers are checked and the bytes are not: the test without it checks both. With
-//! 100,000 spans `Twice` and `OwnersLast` have no pointer (see `pieces_kept`): take 25,000 for these two.
+//! 100,000 spans `Twice` and `OwnersLast` have no pointer (see `pieces_taken`): take 25,000 for these two.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -192,9 +192,8 @@ fn check(t: Trace, big: Option<u64>) -> Result<()> {
         let _ = std::fs::remove_dir_all(&dir);
         write(&dir, pieces, t, n)?;
         let st = Store::open(&dir, Options { read_only: true, ..Default::default() })?;
-        testing::TRACE_KEPT.set(0);
         let (spans, peak, asked) = count(|| st.get_trace("big"));
-        let (spans, kept) = (spans?, testing::TRACE_KEPT.get());
+        let (spans, taken) = (spans?, testing::owner_counts(&st)[1]);
         assert_eq!(spans.len() as u64, n);
         for (i, s) in spans.iter().enumerate() {
             assert!(*s == span(t, n, i as u64, true), "{t:?}, pieces {pieces}: span {i} is not what was written");
@@ -202,9 +201,9 @@ fn check(t: Trace, big: Option<u64>) -> Result<()> {
         let text: usize = spans.iter().map(|s| s.input.len() + s.output.len()).sum();
         let room: usize = spans.iter().map(|s| s.input.capacity() + s.output.capacity()).sum();
         assert!(big.is_some() || room == text, "{t:?}, pieces {pieces}: texts of {text} bytes in strings of {room}");
-        assert!(big.is_some() || (kept > 0) == (pieces && t != Trace::New), "{t:?}, pieces {pieces}: {kept} pieces kept for other documents");
+        assert!(big.is_some() || (taken > 0) == (pieces && t != Trace::New), "{t:?}, pieces {pieces}: {taken} pieces taken from other documents");
         drop(spans);
-        let mut row = serde_json::json!({"trace": format!("{t:?}"), "spans": n, "pieces": pieces, "text_bytes": text, "strings_bytes": room, "peak_bytes": peak, "asked_bytes": asked, "pieces_kept": kept});
+        let mut row = serde_json::json!({"trace": format!("{t:?}"), "spans": n, "pieces": pieces, "text_bytes": text, "strings_bytes": room, "peak_bytes": peak, "asked_bytes": asked, "pieces_taken": taken});
         if big.is_some() {
             let [one, export, page, diff] = others(&st, n)?;
             row["other_peaks"] = serde_json::json!({"get_span": one, "export": export, "page_of_1000_previews": page, "diff": diff});

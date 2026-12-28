@@ -1,0 +1,41 @@
+https://github.com/magpiedb/magpie/actions/runs/52087133359
+Model name:                              AMD EPYC 9V45 96-Core Processor
+Mem:           15983        1476        9983          48        4916       14506
+RAW before {"commit_after_that":{"facts_read":0,"ms":4.425341},"commit_after_the_quiet_time":{"facts_read":0,"ms":4.627921},"commit_on_old_trace":{"facts_read":0,"ms":7.865929},"live_mb":55.939808,"live_mb_quiet":55.950439,"mode":"quiet","resident_mb":152.73046875,"resident_mb_quiet":166.48828125,"spans":100000}
+RAW after {"commit_after_that":{"facts_read":100,"ms":3.9415659999999995},"commit_after_the_quiet_time":{"facts_read":100,"ms":5.161232},"commit_on_old_trace":{"facts_read":0,"ms":8.31169},"live_mb":55.937386,"live_mb_quiet":5.485685,"mode":"quiet","resident_mb":152.5390625,"resident_mb_quiet":166.28125,"spans":100000}
+RAW after {"commit_after_that":{"facts_read":100,"ms":4.101799},"commit_after_the_quiet_time":{"facts_read":100,"ms":6.856217},"commit_on_old_trace":{"facts_read":0,"ms":5.7586319999999995},"live_mb":55.937385,"live_mb_quiet":5.485684,"mode":"quiet","resident_mb":146.265625,"resident_mb_quiet":160.01953125,"spans":100000}
+RAW before {"commit_after_that":{"facts_read":0,"ms":3.833653},"commit_after_the_quiet_time":{"facts_read":0,"ms":7.472563},"commit_on_old_trace":{"facts_read":0,"ms":5.816321},"live_mb":55.937386,"live_mb_quiet":55.952861,"mode":"quiet","resident_mb":143.61328125,"resident_mb_quiet":153.8828125,"spans":100000}
+RAW before {"commit_after_that":{"facts_read":0,"ms":4.015394000000001},"commit_after_the_quiet_time":{"facts_read":0,"ms":4.504681},"commit_on_old_trace":{"facts_read":0,"ms":8.519652},"live_mb":55.939808,"live_mb_quiet":55.950439,"mode":"quiet","resident_mb":153.984375,"resident_mb_quiet":167.734375,"spans":100000}
+RAW after {"commit_after_that":{"facts_read":100,"ms":4.228138},"commit_after_the_quiet_time":{"facts_read":100,"ms":4.574739},"commit_on_old_trace":{"facts_read":0,"ms":7.877629000000001},"live_mb":55.939808,"live_mb_quiet":5.485685,"mode":"quiet","resident_mb":150.3125,"resident_mb_quiet":164.1015625,"spans":100000}
+TABLE quiet 100000: the middle of 3 runs (lowest to highest)
+TABLE   commit_after_that.facts_read               0 (0 to 0)                           100 (100 to 100)                    
+TABLE   commit_after_that.ms                       4.015 (3.834 to 4.425)               4.102 (3.942 to 4.228)              
+TABLE   commit_after_the_quiet_time.facts_read     0 (0 to 0)                           100 (100 to 100)                    
+TABLE   commit_after_the_quiet_time.ms             4.628 (4.505 to 7.473)               5.161 (4.575 to 6.856)              
+TABLE   commit_on_old_trace.facts_read             0 (0 to 0)                           0 (0 to 0)                          
+TABLE   commit_on_old_trace.ms                     7.866 (5.816 to 8.52)                7.878 (5.759 to 8.312)              
+TABLE   live_mb                                    55.94 (55.94 to 55.94)               55.94 (55.94 to 55.94)              
+TABLE   live_mb_quiet                              55.95 (55.95 to 55.95)               5.486 (5.486 to 5.486)              
+TABLE   resident_mb                                152.7 (143.6 to 154)                 150.3 (146.3 to 152.5)              
+TABLE   resident_mb_quiet                          166.5 (153.9 to 167.7)               164.1 (160 to 166.3)                
+TABLE   spans                                      1e+05 (1e+05 to 1e+05)               1e+05 (1e+05 to 1e+05)              
+RAW before {"commit_after_that":{"facts_read":0,"ms":4.259905},"commit_after_the_quiet_time":{"facts_read":100,"ms":4.803522999999999},"commit_on_old_trace":{"facts_read":0,"ms":45.779953},"live_mb":195.292177,"live_mb_quiet":195.31015,"mode":"quiet","resident_mb":589.11328125,"resident_mb_quiet":603.09375,"spans":500000}
+RAW after {"commit_after_that":{"facts_read":100,"ms":6.1474269999999995},"commit_after_the_quiet_time":{"facts_read":100,"ms":5.486913},"commit_on_old_trace":{"facts_read":0,"ms":43.891575},"live_mb":195.292131,"live_mb_quiet":5.589211,"mode":"quiet","resident_mb":579.93359375,"resident_mb_quiet":590.26953125,"spans":500000}
+RAW after {"commit_after_that":{"facts_read":100,"ms":4.188242},"commit_after_the_quiet_time":{"facts_read":100,"ms":7.868998},"commit_on_old_trace":{"facts_read":0,"ms":43.784916},"live_mb":195.287724,"live_mb_quiet":5.589212,"mode":"quiet","resident_mb":581.62109375,"resident_mb_quiet":591.9140625,"spans":500000}
+RAW before {"commit_after_that":{"facts_read":0,"ms":5.1025339999999995},"commit_after_the_quiet_time":{"facts_read":100,"ms":11.625266},"commit_on_old_trace":{"facts_read":0,"ms":42.401941},"live_mb":195.28967,"live_mb_quiet":195.307643,"mode":"quiet","resident_mb":578.484375,"resident_mb_quiet":588.80078125,"spans":500000}
+RAW before {"commit_after_that":{"facts_read":100,"ms":6.762182999999999},"commit_after_the_quiet_time":{"facts_read":0,"ms":5.479831999999999},"commit_on_old_trace":{"facts_read":0,"ms":43.870461999999996},"live_mb":195.29054,"live_mb_quiet":195.357265,"mode":"quiet","resident_mb":580.29296875,"resident_mb_quiet":590.74609375,"spans":500000}
+RAW after {"commit_after_that":{"facts_read":100,"ms":5.1872419999999995},"commit_after_the_quiet_time":{"facts_read":100,"ms":5.01388},"commit_on_old_trace":{"facts_read":0,"ms":42.002891},"live_mb":195.288762,"live_mb_quiet":5.589212,"mode":"quiet","resident_mb":575.93359375,"resident_mb_quiet":586.22265625,"spans":500000}
+TABLE quiet 500000: the middle of 3 runs (lowest to highest)
+TABLE   commit_after_that.facts_read               0 (0 to 100)                         100 (100 to 100)                    
+TABLE   commit_after_that.ms                       5.103 (4.26 to 6.762)                5.187 (4.188 to 6.147)              
+TABLE   commit_after_the_quiet_time.facts_read     100 (0 to 100)                       100 (100 to 100)                    
+TABLE   commit_after_the_quiet_time.ms             5.48 (4.804 to 11.63)                5.487 (5.014 to 7.869)              
+TABLE   commit_on_old_trace.facts_read             0 (0 to 0)                           0 (0 to 0)                          
+TABLE   commit_on_old_trace.ms                     43.87 (42.4 to 45.78)                43.78 (42 to 43.89)                 
+TABLE   live_mb                                    195.3 (195.3 to 195.3)               195.3 (195.3 to 195.3)              
+TABLE   live_mb_quiet                              195.3 (195.3 to 195.4)               5.589 (5.589 to 5.589)              
+TABLE   resident_mb                                580.3 (578.5 to 589.1)               579.9 (575.9 to 581.6)              
+TABLE   resident_mb_quiet                          590.7 (588.8 to 603.1)               590.3 (586.2 to 591.9)              
+TABLE   spans                                      5e+05 (5e+05 to 5e+05)               5e+05 (5e+05 to 5e+05)              
+INSTRUCTIONS before: (small 110) 6938799837 - (small 10) 650618035 = 62,881,818 for each commit
+INSTRUCTIONS after: (small 110) 6934434186 - (small 10) 649756030 = 62,846,782 for each commit

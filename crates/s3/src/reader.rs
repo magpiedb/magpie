@@ -627,4 +627,133 @@ mod tests {
         assert_eq!(refresh_rule(None, 2000), None);
         assert_eq!(refresh_rule(Some(s(86_400)), 0), None);
     }
+
+    /// The segments of the store of `a_store_in_a_bucket`.
+    const SEGMENTS: u64 = 3;
+
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A store in a bucket in memory. Each text has many words of its own, and each trace is a chat whose later spans
+    /// repeat the earlier texts, so with `pieces` there are words that only pointers have. `attributes`: each span has
+    /// words there too, so a large word list lies between those of the texts and those of the pointers.
+    fn a_store_in_a_bucket(pieces: bool, attributes: bool) -> (Arc<crate::testing::Faulty>, Arc<Bucket>, Folder) {
+        let (s3, bucket) = crate::testing::Faulty::bucket();
+        static STORES: AtomicU64 = AtomicU64::new(0); // two tests make a store at the same time
+        let dir = std::env::temp_dir().join(format!("magpie-term-{}-{}", std::process::id(), STORES.fetch_add(1, Relaxed)));
+        let p = crate::prepare(&bucket, &dir.join("store"), crate::WriterOptions { take_over: true, upload_interval: Duration::from_millis(10), ..Default::default() }).unwrap();
+        let store = Store::open(&dir.join("store"), magpiedb::Options { durability: magpiedb::Durability::None, commit_interval: None, pieces, ..Default::default() }).unwrap();
+        let up = p.attach(&store).unwrap();
+        let mut x = 7u64;
+        let mut text = |words: usize| {
+            let mut t = String::new();
+            for _ in 0..words {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                t.push_str(&format!("w{:x} ", x >> 24));
+            }
+            t
+        };
+        for part in 0..SEGMENTS {
+            let mut spans = Vec::new();
+            for t in 0..12 {
+                let (mut chat, trace) = (format!("needle{part} common words here. "), format!("t{part}-{t}"));
+                for i in 0..5i64 {
+                    let (ask, answer) = (text(700), text(700));
+                    chat.push_str(&ask);
+                    let mut s = magpiedb::Span::new(trace.clone(), format!("s{i}"), "agent_run", 1_700_000_000_000 + i);
+                    (s.input, s.output) = (chat.clone(), answer.clone());
+                    s.attributes = attributes.then(|| serde_json::json!({"a": text(400).split_whitespace().collect::<Vec<_>>()}));
+                    spans.push(s);
+                    chat.push_str(&answer);
+                }
+            }
+            store.write(spans).unwrap();
+            store.commit().unwrap();
+        }
+        up.wait_uploaded(Duration::from_secs(60)).unwrap();
+        drop(store);
+        up.finish().unwrap();
+        (s3, bucket, Folder(dir))
+    }
+
+    /// The first count of a text with an empty cache reads the word lists of each segment with one request, with
+    /// `pieces` and without (F220). Before: three requests for a segment without `pieces`, four to six with them.
+    #[test]
+    fn a_cold_text_count_reads_the_word_lists_of_a_segment_with_one_request() {
+        for (pieces, attributes) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (s3, bucket, dir) = a_store_in_a_bucket(pieces, attributes);
+            let terms: u64 = bucket.newest().unwrap().unwrap().0.files.iter().filter(|(n, _)| n.ends_with(".term") && !n.contains('/')).map(|(_, at)| at.size).sum();
+            for (i, (text, found)) in [(r#"{"words":"common"}"#, 180), (r#"{"phrase":"common words"}"#, 180), (r#"{"contains":"eedle1"}"#, 60)].into_iter().enumerate() {
+                let f: magpiedb::Filter = serde_json::from_str(&format!(r#"{{"text":{text}}}"#)).unwrap();
+                // A small block: the parts of a list are in blocks of their own, as in a large store. A cache smaller
+                // than one word list: nothing may be fetched twice because of it.
+                for (block_bytes, cache_bytes) in [(256 << 10, 1 << 30), (8 << 10, 1 << 30), (8 << 10, 64 << 10)] {
+                    let what = format!("pieces {pieces}, attributes {attributes}, {text}, blocks of {block_bytes}, a cache of {cache_bytes}");
+                    let opts = ReaderOptions { block_bytes, cache_bytes, refresh: None };
+                    let cache = dir.0.join(format!("cache-{i}-{block_bytes}-{cache_bytes}"));
+                    let r = Reader::open(&bucket, &cache, opts.clone()).unwrap();
+                    let store = r.store().unwrap();
+                    assert_eq!(store.segment_count(), SEGMENTS as usize, "{what}");
+                    let before = r.counters();
+                    s3.take_gets();
+                    assert_eq!(store.count(&f).unwrap(), found, "{what}");
+                    let after = r.counters();
+                    let gets = s3.take_gets();
+                    assert_eq!(gets.len() as u64, after.0 - before.0, "{what}");
+                    let lists: Vec<_> = gets.iter().filter(|(k, _)| k.ends_with(".term")).collect();
+                    // The large list of the attributes is not read for the lists on its two sides: two requests.
+                    let most = if pieces && attributes { 2 * SEGMENTS } else { SEGMENTS };
+                    assert!(lists.len() as u64 <= most, "{what}: {} requests for the word lists: {lists:?}", lists.len());
+                    // No block twice, and never more than the files.
+                    let bytes: u64 = lists.iter().map(|(_, at)| at.end - at.start).sum();
+                    assert!(bytes <= terms, "{what}: {bytes} bytes of files of {terms}");
+                    // At most what a count with no `pieces` cost before, for every kind of text: 3 for a segment.
+                    if block_bytes == 256 << 10 {
+                        assert!(after.0 - before.0 <= 3 * SEGMENTS, "{what}: {gets:?}");
+                    }
+                    // The second count asks the bucket for nothing, and the cache keeps its limit.
+                    assert_eq!(store.count(&f).unwrap(), found, "{what}");
+                    assert_eq!(r.counters(), after, "{what}: a warm count made a request");
+                    let on_disk: u64 = std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name() != CACHE_NOTE).map(|e| e.metadata().unwrap().len()).sum();
+                    assert!(on_disk <= cache_bytes, "{what}: {on_disk} bytes in the cache");
+                    // A new process with the folder of this one finds every block in it.
+                    if cache_bytes == 1 << 30 {
+                        drop((store, r));
+                        let r = Reader::open(&bucket, &cache, opts).unwrap();
+                        let store = r.store().unwrap();
+                        s3.take_gets();
+                        assert_eq!(store.count(&f).unwrap(), found, "{what}");
+                        assert_eq!(s3.take_gets(), [], "{what}: the blocks were in the folder");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A count of a text and a trace id reads the word lists of the segment of that trace, not those of every segment: the
+    /// text of a count alone is asked of all of them (`Ask::every_text` in the core).
+    #[test]
+    fn a_cold_text_count_of_one_trace_does_not_read_the_words_of_every_segment() {
+        for (pieces, attributes) in [(false, false), (true, false), (true, true)] {
+            let (s3, bucket, dir) = a_store_in_a_bucket(pieces, attributes);
+            for (i, text) in [r#"{"words":"common"}"#, r#"{"phrase":"common words"}"#, r#"{"contains":"eedle1"}"#].into_iter().enumerate() {
+                let [alone, one_trace] = [("", 0), (r#","traceId":"t1-2""#, 1)].map(|(and, k)| {
+                    let f: magpiedb::Filter = serde_json::from_str(&format!(r#"{{"text":{text}{and}}}"#)).unwrap();
+                    let opts = ReaderOptions { block_bytes: 8 << 10, cache_bytes: 1 << 30, refresh: None };
+                    let r = Reader::open(&bucket, &dir.0.join(format!("trace-{i}-{k}")), opts).unwrap();
+                    let store = r.store().unwrap();
+                    s3.take_gets();
+                    let found = store.count(&f).unwrap();
+                    assert!(if k == 1 { found == 5 } else { found >= 60 }, "{text}{and}: {found}");
+                    s3.take_gets().iter().filter(|(key, _)| key.ends_with(".term")).map(|(_, at)| at.end - at.start).sum::<u64>()
+                });
+                assert!(one_trace * 2 < alone, "pieces {pieces}, attributes {attributes}, {text}: {one_trace} bytes of word lists with a trace id, {alone} without");
+            }
+        }
+    }
 }

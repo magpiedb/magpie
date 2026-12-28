@@ -1,5 +1,6 @@
 mod warming;
 
+use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{atomic, Arc, Weak};
 
@@ -9,7 +10,7 @@ pub use warming::Warmer;
 use self::warming::WarmingState;
 use crate::core::searcher::{SearcherGeneration, SearcherInner};
 use crate::directory::{Directory, WatchCallback, WatchHandle, META_LOCK};
-use crate::store::DOCSTORE_CACHE_CAPACITY;
+use crate::store::{SharedBlocks, DOCSTORE_CACHE_CAPACITY};
 use crate::{Index, Inventory, Searcher, SegmentReader, TrackedObject};
 
 /// Defines when a new version of the index should be reloaded.
@@ -54,6 +55,7 @@ pub struct IndexReaderBuilder {
     warmers: Vec<Weak<dyn Warmer>>,
     num_warming_threads: usize,
     doc_store_cache_num_blocks: usize,
+    doc_store_blocks: Option<Arc<SharedBlocks>>,
 }
 
 impl IndexReaderBuilder {
@@ -65,6 +67,7 @@ impl IndexReaderBuilder {
             warmers: Vec::new(),
             num_warming_threads: 1,
             doc_store_cache_num_blocks: DOCSTORE_CACHE_CAPACITY,
+            doc_store_blocks: None,
         }
     }
 
@@ -82,6 +85,7 @@ impl IndexReaderBuilder {
         )?;
         let inner_reader = InnerIndexReader::new(
             self.doc_store_cache_num_blocks,
+            self.doc_store_blocks,
             self.index,
             warming_state,
             searcher_generation_inventory,
@@ -95,7 +99,7 @@ impl IndexReaderBuilder {
             ReloadPolicy::OnCommitWithDelay => {
                 let inner_reader_arc_clone = inner_reader_arc.clone();
                 let callback = move || {
-                    if let Err(err) = inner_reader_arc_clone.reload() {
+                    if let Err(err) = inner_reader_arc_clone.reload(&[]) {
                         error!("Error while loading searcher after commit was detected. {err:?}");
                     }
                 };
@@ -133,6 +137,15 @@ impl IndexReaderBuilder {
         self
     }
 
+    /// The doc store readers of every segment keep their unpacked blocks here, in place of
+    /// `doc_store_cache_num_blocks` for each segment (change 12 of CHANGES-FROM-TANTIVY.md). A reload keeps the
+    /// blocks of the segments that are still there.
+    #[must_use]
+    pub fn doc_store_blocks(mut self, blocks: Arc<SharedBlocks>) -> IndexReaderBuilder {
+        self.doc_store_blocks = Some(blocks);
+        self
+    }
+
     /// Set the [`Warmer`]s that are invoked when reloading searchable segments.
     #[must_use]
     pub fn warmers(mut self, warmers: Vec<Weak<dyn Warmer>>) -> IndexReaderBuilder {
@@ -161,6 +174,7 @@ impl TryInto<IndexReader> for IndexReaderBuilder {
 
 struct InnerIndexReader {
     doc_store_cache_num_blocks: usize,
+    doc_store_blocks: Option<Arc<SharedBlocks>>,
     index: Index,
     warming_state: WarmingState,
     searcher: arc_swap::ArcSwap<SearcherInner>,
@@ -171,6 +185,7 @@ struct InnerIndexReader {
 impl InnerIndexReader {
     fn new(
         doc_store_cache_num_blocks: usize,
+        doc_store_blocks: Option<Arc<SharedBlocks>>,
         index: Index,
         warming_state: WarmingState,
         // The searcher_generation_inventory is not used as source, but as target to track the
@@ -182,12 +197,15 @@ impl InnerIndexReader {
         let searcher = Self::create_searcher(
             &index,
             doc_store_cache_num_blocks,
+            doc_store_blocks.as_ref(),
             &warming_state,
             &searcher_generation_counter,
             &searcher_generation_inventory,
+            &[],
         )?;
         Ok(InnerIndexReader {
             doc_store_cache_num_blocks,
+            doc_store_blocks,
             index,
             warming_state,
             searcher: ArcSwap::from(searcher),
@@ -199,13 +217,31 @@ impl InnerIndexReader {
     ///
     /// This function acquires a lock to prevent GC from removing files
     /// as we are opening our index.
-    fn open_segment_readers(index: &Index) -> crate::Result<Vec<SegmentReader>> {
+    ///
+    /// `open`: readers to take from (`IndexReader::reload_changed`). The number of the last delete
+    /// is in the name of the file of the deletes: the same segment with the same number is the same
+    /// files.
+    fn open_segment_readers(
+        index: &Index,
+        open: &[SegmentReader],
+    ) -> crate::Result<Vec<SegmentReader>> {
+        let open: HashMap<_, _> = open
+            .iter()
+            .map(|reader| ((reader.segment_id(), reader.delete_opstamp()), reader))
+            .collect();
         // Prevents segment files from getting deleted while we are in the process of opening them
         let _meta_lock = index.directory().acquire_lock(&META_LOCK)?;
         let searchable_segments = index.searchable_segments()?;
         let segment_readers = searchable_segments
             .iter()
-            .map(SegmentReader::open)
+            .map(|segment| match open.get(&(segment.id(), segment.meta().delete_opstamp())) {
+                Some(&reader) => Ok(reader.clone()),
+                None => {
+                    let count = &crate::postings::COUNTS.loaded_segments;
+                    count.fetch_add(1, atomic::Ordering::Relaxed);
+                    SegmentReader::open(segment)
+                }
+            })
             .collect::<crate::Result<_>>()?;
         Ok(segment_readers)
     }
@@ -224,11 +260,13 @@ impl InnerIndexReader {
     fn create_searcher(
         index: &Index,
         doc_store_cache_num_blocks: usize,
+        doc_store_blocks: Option<&Arc<SharedBlocks>>,
         warming_state: &WarmingState,
         searcher_generation_counter: &Arc<AtomicU64>,
         searcher_generation_inventory: &Inventory<SearcherGeneration>,
+        open: &[SegmentReader],
     ) -> crate::Result<Arc<SearcherInner>> {
-        let segment_readers = Self::open_segment_readers(index)?;
+        let segment_readers = Self::open_segment_readers(index, open)?;
         let searcher_generation = Self::track_segment_readers_in_inventory(
             &segment_readers,
             searcher_generation_counter,
@@ -242,21 +280,28 @@ impl InnerIndexReader {
             segment_readers,
             searcher_generation,
             doc_store_cache_num_blocks,
+            doc_store_blocks,
         )?);
 
         warming_state.warm_new_searcher_generation(&searcher.clone().into())?;
         Ok(searcher)
     }
 
-    fn reload(&self) -> crate::Result<()> {
+    fn reload(&self, open: &[SegmentReader]) -> crate::Result<()> {
         let searcher = Self::create_searcher(
             &self.index,
             self.doc_store_cache_num_blocks,
+            self.doc_store_blocks.as_ref(),
             &self.warming_state,
             &self.searcher_generation_counter,
             &self.searcher_generation_inventory,
+            open,
         )?;
 
+        if let Some(blocks) = &self.doc_store_blocks {
+            let segments = searcher.segment_readers().iter();
+            blocks.keep_only(&segments.map(SegmentReader::segment_id).collect());
+        }
         self.searcher.store(searcher);
 
         Ok(())
@@ -302,7 +347,16 @@ impl IndexReader {
     /// [`reload_after_commit`](https://github.com/quickwit-oss/tantivy/blob/main/examples/reload_after_commit.rs)
     /// example).
     pub fn reload(&self) -> crate::Result<()> {
-        self.inner.reload()
+        self.inner.reload(&[])
+    }
+
+    /// `reload`, but it opens only the segments that are new or have new deletes, and takes the
+    /// others from the searcher of now (change 19 of CHANGES-FROM-TANTIVY.md).
+    ///
+    /// Only for a folder in which a file never gets other bytes under the same name while this
+    /// reader lives: that of the index writer of this process.
+    pub fn reload_changed(&self) -> crate::Result<()> {
+        self.inner.reload(self.searcher().segment_readers())
     }
 
     /// Returns a searcher
