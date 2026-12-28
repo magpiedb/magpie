@@ -118,7 +118,7 @@ pub enum Why {
 /// The number of reasons (`Why`).
 pub const WHYS: usize = 7;
 /// The counts an owner keeps on its account (`Account::note`).
-pub const NOTES: usize = 17;
+pub const NOTES: usize = 18;
 
 /// Bytes refused: the account that refused (the first in the chain with no room), why, how many were asked for,
 /// and the room that account had.

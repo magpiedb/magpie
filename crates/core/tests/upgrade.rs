@@ -1620,7 +1620,7 @@ fn a_rebuild_on_many_threads_gives_the_store_of_one_thread() -> Result<()> {
     st.close()?;
     let lines = |dir: &Path| -> Result<String> { Store::open(dir, read_only())?.export(&ExportQuery::default())?.collect() };
     let (want, want_lines) = (answers_of(&source)?, lines(&source)?);
-    let limits = testing::BulkLimits { workers: 3, text_bytes: 16 << 10, held_bytes: 1 << 30, heap_bytes: 64 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
+    let limits = testing::BulkLimits { workers: 3, text_bytes: 16 << 10, held_bytes: 1 << 30, heap_bytes: 64 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
     for threads in [1, 4] {
         let dir = root.join(format!("with-{threads}"));
         copy_dir(&source, &dir);
