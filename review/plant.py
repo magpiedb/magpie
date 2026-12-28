@@ -1,4 +1,4 @@
-"""The reviewer's planted bugs (gate 3 of the tight pack): python3 review/plant.py <scratch folder>
+"""The reviewer's planted bugs (gate 3 of the tight pack): python3 review/plant.py <scratch folder> [a part of a name ..]
 One bug at a time in a worktree of its own; it says which tests catch it: those of the builder (pack_docs, pack_rule)
 and those of the reviewer (review_pack_docs). The result goes to review/planted.json."""
 import json, os, re, shutil, subprocess, sys
@@ -28,12 +28,14 @@ def run():
 MINE=set(re.findall(r'#\[test\]\nfn (\w+)',open(here+'/review/tests/review_pack_docs.rs').read()))
 for n,f,o,_ in bugs: assert open(tree+'/'+f).read().count(o)==1,('NOT ONE PLACE',n,open(tree+'/'+f).read().count(o))
 f0,c0,p0=run(); assert not f0 and not c0 and p0.returncode==0,(f0,p0.stderr[-3000:],p0.stdout[-2000:]); print('no bug: all pass',flush=True)
-out=[]
+only=sys.argv[2:]; out=[]
 for n,f,o,new in bugs:
+    if only and not any(x in n for x in only): continue
     path=tree+'/'+f; s=open(path).read(); open(path,'w').write(s.replace(o,new))
     try: fails,nc,p=run()
     finally: open(path,'w').write(s)
     r={'bug':n,'file':f,'builder':[x for x in fails if x not in MINE],'reviewer':[x for x in fails if x in MINE]}
     if nc: r['error']='does not compile: '+p.stderr[-600:]
     out.append(r); print(json.dumps(r),flush=True)
-json.dump(out,open(here+'/review/planted.json','w'),indent=1)
+old={r['bug']:r for r in json.load(open(here+'/review/planted.json'))} if only else {}
+old.update({r['bug']:r for r in out}); json.dump([old[b[0]] for b in bugs if b[0] in old],open(here+'/review/planted.json','w'),indent=1)

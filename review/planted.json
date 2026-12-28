@@ -1,0 +1,145 @@
+[
+ {
+  "bug": "a document with one of its two numbers is read as a live one",
+  "file": "crates/core/src/owners.rs",
+  "builder": [
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+  ],
+  "reviewer": []
+ },
+ {
+  "bug": "a frame that cannot be read gives the frame before it, or no text",
+  "file": "crates/core/src/packs.rs",
+  "builder": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text"
+  ],
+  "reviewer": []
+ },
+ {
+  "bug": "a pack that is open is taken over by its id alone (another generation or file too)",
+  "file": "crates/core/src/packs.rs",
+  "builder": [],
+  "reviewer": []
+ },
+ {
+  "bug": "a read-only open shows its first snapshot with no packs",
+  "file": "crates/core/src/store.rs",
+  "builder": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "every_reader_gives_the_bytes_of_the_control"
+  ],
+  "reviewer": [
+   "a_follower_and_a_lost_new_pack",
+   "damage_behind_right_checksums"
+  ]
+ },
+ {
+  "bug": "an open that ends a drop or a delete writes its payload with no packs",
+  "file": "crates/core/src/store.rs",
+  "builder": [],
+  "reviewer": [
+   "a_stop_between_the_two_commits_keeps_the_packs"
+  ]
+ },
+ {
+  "bug": "the delete of unpacked documents: a seek can stop at a packed one",
+  "file": "crates/core/src/packs.rs",
+  "builder": [],
+  "reviewer": []
+ },
+ {
+  "bug": "the reader of chosen spans (MCP) gets no packs",
+  "file": "crates/core/src/export.rs",
+  "builder": [
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ],
+  "reviewer": [
+   "a_follower_and_a_lost_new_pack",
+   "a_stop_between_the_two_commits_keeps_the_packs",
+   "random_calls_with_packs_at_any_moment",
+   "readers_on_threads_over_publishes"
+  ]
+ },
+ {
+  "bug": "`why` gets no packs",
+  "file": "crates/core/src/why.rs",
+  "builder": [
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ],
+  "reviewer": [
+   "a_follower_and_a_lost_new_pack",
+   "a_stop_between_the_two_commits_keeps_the_packs",
+   "random_calls_with_packs_at_any_moment",
+   "readers_on_threads_over_publishes"
+  ]
+ },
+ {
+  "bug": "get_trace puts copies in order by the document, not by its texts",
+  "file": "crates/core/src/query.rs",
+  "builder": [
+   "every_reader_gives_the_bytes_of_the_control"
+  ],
+  "reviewer": [
+   "random_calls_with_packs_at_any_moment"
+  ]
+ },
+ {
+  "bug": "an open does not read the id of the next pack",
+  "file": "crates/core/src/store.rs",
+  "builder": [
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ],
+  "reviewer": [
+   "random_calls_with_packs_at_any_moment"
+  ]
+ },
+ {
+  "bug": "the snapshot of the writer keeps the packs of the snapshot before",
+  "file": "crates/core/src/store.rs",
+  "builder": [
+   "an_export_that_is_open_over_a_publish_gives_its_snapshot",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ],
+  "reviewer": [
+   "random_calls_with_packs_at_any_moment",
+   "readers_on_threads_over_publishes"
+  ]
+ },
+ {
+  "bug": "long previews of traces get no packs",
+  "file": "crates/core/src/query.rs",
+  "builder": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ],
+  "reviewer": [
+   "a_follower_and_a_lost_new_pack",
+   "a_stop_between_the_two_commits_keeps_the_packs",
+   "random_calls_with_packs_at_any_moment",
+   "readers_on_threads_over_publishes"
+  ]
+ }
+]

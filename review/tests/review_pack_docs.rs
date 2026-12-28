@@ -657,8 +657,10 @@ fn a_wrong_name_in_the_payload_opens_nothing() {
 /// it, the span index has not). The next open ends them. The pack list must go on in the payload of that open.
 #[test]
 fn a_stop_between_the_two_commits_keeps_the_packs() {
-    for how in ["drop", "delete", "replaced", "late"] {
+    // With no write log the payload that the open writes is the LAST one: no replay commits again and hides a lost list.
+    for (how, log) in [("drop", true), ("delete", true), ("replaced", true), ("late", true), ("drop", false), ("delete", false)] {
         for pieces in [true, false] {
+            let opts = |pieces, mask| Options { durability: if log { Durability::Os } else { Durability::None }, ..opts(pieces, mask) };
             let tmp = Tmp::new();
             let spans = fixed(9, 6); // 6 traces, from hour 0 to hour 1.7
             let mut st: Vec<Store> = ["p", "c"].iter().map(|d| Store::open(tmp.0.join(d), opts(pieces, false)).unwrap()).collect();
