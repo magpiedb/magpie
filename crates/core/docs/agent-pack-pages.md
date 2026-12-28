@@ -205,7 +205,8 @@ files at a time). Counts, no times.
 
 - **The 2 failures** are the known ones of `tests/upgrade.rs` as root: `a_cleanup_that_fails_does_not_hide_the_cause`
   and `check_only_reads_and_every_command_removes_a_leftover`.
-- **Against `claude/pack-int`** (`review/pack-int.md`): the same counts, and 14 tests more in the test format.
+- **Against `claude/pack-int`** (`review/pack-int.md`): the same counts, and 14 tests more in the
+  test format. Its one other failure, a race in `tests/mask.rs`, did not come here.
 - `cargo check --workspace --all-targets`: no error.
 
 ### Packs off changes nothing
