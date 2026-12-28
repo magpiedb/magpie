@@ -142,3 +142,62 @@ more place: `why` (below).
 | `tests/pack_docs.rs` | `a_text_condition_reads_no_packed_span_yet` is now `a_text_condition_finds_a_packed_span_through_its_pack` | The new truth |
 
 `src/owners.rs`, `src/store/publish.rs`, `src/pack/` and the file format of a pack are not changed.
+
+## Tests
+
+`cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_store_search --test pack_store_search_l1 -- --nocapture`
+prints every count below. Made-up text only. The files build only with the test format.
+
+| test | what it holds | counts of one run |
+|---|---|---|
+| `every_caller_gives_the_answer_of_the_control` | The property test. Random filters, every caller of the table above, a store with packs against its control | 12 seeds: 888 filters (803 with a text, 366 with a row, 16 refused by both), 31,344 answers, 888 counts in another order, 24 deletes by a filter that took 49 traces |
+| `the_shared_query_examples_have_the_answers_of_the_control` | `testdata/query-examples.json`, every example on a store with packs and on the control. Once with every span packed, once with a part of the runs | 297 examples each way, 55 with a text condition, 78 refused by both |
+| `the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads` | 12 packs, one of them with no live row. Each filter with 1 to 8 threads in 3 orders | 60 filters, 1,440 counts |
+| `the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans` | D-pack-6b-3: flat filters with a key, once as the store chooses and once with the direct path forced. Each path is seen to run | 800 filters |
+| `readers_count_the_same_while_spans_move_into_packs` | 3 readers, one of them on a read-only store, while 24 packs are published with other writes between | 13,239 answers in one run (it changes with the machine) |
+| `a_pack_with_no_row_inside_is_not_read` | a time range leaves a pack out with no byte read; a pack with no live row is not asked | |
+| `a_dead_row_is_never_counted` | a replaced packed span: the old text, the new text, `not` and `or` around them | 6 filters |
+| `a_damaged_pack_is_an_error_and_a_delete_takes_nothing` | a changed byte in a frame: an error with the name of the file, also under `not`. The delete by a filter fails and deletes nothing | |
+| `why_says_what_it_could_not_count_on_every_run` | D-pack-6b-5: each of 20 runs is the one packed run in its turn | 20 stores |
+| `a_delete_with_not_around_a_text` (`pack_store_search_l1.rs`) | finding L1: the test of the reviewer, with a compare | 2 filters |
+| `a_replayed_delete_with_not_around_a_text` (the same file) | the same delete applied again at an open: with its outcome in the log, and with a log that stops before it | 4 opens |
+| `packs::ask::tests::a_query_with_a_text_is_refused_on_another_snapshot` (unit test) | D-pack-6b-11 | |
+| `a_text_condition_finds_a_packed_span_through_its_pack` (`pack_docs.rs`) | the test of gate 3 that held a count of 0, with the new truth | |
+
+**The steps of one seed of the property test**, with random filters after each:
+
+1. Runs with scores. Then a first pack of some runs.
+2. Replaced packed spans (the same text, another text, no text), late spans of packed runs, a deleted packed run,
+   new runs.
+3. A second and a third pack.
+4. Three deletes by a filter with a text.
+5. A merge (every second seed), then a reopen.
+6. A read-only store that follows, and a last pack of everything.
+
+**The random filters** are trees to 3 levels: `and`, `or`, `not` around levels.
+
+- A level has a text three times in four.
+- Sometimes it has `kind`, `model`, `userId`, `tag`, `name`, `hasError`, `rootOnly`, an attribute, `errorText`, a
+  time range.
+- Seven kinds of text: a word, two words, a phrase, a start of a word, a part inside a word, a phrase whose ends
+  are parts of words, a word that no text has.
+
+**What each filter is asked:**
+
+- `count`, `count` on 3 search threads, `search_query` (all pages, both orders, one page with previews), two sums,
+  the export, `aggregate_scores`.
+- 8 forms of a trace list, each as `find_traces`, `find_trace_ids` and `TraceReader::newest`.
+- For every sixth filter also 9 contract calls and `why_traces`.
+- Then the count again with 1 to 8 threads in another order of the packs.
+
+**Pieces on and off:** every third seed has pieces off, every second one cuts every text (`testing::CUT_ALL`). And
+the whole file runs in the two test-format modes.
+
+### The test of L1 was seen to fail
+
+- The reviewer's test printed both answers. Here it compares them, with the same stores and the same two filters.
+- On the base of this branch (`23cbba9b`, the code before gate 6b) it FAILED: the store with packs deleted 3
+  traces, the control 1. The run is `results/pack-gate6b/l1-on-the-base.txt`.
+- On this branch it passes: both delete the one trace that does not say `keep`.
+
+## Report
