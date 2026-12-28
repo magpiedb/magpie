@@ -838,6 +838,27 @@ impl Source {
         Ok(())
     }
 
+    /// The count of the summaries of the traces, and a sum over (trace id, kept input, kept output) of each: what
+    /// `verify` compares when the kept texts of carried spans came from the summaries of the source.
+    fn preview_sum(&self) -> Result<(u64, u128)> {
+        let fs = &self.fields;
+        let (mut n, mut sum) = (0u64, 0u128);
+        for seg in self.traces.segment_readers() {
+            let kind = seg.fast_fields().u64(f::DOC_TYPE)?;
+            let store = seg.get_store_reader(1)?;
+            for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
+                if kind.first(doc) != Some(DOC_TRACE) {
+                    continue;
+                }
+                let d: TantivyDocument = store.get(doc)?;
+                let text = |field| d.get_first(field).and_then(|v| v.as_str()).unwrap_or("");
+                let line = format!("{}\u{1f}{}\u{1f}{}", text(fs.trace_id), text(fs.tr_texts[0]), text(fs.tr_texts[1]));
+                (n, sum) = (n + 1, sum.wrapping_add(hash(&line)));
+            }
+        }
+        Ok((n, sum))
+    }
+
     /// Bytes of the files that the two `meta.json` name, and of the two `meta.json`.
     fn bytes(&self, live: &Path) -> Result<u64> {
         let mut n = 0;
@@ -1370,6 +1391,20 @@ fn verify(gen: &Path, source: &Source, sums: &Sums, opts: &Options, progress: &U
     // source that stopped in a plain commit has summaries of the commit that is taken back: not compared.)
     if !matches!(source.apart, Some(Apart::Plain { .. })) && traces != source.trace_count()? {
         return Err(refuse(format!("{what}: the new generation has {traces} traces, the source {}", source.trace_count()?)));
+    }
+    // The kept texts of the carried spans came from the summaries of the source (`Source::part`): then every trace
+    // of the new generation must keep the two texts that its summary in the source keeps. A build whose rule takes
+    // another span for a preview fails here, and must read the rows.
+    if !source.carried.is_empty() && source.apart.is_none() {
+        let (old, now) = (source.preview_sum()?, new.preview_sum()?);
+        if old != now {
+            return Err(refuse(format!(
+                "{what}: the new generation does not keep the first characters of the input and the output of every trace as the source keeps them ({} summaries in the source, {} in the new generation{}). The store is the source; nothing of it was changed",
+                old.0,
+                now.0,
+                if old.0 == now.0 { ", and their texts differ" } else { "" }
+            )));
+        }
     }
     new.checksums(gen, &what, w.threads, progress, (3, [80, 100]))?;
     Ok(traces)
