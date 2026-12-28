@@ -130,6 +130,19 @@ pub struct PurgeReport {
     /// The old copy holds the store as it was before the upgrade, with the text that was deleted since. A purge
     /// promises that the text is gone, so it is a finalize of the upgrade too, and `upgrade::undo` refuses after it.
     pub old_copy_bytes_removed: u64,
+    /// The tight pack (docs/pack-design.md section 9; only in the test format): packs that were made again from
+    /// their live rows, packs with no live row that were removed, rows that the new files hold empty, and the
+    /// bytes of the files of those packs before and after.
+    #[cfg(feature = "test-next-format")]
+    pub packs_made_again: u64,
+    #[cfg(feature = "test-next-format")]
+    pub packs_removed: u64,
+    #[cfg(feature = "test-next-format")]
+    pub pack_rows_emptied: u64,
+    #[cfg(feature = "test-next-format")]
+    pub pack_bytes_before: u64,
+    #[cfg(feature = "test-next-format")]
+    pub pack_bytes_after: u64,
 }
 
 /// One merge of a purge: the segments that it writes again, into one new segment.
@@ -278,6 +291,13 @@ impl Store {
             return Err(Error::ReadOnly);
         }
         let mut report = PurgeReport { bytes_before: self.disk_bytes()?, ..Default::default() };
+        // The packs (docs/pack-design.md section 9, step 1): the pack job that runs is cancelled, and the purge waits
+        // for its end. So its files are gone, and no job and no pack that is made again runs next to this purge: a
+        // pack made before a purge is never published after it.
+        #[cfg(feature = "test-next-format")]
+        let _packs = self.front.as_ref().map(|f| f.pack.alone("a purge of deleted spans"));
+        #[cfg(feature = "test-next-format")]
+        super::publish::step(31);
         // The old copy of an upgrade in place first (docs/DESIGN-UPGRADE.md B10): this store holds the writer lock.
         if let Some((root, live)) = &self.path {
             report.old_copy_bytes_removed = super::upgrade::purge_old_copy(root, live)?;
@@ -303,6 +323,10 @@ impl Store {
         for round in 0..2 {
             let jobs = self.ask(|ack| Msg::Purge { first: round == 0, clean: clean.clone(), ack })?;
             tried = jobs.iter().flat_map(|j| j.ids.iter().copied()).collect();
+            #[cfg(feature = "test-next-format")]
+            if round == 0 {
+                super::publish::step(32);
+            }
             let mut lost = false;
             for job in jobs {
                 match job.done.wait() {
@@ -330,6 +354,9 @@ impl Store {
             return Err(refuse(format!("purge: segment {} could not be written again; its deleted documents are still on disk ({why})", id.uuid_string())));
         }
         report.segments_with_deleted = left.len() as u64;
+        // Steps 3 and 4 of section 9: every pack with a dead row is made again, in one commit.
+        #[cfg(feature = "test-next-format")]
+        self.purge_packs(&mut report)?;
         report.bytes_after = self.disk_bytes()?;
         Ok(report)
     }

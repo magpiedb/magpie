@@ -461,6 +461,162 @@ impl Writer {
         Ok(())
     }
 
+    /// One run of a pack that is MADE AGAIN (design 3.14): the rows of the run `rows` of the old file, in their order
+    /// and with their numbers. `texts`: the unpacked frame of the old file that holds the run. `live(row)`: the start
+    /// of the span whose document names the row; None: no live document names it, the row is DEAD and is written
+    /// empty. No trace may be open (`row`), and every run of the old file is given, in the order of the file.
+    ///
+    /// A dead row is `d = 1, cut = the input of the row before, rest 0, output 0`; a dead first row is `0, 0, 0`. A
+    /// live row keeps its link when the row it shares with lives. When that row is dead, the text that the two
+    /// shared must stay: the live row shares it with the nearest row that still has it (a live row above the dead
+    /// one, or the live row that took the text of the dead one before: its STAND-IN), and takes the rest itself.
+    /// So each byte of a dead row that a live row needs is written once, and a run does not grow.
+    ///
+    /// Why each new cut is right (3.5): two rows that share `a` and `b` bytes with one row share `min(a, b)` bytes
+    /// with each other, and that place is a cut of the old file: right after a plain sign, or the end of two equal
+    /// inputs. The check before the publish reads the file as any reader does and compares every row.
+    pub fn again_run(&mut self, texts: &Unpacked, rows: std::ops::Range<usize>, live: &mut dyn FnMut(usize) -> Option<i64>) -> Res<()> {
+        if !self.trace.ended && self.trace.given > 0 {
+            return limit("a run of a pack that is made again was given inside an open trace");
+        }
+        let wrong = || Fault::Wrong("a pack that is made again: the frame does not have the rows of its run".into());
+        let (base, n) = (rows.start, rows.len());
+        within(n, MAX_RUN_ROWS, "rows in a run")?;
+        let first = texts.rows().start;
+        // For each row of the run: the old link (`up` as a row of the run, `keep`), and if it lives.
+        let mut old: Vec<(u32, u32)> = Vec::with_capacity(n);
+        let mut starts: Vec<Option<i64>> = Vec::with_capacity(n);
+        for row in rows.clone() {
+            let r = texts.row(row).ok_or_else(wrong)?;
+            let up = match r.keep {
+                0 => NONE,
+                _ => (r.up as usize + first).checked_sub(base).filter(|u| *u < row - base).ok_or_else(wrong)? as u32,
+            };
+            old.push((up, r.keep));
+            starts.push(if planted(41) { Some(0) } else { live(row) });
+        }
+        let dead = |i: u32| starts[i as usize].is_none();
+        // The stand-in of a dead row: a live row that has its first `.1` bytes.
+        let mut stand: Vec<(u32, u32)> = vec![(NONE, 0); n];
+        let (mut head, mut tails, mut outs) = (vec![], vec![], vec![]);
+        let (mut main, mut root, mut roots) = (0u32, (0u32, 0u32), 0u32);
+        let mut times: Option<(i64, i64)> = None;
+        // Bytes of the input of the row before, as the new file has it.
+        let mut before = 0u64;
+        let mut whole = vec![];
+        for i in 0..n {
+            let Some(at) = starts[i] else {
+                match i {
+                    0 => {
+                        head.extend([0, 0, 0]);
+                        (main, root) = (0, (tails.len() as u32, 0));
+                    }
+                    _ => {
+                        vput(&mut head, 1);
+                        vput(&mut head, before);
+                        head.extend([0, 0]);
+                    }
+                }
+                before = 0;
+                continue;
+            };
+            times = Some(times.map_or((at, at), |t| (t.0.min(at), t.1.max(at))));
+            let row = base + i;
+            let (up, keep) = old[i];
+            // The link in the new file: the row it shares with, and how many bytes.
+            let mut link = (NONE, 0u32);
+            if keep > 0 && !dead(up) {
+                link = (up, keep);
+            } else if keep > 0 {
+                let (mut p, mut k) = (up, keep);
+                loop {
+                    if !dead(p) {
+                        if k > link.1 {
+                            link = (p, k);
+                        }
+                        break;
+                    }
+                    let (s, has) = stand[p as usize];
+                    if s != NONE && has.min(k) > link.1 && !planted(42) {
+                        link = (s, has.min(k));
+                    }
+                    k = k.min(old[p as usize].1);
+                    if k <= link.1 {
+                        break;
+                    }
+                    p = old[p as usize].0;
+                }
+                // This row stands in for each dead row above it that it has more of than the stand-in so far.
+                let (mut p, mut k) = (up, keep);
+                while k > 0 && dead(p) {
+                    if stand[p as usize].0 == NONE || stand[p as usize].1 < k {
+                        stand[p as usize] = (i as u32, k);
+                    }
+                    k = k.min(old[p as usize].1);
+                    p = old[p as usize].0;
+                }
+            }
+            let own = texts.rest(row).ok_or_else(wrong)?;
+            let out = texts.output(row).ok_or_else(wrong)?;
+            let rest_at = tails.len();
+            if link.1 == keep {
+                tails.extend_from_slice(own);
+            } else {
+                // The text that it shared with a dead row and that no live row has before it: its own now.
+                whole.clear();
+                if !texts.input(row, &mut whole) {
+                    return Err(wrong());
+                }
+                tails.extend_from_slice(&whole[link.1 as usize..]);
+            }
+            let rest = (tails.len() - rest_at) as u32;
+            match link.1 {
+                0 => {
+                    vput(&mut head, 0);
+                    (main, root) = (i as u32, (rest_at as u32, rest));
+                    roots += (rest > 0) as u32;
+                }
+                shared => {
+                    let p = link.0 as usize;
+                    let of = texts.input_len(base + p).ok_or_else(wrong)? as u64;
+                    vput(&mut head, (i - p) as u64);
+                    vput(&mut head, of - shared as u64);
+                }
+            }
+            vput(&mut head, rest as u64);
+            vput(&mut head, out.len() as u64);
+            outs.extend_from_slice(out);
+            before = texts.input_len(row).ok_or_else(wrong)? as u64;
+        }
+        let text = |b: &[u8]| std::str::from_utf8(b).map(special).map_err(|_| Fault::Wrong("a pack that is made again: a rest of a row is cut inside a character".into()));
+        let first_input = &tails[root.0 as usize..(root.0 + root.1) as usize];
+        // A run with no live row has no time: `first` is after `last`.
+        let (lo, hi) = times.unwrap_or((1, 0));
+        let run = Run {
+            at: self.bin.len(),
+            head: head.len() as u32,
+            tails: tails.len() as u32,
+            outs: outs.len() as u32,
+            rows: n as u32,
+            main,
+            root_at: root.0,
+            root_len: root.1,
+            group: if first_input.len() >= 256 { hash128(&first_input[..256]) } else { 0 },
+            other_roots: roots > (root.1 > 0) as u32,
+            first: lo,
+            last: hi,
+            special: text(&tails)? | text(&outs)?,
+        };
+        for b in [&head, &tails, &outs] {
+            self.bin.write(b)?;
+        }
+        self.new_text += (tails.len() + outs.len()) as u64;
+        self.rows += n as u32;
+        self.runs.push(run);
+        self.trace.ended = true;
+        Ok(())
+    }
+
     /// The order of the rows of the open run in the pack: the tree of the inputs, from the root down. Of two rows
     /// that share with one row, the one that shares more comes first, and the largest tree comes last. So the rows
     /// that have a piece of input are neighbours, and most often the last rows of the run.
@@ -1107,7 +1263,7 @@ impl Writer {
         within(start.len(), MAX_START, "bytes in the start text")?;
         made.start_text = start.len();
         // 3. The frames, packed, straight into the file; and the directory.
-        let mut out = Out { file: BufWriter::with_capacity(1 << 20, file), at: 0, foot: Footer { format: FORMAT, schema: crate::span::SCHEMA_VERSION, tokenizer: TOKENIZER, start_in: START_HERE, id, generation, rows: self.rows, runs: self.runs.len() as u32, frames: n as u32, parts: vec![] } };
+        let mut out = Out { file: BufWriter::with_capacity(1 << 20, file), at: 0, foot: Footer { format: FORMAT, schema: crate::span::SCHEMA_VERSION, tokenizer: if planted(40) { TOKENIZER - 1 } else { TOKENIZER }, start_in: START_HERE, id, generation, rows: self.rows, runs: self.runs.len() as u32, frames: n as u32, parts: vec![] } };
         let mut directory = vec![];
         {
             let dictionary = (!start.is_empty()).then(|| zstd::dict::EncoderDictionary::copy(&start, shape.level));

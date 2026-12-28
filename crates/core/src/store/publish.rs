@@ -75,7 +75,7 @@ pub struct PackStatus {
     pub rows: u64,
     pub rows_live: u64,
     pub rows_dead: u64,
-    /// Rows that a purge emptied. No purge of a pack is built (gate 8): always 0.
+    /// Rows that the packs hold empty: no live document named them when their pack was made again (gate 8).
     pub rows_emptied: u64,
     /// Traces that a job of this process found over a limit of a pack, and traces that it could not read.
     pub traces_over_limit: u64,
@@ -92,6 +92,9 @@ pub struct PackStatus {
     /// Packs of this process with fewer lists, and common keys that were left out (pack-join-fixes.md).
     pub lists_over_room: u64,
     pub common_left_out: [u64; 2],
+    /// Packs that this process made again (a new generation), and packs with no live row that it let go (gate 8).
+    pub packs_again: u64,
+    pub packs_let_go: u64,
 }
 
 /// `testing::publish_wrong`: the next jobs of this process write documents against rule I4. No file of a pack is

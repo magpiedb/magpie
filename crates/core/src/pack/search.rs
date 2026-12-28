@@ -876,6 +876,10 @@ fn part_rows(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
 }
 fn part_sets(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
     let (pack, rows, needs) = (x.pack, x.pack.rows(), &p.needs);
+    // A pack of an older tokenizer (design 3.12, gate 8): no list and no block is used. The text of each row says.
+    if pack.footer().old_words() {
+        return Ok(Sets { sure: Bits::new(rows), may: inside.clone() });
+    }
     let mut may = inside.clone();
     let chained = needs.len() > 1 && pack.lists() >= 2;
     // Whole words first, the long ones before the short ones: they are rare, and one page answers each.

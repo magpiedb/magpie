@@ -197,7 +197,9 @@ impl Footer {
             return bad(format!("a pack of format {format}, and this build reads format {FORMAT}"));
         }
         let (schema, tokenizer, start_in, id) = (get32(&mut b)?, get32(&mut b)?, get32(&mut b)?, get64(&mut b)?);
-        if tokenizer != TOKENIZER {
+        // An OLDER number is read: its texts do not depend on the tokenizer (3.12). Its lists, blocks and masks are not
+        // used (`Footer::old_words`), and the store makes the pack again. A later number is of a later build.
+        if tokenizer > TOKENIZER {
             return bad(format!("the lists of a pack are made with tokenizer {tokenizer}, and this build has {TOKENIZER}"));
         }
         if start_in != START_HERE {
@@ -233,6 +235,11 @@ impl Footer {
             return bad("the parts of a pack do not fill its file");
         }
         Ok(Footer { format, schema, tokenizer, start_in, id, generation, rows, runs, frames, parts: list })
+    }
+    /// The words of this pack were made by older rules than those of this build (3.12): its lists, its blocks and its
+    /// masks say nothing here. Its texts are read as they are.
+    pub fn old_words(&self) -> bool {
+        self.tokenizer != TOKENIZER
     }
     pub fn part(&self, kind: u16) -> Option<&Piece> {
         self.parts.iter().find(|p| p.kind == kind)

@@ -54,6 +54,15 @@ pub(crate) struct Named {
     pub len: u64,
     /// The checksum of its footer, as its tail has it.
     pub crc: u32,
+    /// Rows that this generation holds EMPTY because no live document named them when it was made (design 3.14, gate
+    /// 8). They are not "dead" any more: the rows of a pack less its live rows less these are the dead rows that
+    /// still hold a text. 0, and left out, in a generation 0.
+    #[serde(default, skip_serializing_if = "no_row")]
+    pub emptied: u32,
+}
+
+fn no_row(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Named {
