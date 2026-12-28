@@ -135,6 +135,13 @@ fn mixed_world(seed: u64) -> (Pair, Rng) {
                     for st in p.both() {
                         st.delete_trace(&gone).unwrap();
                     }
+                    if rng.one_in(2) {
+                        p.commit();
+                        // Merges: several packs in one segment.
+                        for st in p.both() {
+                            st.purge_deleted().unwrap();
+                        }
+                    }
                 }
             }
             _ if step > 4 && rng.one_in(2) => p.reopen(),
@@ -271,6 +278,41 @@ fn eight_callers_with_a_small_account_all_end() {
         println!("review 7: limit {limit}, floor {floor}: {} rounds of 5 calls; {state:?}; real bytes at most {}, over the reserved at most {}", done.load(Relaxed), got.ph_peak[PACKS], got.over[PACKS]);
         assert!(got.ph_peak[PACKS] <= limit as isize && got.over[PACKS] <= 64 << 10, "the allocator saw {} bytes, {} over the reserved", got.ph_peak[PACKS], got.over[PACKS]);
         assert!(state.high <= limit && state.counts[5] == 0, "{state:?}");
+    }
+}
+
+/// Twelve packs whose documents a purge merged into ONE segment, with times that overlap. (Each pack is still one
+/// unbroken range of documents there: no test has a pack with two ranges, or one in two segments.)
+#[test]
+fn twelve_packs_in_one_segment() {
+    let _one = alone();
+    let mut p = Pair::new("rev7-mixed", true);
+    // 12 runs of 8 spans over the whole time of the store: every pack is everywhere in the time order.
+    for k in 0..12i64 {
+        let spans = (0..8i64).map(|i| { let mut s = Span::new(format!("m{k:02}"), format!("s{i}"), "tool_call", if k == 5 { i * 1000 } else { (i * 97 + k * 31) % 700 + (k % 3) * 400 }); s.input = format!("common words {k} {i}"); s }).collect();
+        p.write(spans, false);
+        p.commit();
+        p.publish(&[format!("m{k:02}")]);
+    }
+    for t in ["x", "y"] {
+        p.write(vec![Span::new(t, "s", "tool_call", 1)], false);
+    }
+    p.commit();
+    // A dead document in each segment, so that a purge writes them again together.
+    for k in 0..12i64 {
+        let mut s = Span::new(format!("m{k:02}"), "s3", "tool_call", 350);
+        s.input = "common words of a new text".into();
+        p.write(vec![s], true);
+    }
+    p.commit();
+    for st in p.both() {
+        let r = st.purge_deleted().unwrap();
+        println!("review 7: the purge wrote {} segments again", r.segments_rewritten);
+    }
+    for sort in [Sort::Newest, Sort::Oldest] {
+        for limit in [1, 2, 3, 7, 50] {
+            assert_eq!(walk(p.packed(), &word("common"), sort, limit, None, &mut 0), walk(p.control(), &word("common"), sort, limit, None, &mut 0), "{sort:?}, pages of {limit}");
+        }
     }
 }
 
