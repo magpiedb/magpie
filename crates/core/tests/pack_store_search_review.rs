@@ -119,6 +119,7 @@ fn spans(rng: &mut Rng, trace: &str, at: i64) -> Vec<Span> {
             s.tags = if rng.one_in(2) { vec!["t".into(), "x".into()] } else { vec![] };
             s.attributes = rng.one_in(2).then(|| json!({"n": rng.below(3), "f": 0.5, "deep": {"on": rng.one_in(2)}}));
             s.input_tokens = rng.below(50) as u64;
+            s.cost = Some(rng.below(4) as f64);
             if rng.one_in(4) {
                 s.status = Status::Error;
                 let words = 1 + rng.below(4);
@@ -238,6 +239,10 @@ fn answers(st: &Store, f: &Value, g: &Value) -> Vec<String> {
             Err(e) => panic!("{q}: {e}"),
         }
     }
+    let cost: Contract = read(json!({"version": 1, "scope": {}, "mode": "forbid", "predicate": {"costAbove": {"span": f, "nanos": 3_000_000_000u64}}}));
+    out.push(format!("cost {}", said(st.check_contract(&cost))));
+    let v: VerifyQuery = read(json!({"contract": cost, "heldOut": {"anySpan": [g]}, "knownFailures": ["r1", "r2"], "knownSuccesses": ["r3"]}));
+    out.push(format!("verify {}", said(st.verify_contract(&v))));
     out
 }
 
@@ -606,6 +611,9 @@ fn a_filter_that_the_control_answers_is_not_refused() {
     let traces = p.traces();
     testing::publish_packs(&p.st[0], &traces, None).unwrap();
     let mut other = Vec::new();
+    // Both refuse this one, with the same words: a refusal, not a damaged pack.
+    let all: Filter = read(json!({"text": {"words": "a"}, "errorText": {"contains": "z q"}}));
+    assert!(p.st.iter().all(|s| matches!(s.count(&all), Err(Error::InvalidQuery(_)))));
     for f in [
         json!({"text": {"words": "nowhere"}, "errorText": {"contains": "z q"}}),
         json!({"kind": "none", "text": {"words": "a"}, "errorText": {"contains": "z q"}}),
@@ -620,4 +628,49 @@ fn a_filter_that_the_control_answers_is_not_refused() {
         }
     }
     assert!(other.is_empty(), "with packs another answer than the control for {other:?}");
+}
+
+/// Two damaged packs of three: the error names the first one of the commit in every order, a delete by such a filter
+/// fails at the call, and the store still takes writes, deletes and questions after it.
+#[test]
+fn a_store_goes_on_after_a_delete_that_a_damaged_pack_stopped() {
+    let dir = Dir::new("damage");
+    let path = dir.0.join("s");
+    let st = Store::open(&path, opts(true)).unwrap();
+    let mut files = Vec::new();
+    for i in 0..3 {
+        // Every word is in every row, so only the text can say if they follow each other.
+        let mut two = vec![one(&format!("r{i}"), "ab ba a1 ".repeat(30)), one(&format!("r{i}"), "ba ab a1 ".repeat(30))];
+        two[1].span_id = "t".into();
+        st.write(two).unwrap();
+        st.commit().unwrap();
+        files.push(testing::publish_packs(&st, &[format!("r{i}")], Some(Shape { depth: 1, blocks: 0, ..SHAPE })).unwrap().file);
+    }
+    st.close().unwrap();
+    for f in &files[1..] {
+        let file = internals::live_folder(&path).unwrap().join("packs").join(f);
+        let mut bytes = std::fs::read(&file).unwrap();
+        let at = bytes.len() / 10;
+        bytes[at] ^= 0x55;
+        std::fs::write(&file, &bytes).unwrap();
+    }
+    let st = Store::open(&path, opts(true)).unwrap();
+    let q = json!({"text": {"contains": "ab ba a"}});
+    for order in 0..20 {
+        let before = testing::pack_search_order(1 + order as usize % 4, order);
+        let r = st.count(&read(q.clone()));
+        testing::pack_search_order(before.0, before.1);
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains(&files[1]), "order {order}: {e}");
+    }
+    let what = DeleteTraces::Filter(read(json!({"not": {"anySpan": [q]}})));
+    assert!(st.delete_traces(&what).is_err());
+    st.write(vec![one("new", "ab".into())]).unwrap();
+    st.delete_trace("r2").unwrap();
+    st.delete_trace("r1").unwrap();
+    st.commit().unwrap();
+    // The two damaged packs have no live row now: they are not asked. Of run r0 one span has the words in this order.
+    assert_eq!(st.count(&read(q)).unwrap(), 1);
+    st.close().unwrap();
+    Store::open(&path, opts(true)).unwrap().close().unwrap();
 }
