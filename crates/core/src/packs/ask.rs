@@ -352,7 +352,6 @@ struct Side<'a> {
     i: usize,
     id: u64,
     place: &'a Place,
-    pack: Loaded,
     /// The rows that no live document names (section 9).
     dead: Bits,
     /// The start of each live row. Made when a border of a time range cuts a frame, or for the times of a list.
@@ -360,6 +359,9 @@ struct Side<'a> {
     /// The account had no room for something that the search asked through `Rows`.
     no_room: AtomicBool,
     _lease: Lease,
+    /// The reader. The LAST field: it can hold the lane, and every byte of the floor that this pack took must be
+    /// given back before the lane is free again.
+    pack: Loaded,
 }
 
 impl<'a> Side<'a> {
@@ -378,7 +380,7 @@ impl<'a> Side<'a> {
             }
         }
         let lease = room(one * (1 + call.question.working_sets() + SETS) + page + SMALL)?;
-        let mut side = Side { call, i, id: open.named.id, place, pack, dead: Bits::new(0), starts: OnceLock::new(), no_room: AtomicBool::new(false), _lease: lease };
+        let mut side = Side { call, i, id: open.named.id, place, dead: Bits::new(0), starts: OnceLock::new(), no_room: AtomicBool::new(false), _lease: lease, pack };
         side.dead = side.read_dead()?;
         Ok(side)
     }
