@@ -28,9 +28,9 @@
 //! `SCHEMA_VERSION`, and change the copy of these rules in `tests/model.rs`. `tests/languages.rs` has a real
 //! sentence for each script.
 
-use std::cmp::Ordering::{Equal, Greater, Less};
-
 use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, TextAnalyzer, Token, TokenStream, Tokenizer};
+
+use crate::letters::LETTERS;
 
 pub const NAME: &str = "magpie";
 /// Words of this many bytes or more are not indexed.
@@ -154,20 +154,84 @@ pub(crate) fn is_cjk(c: char) -> bool {
 }
 
 /// The letters and marks that are indexed as pairs: the scripts that Unicode says need a word list to find the
-/// words (line-break class SA in LineBreak.txt), and the Hangul syllables. Their digits are digits as in any script.
-pub(crate) fn is_pair(c: char) -> bool {
-    match c as u32 {
-        0xAC00..=0xD7A3 => true, // Hangul syllables
-        0x0E00..=0x0EFF          // Thai, Lao
-        | 0x1000..=0x109F        // Myanmar (Burmese, Shan, Mon, Karen)
-        | 0x1780..=0x17FF        // Khmer
-        | 0x1950..=0x19DF        // Tai Le, New Tai Lue
-        | 0x1A20..=0x1AAF        // Tai Tham
-        | 0xA9E0..=0xA9FF        // Myanmar extended B
-        | 0xAA60..=0xAADF        // Myanmar extended A, Tai Viet
-        | 0x11700..=0x1174F => c.is_alphabetic() || is_mark(c), // Ahom
-        _ => false,
+/// words (line-break class SA in LineBreak.txt), and the Hangul syllables. Their digits are digits as in any script: they
+/// are not in these ranges. A character here that is no letter and no mark is a sign.
+#[rustfmt::skip]
+const PAIRS: &[(u32, u32)] = &[
+    (0x0E00, 0x0E4F), (0x0E5A, 0x0ECF), (0x0EDA, 0x0EFF),    // Thai, Lao
+    (0x1000, 0x103F), (0x104A, 0x108F), (0x109A, 0x109F),    // Myanmar (Burmese, Shan, Mon, Karen)
+    (0x1780, 0x17DF),                                        // Khmer
+    (0x1950, 0x19CF),                                        // Tai Le, New Tai Lue
+    (0x1A20, 0x1A7F), (0x1A9A, 0x1AAF),                      // Tai Tham
+    (0xA9E0, 0xA9EF), (0xA9FA, 0xA9FF), (0xAA60, 0xAADF),    // Myanmar extended B and A, Tai Viet
+    (0xAC00, 0xD7A3),                                        // Hangul syllables
+    (0x11700, 0x1172F), (0x1173C, 0x1174F),                  // Ahom
+];
+
+/// What a character is for the words. `Mark`: a combining mark that is no letter (`MARKS`), it continues a word and never
+/// starts one. `Letter`: a letter or a digit, those of `is_cjk` too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
+enum Kind {
+    Sign,
+    Mark,
+    Letter,
+    Pair,
+}
+
+/// The kind of each character, two bits for each (D760). The compiler makes it from `LETTERS`, `MARKS` and `PAIRS`. The
+/// standard library adds up 344 numbers to say that U+0E01 (Thai) is a letter (Rust 1.99.1); this table reads one byte.
+/// Nothing after its end has a word.
+static KINDS: [u8; 0x34000 / 4] = {
+    const fn set(kinds: &mut [u8], (mut c, last): (u32, u32), kind: Kind) {
+        while c <= last {
+            let (at, bit) = (c as usize / 4, c % 4 * 2);
+            if bit == 0 && c + 3 <= last {
+                kinds[at] = kind as u8 * 0b0101_0101; // four characters at once
+                c += 4;
+            } else {
+                kinds[at] = kinds[at] & !(3 << bit) | (kind as u8) << bit;
+                c += 1;
+            }
+        }
     }
+    let (mut kinds, mut i) = ([Kind::Sign as u8; 0x34000 / 4], 0);
+    while i < MARKS.len() {
+        set(&mut kinds, MARKS[i], Kind::Mark);
+        i += 1;
+    }
+    i = 0;
+    while i < LETTERS.len() {
+        set(&mut kinds, LETTERS[i], Kind::Letter);
+        i += 1;
+    }
+    i = 0;
+    while i < PAIRS.len() {
+        let (mut c, last) = PAIRS[i];
+        while c <= last {
+            if kinds[c as usize / 4] >> (c % 4 * 2) & 3 != Kind::Sign as u8 {
+                set(&mut kinds, (c, c), Kind::Pair);
+            }
+            c += 1;
+        }
+        i += 1;
+    }
+    kinds
+};
+
+#[inline]
+fn kind(c: char) -> Kind {
+    match KINDS.get(c as usize / 4).map_or(0, |k| k >> (c as u32 % 4 * 2) & 3) {
+        0 => Kind::Sign,
+        1 => Kind::Mark,
+        2 => Kind::Letter,
+        _ => Kind::Pair,
+    }
+}
+
+/// A letter or a mark that is indexed as a pair with the next one (`PAIRS`).
+pub(crate) fn is_pair(c: char) -> bool {
+    kind(c) == Kind::Pair
 }
 
 /// A zero width space. Writers of Khmer (and of Burmese and Thai) put it between words to say where a line may
@@ -176,8 +240,8 @@ const ZWSP: char = '\u{200B}';
 
 /// Combining marks that `char::is_alphanumeric` does not count (it counts 1,380 of the 2,543 marks of Unicode 17,
 /// those with the property Other_Alphabetic). Ranges of general category Mn, Mc, Me from UnicodeData.txt 17.0.0.
-/// Two ranges are one when only letters are between them. Left out on purpose: the variation selectors and the
-/// marks for symbols (U+20D0..U+20FF), which follow digits in emoji such as the keycaps.
+/// Two ranges are one when only letters are between them (`KINDS` has those as letters). Left out on purpose: the
+/// variation selectors and the marks for symbols (U+20D0..U+20FF), which follow digits in emoji such as the keycaps.
 /// The test `marks_table` makes this table again from UnicodeData.txt.
 #[rustfmt::skip]
 const MARKS: &[(u32, u32)] = &[
@@ -210,12 +274,6 @@ const MARKS: &[(u32, u32)] = &[
     (0x1E130, 0x1E136), (0x1E2AE, 0x1E2AE), (0x1E2EC, 0x1E2EF), (0x1E4EC, 0x1E4EF), (0x1E5EE, 0x1E5EF),
     (0x1E8D0, 0x1E8D6), (0x1E944, 0x1E94A),
 ];
-
-/// A combining mark (or a letter between two of them, see `MARKS`). It continues a word and never starts one.
-fn is_mark(c: char) -> bool {
-    let c = c as u32;
-    c >= MARKS[0].0 && MARKS.binary_search_by(|&(lo, hi)| if hi < c { Less } else if lo > c { Greater } else { Equal }).is_ok()
-}
 
 /// Adds a word to a token with the three case rules of the module doc. `LowerCaser` does the rest.
 fn push_folded(out: &mut String, word: &str) {
@@ -333,7 +391,7 @@ impl<'a> Words<'a> {
     }
 
     /// The end of a word whose bytes up to `at` are read: the letters, digits and marks that follow each other. It stops
-    /// before a character of the other two kinds (`is_cjk`, `is_pair`). And: all of it from `at` on is ASCII.
+    /// before a character that is a word or a pair of its own (`is_cjk`, `is_pair`). And: all of it from `at` on is ASCII.
     #[inline]
     fn end_of(&self, mut at: usize) -> (usize, bool) {
         let (bytes, mut ascii) = (self.text.as_bytes(), true);
@@ -353,7 +411,7 @@ impl<'a> Words<'a> {
                 return (at, ascii);
             }
             let (n, len) = char_at(self.text, at);
-            if !(n.is_alphanumeric() || is_mark(n)) || is_cjk(n) || is_pair(n) {
+            if !matches!(kind(n), Kind::Letter | Kind::Mark) || is_cjk(n) {
                 return (at, ascii);
             }
             at += len;
@@ -423,7 +481,7 @@ impl Iterator for Words<'_> {
                         }
                         return Some(Word { position: self.position, from, to, pair: Some((c, n)), ascii: false });
                     }
-                    if !c.is_alphanumeric() {
+                    if kind(c) != Kind::Letter {
                         // a mark with no letter before it is a separator too
                         self.slashes = 0;
                         continue;
@@ -481,7 +539,7 @@ pub(crate) fn each_word<E>(text: &str, room: &mut [String; 2], mut f: impl FnMut
 /// No word goes on over this character, and nothing that comes before it changes the words after it. (A Han or Kana
 /// character is a word alone. A zero width space can be inside a pair.)
 fn is_edge(c: char) -> bool {
-    is_cjk(c) || !(c.is_alphanumeric() || is_mark(c) || is_pair(c) || c == ZWSP)
+    is_cjk(c) || kind(c) == Kind::Sign && c != ZWSP
 }
 
 /// The last place up to `at` where the words can be read from: after an edge, or `from`, a place inside no word.
@@ -721,6 +779,40 @@ mod tests {
             out.push((ts.token().position, ts.token().text.clone()));
         }
         out
+    }
+
+    /// `is_mark` and `is_pair` as they were before the table (D760), with the letters of the standard library. (They hide the
+    /// two of the tokenizer in this module.)
+    fn is_mark(c: char) -> bool {
+        MARKS.iter().any(|&(lo, hi)| (lo..=hi).contains(&(c as u32)))
+    }
+
+    fn is_pair(c: char) -> bool {
+        match c as u32 {
+            0xAC00..=0xD7A3 => true,
+            0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x1950..=0x19DF | 0x1A20..=0x1AAF | 0xA9E0..=0xA9FF | 0xAA60..=0xAADF | 0x11700..=0x1174F => {
+                c.is_alphabetic() || is_mark(c)
+            }
+            _ => false,
+        }
+    }
+
+    /// The table of the kinds gives for every character what the rule with the standard library gives.
+    #[test]
+    fn the_table_is_the_rule() {
+        let what_to_do = "The words of a text are in the files of every store. If a new Rust brought a new Unicode version: keep the table as \
+                          it is, so that old stores stay right, and decide a step of the file format in docs/PLAN.md. Never make the \
+                          table again without that decision (crates/core/docs/agent-queries.md, D760).";
+        for c in '\0'..=char::MAX {
+            let want = match () {
+                _ if is_pair(c) => Kind::Pair,
+                _ if c.is_alphanumeric() => Kind::Letter,
+                _ if is_mark(c) => Kind::Mark,
+                _ => Kind::Sign,
+            };
+            assert_eq!(kind(c), want, "U+{:04X}. {what_to_do}", c as u32);
+            assert_eq!(is_edge(c), is_cjk(c) || !(c.is_alphanumeric() || is_mark(c) || is_pair(c) || c == ZWSP), "U+{:04X}", c as u32);
+        }
     }
 
     /// The word rules as they were written first, one character after the other. The words are in the files of every

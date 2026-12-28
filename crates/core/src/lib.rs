@@ -49,6 +49,7 @@ mod group;
 mod hand;
 mod idset;
 mod json;
+mod letters;
 mod load;
 mod mask;
 mod merge;

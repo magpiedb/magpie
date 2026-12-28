@@ -1,0 +1,14 @@
+Loads of made-up chats in five scripts (`langset.py <folder>`: 40 traces, 24 model calls each, 960 spans a set), engine a51553d2
+(D759) and the same with the table of the letters (D760). Billions of instructions of the whole process (macOS, `/usr/bin/time -l`),
+3 runs of each, no other counter. Counts, not times: other work ran on the laptop. The words are random letters of the script.
+
+thai     120.4 MB  pieces off  before 41.60, 41.70, 41.64  after 16.80, 16.84, 16.74  median 41.64 -> 16.80 (-59.7%)  segments 2  bytes on disk 60746259 to 60746348 -> 60746225 to 60746390
+thai     120.4 MB  pieces on   before 82.46, 82.47, 82.46  after 16.91, 16.90, 16.90  median 82.46 -> 16.90 (-79.5%)  segments 1  bytes on disk 9748230 to 9748261 -> 9748249 to 9748334
+hindi    128.0 MB  pieces off  before 14.83, 14.85, 14.84  after 10.54, 10.53, 10.55  median 14.84 -> 10.54 (-29.0%)  segments 2  bytes on disk 11931649 to 11931753 -> 11931653 to 11931726
+hindi    128.0 MB  pieces on   before 22.15, 22.13, 22.14  after 10.95, 10.94, 10.94  median 22.14 -> 10.94 (-50.6%)  segments 1  bytes on disk 4671900 to 4671957 -> 4671884 to 4671950
+arabic    54.8 MB  pieces off  before  6.82,  6.84,  6.83  after  5.30,  5.30,  5.31  median  6.83 ->  5.30 (-22.4%)  segments 1  bytes on disk 8813822 to 8813832 -> 8813835 to 8813911
+arabic    54.8 MB  pieces on   before 10.81, 10.81, 10.81  after  6.88,  6.88,  6.88  median 10.81 ->  6.88 (-36.4%)  segments 1  bytes on disk 3534754 to 3534841 -> 3534767 to 3534810
+russian   55.0 MB  pieces off  before  6.24,  6.26,  6.24  after  5.28,  5.28,  5.28  median  6.24 ->  5.28 (-15.4%)  segments 1  bytes on disk 8767000 to 8767032 -> 8766983 to 8767035
+russian   55.0 MB  pieces on   before  9.38,  9.38,  9.38  after  7.45,  6.88,  6.88  median  9.38 ->  6.88 (-26.7%)  segments 1  bytes on disk 3525859 to 3525970 -> 3525923 to 3525991
+korean    37.5 MB  pieces off  before  4.34,  4.35,  4.35  after  4.33,  4.34,  4.33  median  4.35 ->  4.33 ( -0.5%)  segments 1  bytes on disk 10569898 to 10569945 -> 10569941 to 10569983
+korean    37.5 MB  pieces on   before  5.75,  5.75,  5.75  after  5.71,  5.73,  5.71  median  5.75 ->  5.71 ( -0.7%)  segments 1  bytes on disk 3689788 to 3689893 -> 3689803 to 3689868

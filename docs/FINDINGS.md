@@ -13400,6 +13400,51 @@ Only on `real-lmcache` the ranges do not meet. Its peak memory went from 665 to 
 
 **Two of them passed at first.** No test read back two large writes from one file of the spool, so a wrong place in the file or a lost end of a buffer went unseen. The first gap was in `main` too. The new test has both cases now.
 
+### A table for the letters (D760)
+
+**The cause.** For each character that is not ASCII the tokenizer asked the standard library: is this a letter? That library keeps its letters as a list of distances and adds them up. For the first Russian letter that is 30 numbers, for Hindi 102 and for Thai 344 (`library/core/src/unicode/unicode_data.rs` of Rust 1.99.1).
+
+**The change.** The tokenizer has its own table: two bits for each character, 53 KB in all, made by the compiler from ranges in the source. One question reads one byte.
+
+**A second reason.** The words of a text are a part of the file format. Until now they followed the Unicode version of the compiler. The table is the same with every compiler.
+
+Billions of instructions of a load:
+
+| Set | Pieces on, before | Now | Change | Pieces off, before | Now | Change |
+|---|---|---|---|---|---|---|
+| `heavy` | 898.6 | 886.0 | -1.4% | 765.2 | 756.0 | -1.2% |
+| `small` | 378.0 | 373.5 | -1.2% | 304.9 | 301.9 | -1.0% |
+| `real-wildchat` | 398.2 | 370.7 | -6.9% | 357.8 | 337.5 | -5.7% |
+| `real-swe-smith` | 298.5 | 291.1 | -2.5% | 273.4 | 267.0 | -2.3% |
+| `real-lmcache` | 148.1 | 145.7 | -1.6% | 149.7 | 149.3 | -0.3% |
+
+**Five scripts.** Made-up chats of 960 calls, 38 to 128 MB a set, random words of one script each (`languages-d760.txt`). Billions of instructions of a load, medians of 3:
+
+| Script | Pieces on, before | Now | Change | Pieces off, before | Now | Change |
+|---|---|---|---|---|---|---|
+| Thai | 82.5 | 16.9 | -80% | 41.6 | 16.8 | -60% |
+| Hindi | 22.1 | 10.9 | -51% | 14.8 | 10.5 | -29% |
+| Arabic | 10.8 | 6.9 | -36% | 6.8 | 5.3 | -22% |
+| Russian | 9.4 | 6.9 | -27% | 6.2 | 5.3 | -15% |
+| Korean | 5.8 | 5.7 | -1% | 4.3 | 4.3 | 0% |
+
+A load of Thai with pieces cost two times one without. Now the two are equal.
+
+**What stays the same.** A test compares the table with the rule of before for every character of Unicode. The answers of the five sets are right, the segments are the same, and the bytes on disk are at most 278 bytes outside the range of three runs of `main` (`answers-d760.txt`). 13 planted bugs each fail a test.
+
+**Hostile texts** (`hostile-d760.txt`). The texts that D757 made expensive are cheap now. ASCII texts with long words or only signs still cost more than before D757, and the Thai text with 90 zero width spaces. Instructions for each byte, to find the places of the cuts:
+
+| Text of 1 MB | Before D757 | With D757 | Now |
+|---|---|---|---|
+| Thai and Latin letters, no space | 1,527 | 11,598 | 370 |
+| Zero width spaces only | 190 | 1,169 | 95 |
+| Thai with 90 zero width spaces between two words | 26 | 551 | 55 |
+| One long Thai run | 1,734 | 6,028 | 181 |
+| One word, or signs only | 4 | 41 | 37 to 41 |
+| Plain words | 6 | 3 | 3 |
+
+**Limits.** No time was measured yet. The made-up sets are for a count: no real Thai or Hindi was loaded. To make a letter lower case the tokenizer still asks the standard library, so that part follows the compiler.
+
 ### The peak memory is the groups at work
 
 **The question.** With D757 the peak of a load of `real-wildchat` with pieces went up by 300 MB. Does a new stage hold memory that no limit counts?

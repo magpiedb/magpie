@@ -1144,6 +1144,7 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D757 | BUILT. The cutter reads the words around a possible cut and at the end of a text, not all of them. The positions of the pieces are counted only for a text that is cut. Each text is cut at the same places as before (F226). |
 | D758 | BUILT. The words around a seam are written in the packed form of a document at once, not as a list of strings that is copied and then packed. The document has the same bytes. One more type in our Tantivy, `PackedTokens` (F226). |
 | D759 | BUILT. A store with pieces and no write log has its pending spans in the spool with input and output as they are, and only the rest of a span as JSON. The spool has this one layout, also for small writes. The write log does not change (F226). |
+| D760 | BUILT. The tokenizer has its own table for the kind of each character (sign, mark, letter, letter of a pair), two bits for each. It no longer asks the standard library. So the words of a text do not change with the Unicode version of the compiler. The words are the same as before, so the file format stays 14. A new Unicode version is a new decision here, never a silent change (F226). |
 
 ## Reads of stored text, with pieces on and off (ANU-72, 2026-12-27)
 
