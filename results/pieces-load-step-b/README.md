@@ -1,11 +1,15 @@
 # The work of a load with pieces, part by part, and three changes (F226, 2026-12-28)
 
-Counts of instructions, no times. One laptop with other work on it.
+The files `*.txt` are counts of instructions, with no times, on a laptop with other work on it. `run14/` is a race on the same
+laptop when it was quiet.
 
 | File | What it has |
 |---|---|
 | `counts-d757.txt` | the parts of a load on five sets, before and after D757 |
 | `answers-d757.txt` | the answers, the segments and the bytes on disk with D757 |
+| `run14/` | the race of D757, 20:08 to 20:16, 3 rounds, on AC power: `p0` is ffb1b1db (the engine of `main`), `p1` is 4a95a859 (D757). `off/` and `on/`: pieces off and on. The medians: `python3 results/pieces-first-load-ab/sum-two.py results/pieces-load-step-b/run14/on` |
+| `counts-d758.txt` | the parts of a load on five sets, before and after D758 |
+| `answers-d758.txt` | the answers, the segments and the bytes on disk with D758 |
 | `hostile-d757.txt` | the cutter on 18 hostile and plain texts of 1 MB and 4 MB, before and after D757 |
 
-The real sets are private. The files hold counts and sizes, and no text of a data set.
+The real sets are private. The files hold counts, times and sizes, and no text of a data set.

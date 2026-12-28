@@ -51,43 +51,51 @@ impl BinarySerializable for PreTokenizedString {
     }
 }
 
+/// The bytes of a number in the packed form.
+fn number_bytes(n: usize) -> usize {
+    (n | 1).ilog2() as usize / 7 + 1
+}
+
+fn put_number(out: &mut Vec<u8>, mut n: usize) {
+    while n >= 0x80 {
+        out.push(n as u8 | 0x80);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+fn put_text(out: &mut Vec<u8>, t: &str) {
+    put_number(out, t.len());
+    out.extend_from_slice(t.as_bytes());
+}
+
 /// A change of Magpie: the form that a `CompactDoc` holds in memory. (`BinarySerializable` is the form of the doc store,
 /// JSON; the files keep it.) The text, the number of tokens, then each token: four numbers and its text. A number is
 /// written seven bits at a time, the low ones first.
 impl PreTokenizedString {
     /// The bytes that `write_packed` writes.
     pub fn packed_bytes(&self) -> usize {
-        let number = |n: usize| (n | 1).ilog2() as usize / 7 + 1;
-        let text = |t: &str| number(t.len()) + t.len();
+        let text = |t: &str| number_bytes(t.len()) + t.len();
         let token = |t: &Token| {
-            number(t.offset_from)
-                + number(t.offset_to)
-                + number(t.position)
-                + number(t.position_length)
+            number_bytes(t.offset_from)
+                + number_bytes(t.offset_to)
+                + number_bytes(t.position)
+                + number_bytes(t.position_length)
                 + text(&t.text)
         };
-        text(&self.text) + number(self.tokens.len()) + self.tokens.iter().map(token).sum::<usize>()
+        text(&self.text)
+            + number_bytes(self.tokens.len())
+            + self.tokens.iter().map(token).sum::<usize>()
     }
 
     pub(crate) fn write_packed(&self, out: &mut Vec<u8>) {
-        fn number(out: &mut Vec<u8>, mut n: usize) {
-            while n >= 0x80 {
-                out.push(n as u8 | 0x80);
-                n >>= 7;
-            }
-            out.push(n as u8);
-        }
-        fn text(out: &mut Vec<u8>, t: &str) {
-            number(out, t.len());
-            out.extend_from_slice(t.as_bytes());
-        }
-        text(out, &self.text);
-        number(out, self.tokens.len());
+        put_text(out, &self.text);
+        put_number(out, self.tokens.len());
         for t in &self.tokens {
             for n in [t.offset_from, t.offset_to, t.position, t.position_length] {
-                number(out, n);
+                put_number(out, n);
             }
-            text(out, &t.text);
+            put_text(out, &t.text);
         }
     }
 
@@ -135,6 +143,61 @@ impl PreTokenizedString {
             }
         }
         In(data).all().ok_or_else(damaged)
+    }
+}
+
+/// A change of Magpie: a [`PreTokenizedString`] in its packed form from the start, for words with a position and nothing more
+/// (no text, no offsets, each one position long). `CompactDoc::add_packed_tokens` copies its bytes: no string is made for a word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackedTokens {
+    bytes: Vec<u8>,
+    left: usize,
+}
+
+impl PackedTokens {
+    /// The bytes of `tokens` words, whose `word_bytes` together are `words`.
+    pub fn bytes_for(tokens: usize, words: usize) -> usize {
+        number_bytes(0) + number_bytes(tokens) + words
+    }
+
+    /// The bytes that `push` writes for one word.
+    pub fn word_bytes(position: usize, word: &str) -> usize {
+        2 * number_bytes(0)
+            + number_bytes(position)
+            + number_bytes(1)
+            + number_bytes(word.len())
+            + word.len()
+    }
+
+    /// With room for `bytes` (`bytes_for`). The number of words is written first: exactly `tokens` calls of `push` follow.
+    pub fn new(tokens: usize, bytes: usize) -> PackedTokens {
+        let mut out = Vec::with_capacity(bytes);
+        put_text(&mut out, "");
+        put_number(&mut out, tokens);
+        PackedTokens {
+            bytes: out,
+            left: tokens,
+        }
+    }
+
+    /// The next word.
+    pub fn push(&mut self, position: usize, word: &str) {
+        self.left = self.left.checked_sub(1).expect("a word more than `new` was told");
+        for n in [0, 0, position, 1] {
+            put_number(&mut self.bytes, n);
+        }
+        put_text(&mut self.bytes, word);
+    }
+
+    /// The packed form (`PreTokenizedString::packed_bytes` is its length).
+    pub fn as_bytes(&self) -> &[u8] {
+        assert_eq!(self.left, 0, "a word less than `new` was told");
+        &self.bytes
+    }
+
+    /// The memory that it holds.
+    pub fn capacity(&self) -> usize {
+        self.bytes.capacity()
     }
 }
 
@@ -210,6 +273,39 @@ mod tests {
             assert_eq!(token_stream.token(), &expected_token);
         }
         assert!(!token_stream.advance());
+    }
+
+    /// A change of Magpie: words that are packed one by one are the bytes of the same `PreTokenizedString`, and their room is
+    /// known before.
+    #[test]
+    fn test_words_packed_one_by_one() {
+        let positions = [0, 1, 127, 128, 16_383, 16_384, u32::MAX as usize, usize::MAX];
+        let words = ["", "a", "wörd", "日本", "\"\\\u{2}", &"x".repeat(127), &"x".repeat(128)];
+        for n in [0, 1, 127, 128, 3000] {
+            let word = |i: usize| (positions[i / 3 % positions.len()], words[i % words.len()]);
+            let bytes = PackedTokens::bytes_for(
+                n,
+                (0..n).map(|i| PackedTokens::word_bytes(word(i).0, word(i).1)).sum(),
+            );
+            let mut packed = PackedTokens::new(n, bytes);
+            (0..n).for_each(|i| packed.push(word(i).0, word(i).1));
+            assert_eq!((packed.as_bytes().len(), packed.capacity()), (bytes, bytes));
+            let one = PreTokenizedString {
+                text: String::new(),
+                tokens: (0..n)
+                    .map(|i| Token {
+                        offset_from: 0,
+                        offset_to: 0,
+                        position: word(i).0,
+                        text: word(i).1.to_string(),
+                        position_length: 1,
+                    })
+                    .collect(),
+            };
+            let mut want = Vec::new();
+            one.write_packed(&mut want);
+            assert_eq!(packed.as_bytes(), want);
+        }
     }
 
     /// A change of Magpie: the form in memory gives back every token as it was, and says its length before.

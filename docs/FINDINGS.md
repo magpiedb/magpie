@@ -13126,7 +13126,7 @@ It is more than 1, because the traces index replaces its commit record and its s
 
 ## F226. A load with pieces read the words of every long text, and cut one text of ten
 
-**Status: MEASURED** (counts; the times are not measured yet). Date: 2026-12-28. Main at 2e87311e, with and without each change. Raw files: `results/pieces-load-step-b/`.
+**Status: MEASURED** (counts for each change; the times for D757 only). Date: 2026-12-28. Main at 2e87311e, with and without each change. Raw files: `results/pieces-load-step-b/`.
 
 **The question.** Loads with pieces took 1.37 times as long as without on `real-wildchat`, and 1.39 on `real-lmcache` (F221). Where is that work?
 
@@ -13176,4 +13176,38 @@ Billions of instructions of a load with pieces:
 | Korean words | 58 | 8 |
 | Plain words | 6 | 3 |
 
-**Limits.** Loads of one laptop, and one round for three of the five sets.
+**The race of D757** (`run14/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.60 (12.40 to 13.05) | 12.69 (12.55 to 13.04) | 1.01 | 1.22 |
+| `small` | 5.68 (5.66 to 5.74) | 5.72 (5.65 to 5.85) | 1.01 | 1.27 |
+| `real-wildchat` | 5.94 (5.93 to 5.94) | 5.09 (5.08 to 5.12) | 0.86 | 1.15 |
+| `real-swe-smith` | 4.58 (4.56 to 4.63) | 4.56 (4.56 to 4.65) | 1.00 | 1.26 |
+| `real-lmcache` | 3.14 (3.13 to 3.31) | 3.12 (3.11 to 3.12) | 0.99 | 1.39 |
+
+With pieces off the loads are equal (0.96 to 1.00). The segments are the same on every set, and the bytes on disk differ by less than 0.01%.
+
+**The peak memory of `real-wildchat` went up**: from 1,808 MB (1,779 to 1,851) to 2,115 MB (2,051 to 2,149). Pieces off uses 2,067 MB. The cause is not proven yet. OPEN.
+
+### The stitches are packed once (D758)
+
+**The cause.** The words around a seam (the stitches) go into the document of a planned text. The writer thread made a string for each word, copied the whole list, and then packed the copy into the document. On `real-lmcache` the copy and its packing alone were 6.1 billion instructions for 26,230 texts.
+
+**The change.** The writer thread writes each word into the packed form at once, and the document copies those bytes. This needs a small addition to our copy of Tantivy (row 20 of `CHANGES-FROM-TANTIVY.md`).
+
+Billions of instructions of a load with pieces:
+
+| Set | Documents of planned texts, before | Now | The whole load, before | Now | Change |
+|---|---|---|---|---|---|
+| `heavy` | 10.3 | 3.2 | 921.6 | 909.8 | -1.3% |
+| `small` | 3.8 | 1.7 | 384.0 | 380.9 | -0.8% |
+| `real-wildchat` | 0.5 | 0.5 | 401.2 | 400.8 | -0.1% |
+| `real-swe-smith` | 2.1 | 1.2 | 310.9 | 307.4 | -1.1% |
+| `real-lmcache` | 7.7 | 1.3 | 175.5 | 163.4 | -6.9% |
+
+**Not all of it is the stitches.** On `real-lmcache` 2.1 of the 12.1 billion are in the JSON of the record for the spool. That source did not change, so the compiler made other code of it. Without that part the change is -5.7%.
+
+**What stays the same.** The document has the same bytes. The plan of before stays in the tests and packs its list of tokens: 40 random stores give the same plans, and both forms give the same document. The answers of the five sets are right, the segments are the same, and the bytes on disk are at most 143 bytes outside the range of three runs of `main` (`answers-d758.txt`). Four planted bugs (the number of a word, the order of the seams, the place in the document, the room) each fail a test.
+
+**Limits.** Counts of one laptop, and one round for most sets (three for `real-lmcache`, and for `real-wildchat` before D758).

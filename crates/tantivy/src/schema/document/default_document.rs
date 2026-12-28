@@ -13,7 +13,7 @@ use crate::schema::document::{
 };
 use crate::schema::field_type::ValueParsingError;
 use crate::schema::{Facet, Field, FieldType, NamedFieldDocument, OwnedValue, Schema};
-use crate::tokenizer::PreTokenizedString;
+use crate::tokenizer::{PackedTokens, PreTokenizedString};
 
 #[repr(C, packed)]
 #[derive(Debug, Clone)]
@@ -106,6 +106,22 @@ impl CompactDoc {
     /// Add a pre-tokenized text field.
     pub fn add_pre_tokenized_text(&mut self, field: Field, pre_tokenized_text: PreTokenizedString) {
         self.add_leaf_field_value(field, pre_tokenized_text);
+    }
+
+    /// A change of Magpie: `add_pre_tokenized_text` of words that are packed already.
+    pub fn add_packed_tokens(&mut self, field: Field, tokens: &PackedTokens) {
+        let value_addr = ValueAddr {
+            type_id: ValueType::PreTokStr,
+            val_addr: self.node_data.len() as u32,
+        };
+        self.node_data.extend_from_slice(tokens.as_bytes());
+        self.field_values.push(FieldValueAddr {
+            field: field
+                .field_id()
+                .try_into()
+                .expect("support only up to u16::MAX field ids"),
+            value_addr,
+        });
     }
 
     /// Add a u64 field
@@ -824,6 +840,43 @@ mod tests {
         let got: Vec<_> = doc.get_all(field(1)).map(|v| *v.as_value().into_pre_tokenized_text().unwrap()).collect();
         assert_eq!(got, [tokens.clone(), tokens]);
         assert_eq!(doc.get_all(field(2)).filter_map(|v| v.as_u64()).collect::<Vec<_>>(), [7, 8]);
+    }
+
+    /// Words that are packed already are in a document as `add_pre_tokenized_text` puts them there, byte for byte.
+    #[test]
+    fn test_doc_with_packed_tokens() {
+        use crate::tokenizer::{PackedTokens, PreTokenizedString, Token};
+        let field = Field::from_field_id;
+        for n in [0, 1, 40, 200] {
+            let word = |i: usize| (i * 32, ["a", "wörd", ""][i % 3].repeat(i % 50));
+            let mut packed = PackedTokens::new(n, 0);
+            (0..n).for_each(|i| packed.push(word(i).0, &word(i).1));
+            let tokens = PreTokenizedString {
+                text: String::new(),
+                tokens: (0..n)
+                    .map(|i| Token {
+                        offset_from: 0,
+                        offset_to: 0,
+                        position: word(i).0,
+                        text: word(i).1,
+                        position_length: 1,
+                    })
+                    .collect(),
+            };
+            let (mut a, mut b) = (TantivyDocument::new(), TantivyDocument::new());
+            for doc in [&mut a, &mut b] {
+                doc.add_text(field(0), "before it");
+            }
+            a.add_packed_tokens(field(1), &packed);
+            b.add_pre_tokenized_text(field(1), tokens.clone());
+            for doc in [&mut a, &mut b] {
+                doc.add_u64(field(2), 7);
+            }
+            assert_eq!(a.node_data, b.node_data);
+            assert_eq!(a, b);
+            let got = a.get_first(field(1)).unwrap();
+            assert_eq!(*got.as_value().into_pre_tokenized_text().unwrap(), tokens);
+        }
     }
 
     #[test]

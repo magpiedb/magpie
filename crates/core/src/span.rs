@@ -1094,7 +1094,7 @@ impl Fields {
                 put(1, LEN + t.len());
             }
             if let Some(x) = &p.stitches {
-                put(1, x.packed_bytes());
+                put(1, x.as_bytes().len());
             }
         }
         (bytes, values)
@@ -1162,7 +1162,7 @@ impl Fields {
                 out.add_text(self.w[which], w);
             }
             if let Some(x) = &p.stitches {
-                out.add_pre_tokenized_text(self.x[which], x.clone());
+                out.add_packed_tokens(self.x[which], x);
             }
         }
         // `r_piece` is one set of terms for the span: each pointer piece once.
@@ -1377,8 +1377,10 @@ mod tests {
                 p.preview = (r(3) == 0).then(|| text.chars().take(200).collect());
                 p.stitches = (r(2) == 0).then(|| {
                     let word = ["w", "wörd", "日本", "\"\\\"", "\u{2}\u{1f}", "0123456789"];
-                    let tokens = (0..r(60)).map(|_| tantivy::tokenizer::Token { offset_from: 0, offset_to: 0, position: r(u32::MAX as u64) as usize, text: word[r(6) as usize].repeat(1 + r(5) as usize), position_length: 1 }).collect();
-                    tantivy::tokenizer::PreTokenizedString { text: String::new(), tokens }
+                    let n = r(60) as usize;
+                    let mut p = tantivy::tokenizer::PackedTokens::new(n, 0);
+                    (0..n).for_each(|_| p.push(r(u32::MAX as u64) as usize, &word[r(6) as usize].repeat(1 + r(5) as usize)));
+                    p
                 });
                 p
             };

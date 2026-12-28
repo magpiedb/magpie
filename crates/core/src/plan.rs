@@ -34,7 +34,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use tantivy::tokenizer::{PreTokenizedString, Token};
+use tantivy::tokenizer::PackedTokens;
 
 use crate::cut::{PieceId, SLOT_POSITIONS};
 use crate::piece_memory::{self as pm, Lease, Numbers, Phase, Refused, Why};
@@ -112,7 +112,8 @@ pub(crate) struct Planned {
     pub o: Vec<u64>,
     /// W, as one value of the words field.
     pub words: Option<String>,
-    pub stitches: Option<PreTokenizedString>,
+    /// The words around the seams, as the document holds them.
+    pub stitches: Option<PackedTokens>,
     pub preview: Option<String>,
     /// Where the end bytes start.
     pub end: usize,
@@ -263,9 +264,11 @@ fn words_in(bw: &mut BatchWords, cut: &CutText, is: &[Is], number: &[u64], seam:
     // The stitches: every pair of pieces that are not both own can be a seam.
     let (mut tokens, mut bytes) = (0usize, 0usize);
     for i in (1..n).filter(|i| seam.map_or(!(own(is[*i - 1]) && own(is[*i])), |s| s[*i])) {
-        stitch(bw, cut, number, i, |_, id| (tokens, bytes) = (tokens + 1, bytes.saturating_add(pm::block(bw.word(id).len()))));
+        stitch(bw, cut, number, i, |at, id| (tokens, bytes) = (tokens + 1, bytes + PackedTokens::word_bytes(at as usize, bw.word(id))));
     }
-    lease.grow(pm::vec_bytes::<Token>(tokens).saturating_add(bytes), Why::Plan)?;
+    if tokens > 0 {
+        lease.grow(pm::block(PackedTokens::bytes_for(tokens, bytes)), Why::Plan)?;
+    }
     Ok(Words { w, preview })
 }
 
@@ -452,7 +455,8 @@ impl Room {
         let stitched = (4 * STITCH as usize * seams).min(2 * tokens);
         let need = pm::block(bytes + tokens)
             .saturating_add(pm::block(4 * KEPT_PREVIEW_CHARS))
-            .saturating_add(pm::vec_bytes::<Token>(stitched) + (384 * stitched).min(2 * bytes + 32 * stitched))
+            // The stitches: a word has at most 10 bytes of numbers and 384 of text, and is in two of them at most.
+            .saturating_add(pm::block(PackedTokens::bytes_for(stitched, 10 * stitched + (384 * stitched).min(2 * bytes))))
             .saturating_add(output_bytes(is))
             .saturating_add(if self.taken() { 0 } else { self.cache });
         self.fits(cut) && self.lease.account().room() >= need.saturating_add(LEFT_FOR_TABLES) && self.lease.grow(need, Why::Plan).is_ok()
@@ -815,21 +819,19 @@ fn finish(bw: &BatchWords, cut: &CutText, is: &[Is], number: &[u64], seam: &[boo
         // A stitch at every seam: the words of the 8 positions before it and the 8 after it, inside the two pieces of
         // the seam; the first position after the seam at the middle of slot `n - 1 - i`. Made from the last seam to
         // the first: the positions come in order (the slots go down as `i` goes up), as a stable sort gave them.
-        let mut count = 0;
+        let (mut count, mut bytes) = (0, 0);
         for i in (1..n).filter(|i| seam[*i]) {
-            stitch(bw, cut, number, i, |_, _| count += 1);
+            let before = count;
+            stitch(bw, cut, number, i, |at, id| (count, bytes) = (count + 1, bytes + PackedTokens::word_bytes(at as usize, bw.word(id))));
+            out.counts.stitches += (count > before) as u64;
         }
         if count > 0 {
-            let mut tokens = Vec::with_capacity(count);
+            let mut packed = PackedTokens::new(count, PackedTokens::bytes_for(count, bytes));
             for i in (1..n).rev().filter(|i| seam[*i]) {
-                let before = tokens.len();
-                stitch(bw, cut, number, i, |position, id| {
-                    tokens.push(Token { offset_from: 0, offset_to: 0, position: position as usize, text: String::from(bw.word(id)), position_length: 1 })
-                });
-                out.counts.stitches += (tokens.len() > before) as u64;
+                stitch(bw, cut, number, i, |at, id| packed.push(at as usize, bw.word(id)));
             }
-            held += pm::vec_bytes::<Token>(count) + tokens.iter().map(|t| pm::block(t.text.capacity())).sum::<usize>();
-            out.stitches = Some(PreTokenizedString { text: String::new(), tokens });
+            held += pm::block(packed.capacity());
+            out.stitches = Some(packed);
         }
     }
     // What the plan holds is at most what it charged before; more is charged now and counted (`Account::late`):
@@ -1055,7 +1057,7 @@ mod tests {
         }
         if !tokens.is_empty() {
             tokens.sort_by_key(|t| t.position);
-            out.stitches = Some(PreTokenizedString { text: String::new(), tokens });
+            out.stitches = Some(packed(PreTokenizedString { text: String::new(), tokens }));
         }
         // The stored preview: a pointer piece starts inside the first 200 characters (characters, not bytes).
         if let Some(i) = (0..n).find(|i| !own(is[*i])) {
@@ -1066,6 +1068,22 @@ mod tests {
         Some(out)
     }
     use crate::cut::{Cutter, PieceHasher, TARGET};
+    use tantivy::tokenizer::{PreTokenizedString, Token};
+
+    /// The stitches as a list of tokens (as they were made before D758), packed: a document gets the same from both.
+    fn packed(x: PreTokenizedString) -> PackedTokens {
+        let words = x.tokens.iter().map(|t| PackedTokens::word_bytes(t.position, &t.text)).sum();
+        let mut p = PackedTokens::new(x.tokens.len(), PackedTokens::bytes_for(x.tokens.len(), words));
+        x.tokens.iter().for_each(|t| p.push(t.position, &t.text));
+        assert_eq!(p.capacity(), x.packed_bytes(), "the room of the stitches");
+        let field = tantivy::schema::Field::from_field_id(3);
+        let (mut a, mut b) = (tantivy::TantivyDocument::new(), tantivy::TantivyDocument::new());
+        a.add_packed_tokens(field, &p);
+        b.add_pre_tokenized_text(field, x);
+        (a.shrink_to_fit(), b.shrink_to_fit());
+        assert!(a == b && a.held_bytes() == b.held_bytes(), "the document of the stitches");
+        p
+    }
 
     fn cut_text(text: &str, hour: i64, h: &PieceHasher) -> CutText {
         let c = Cutter::new(TARGET).cut(text);

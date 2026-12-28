@@ -1142,6 +1142,7 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D751 | BUILT. In a load of a store with pieces one thread next to the caller makes the cuts and the documents of the large writes, and with no log their record. From its first write on every message to the writer thread goes through it, so the order of the calls stays. An error there fails the store (F221). Its rules: `crates/core/docs/agent-ahead.md`. |
 | D752 | BUILT. The writes that go to the thread of D751 may have a quarter of `max_queued_bytes` in the queue, or three writes of the size of the new one. Other work does not count there, and has the whole `max_queued_bytes` as before. A write counts room for its cuts before it is let in. The caller has no other work now, so the queue filled up to 256 MiB (F221). |
 | D757 | BUILT. The cutter reads the words around a possible cut and at the end of a text, not all of them. The positions of the pieces are counted only for a text that is cut. Each text is cut at the same places as before (F226). |
+| D758 | BUILT. The words around a seam are written in the packed form of a document at once, not as a list of strings that is copied and then packed. The document has the same bytes. One more type in our Tantivy, `PackedTokens` (F226). |
 
 ## Reads of stored text, with pieces on and off (ANU-72, 2026-12-27)
 
