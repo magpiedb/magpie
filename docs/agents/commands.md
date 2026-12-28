@@ -28,6 +28,16 @@ cargo test --release -p magpiedb --test repeats   # texts that start with an ear
 python3 results/anu140-less-work/plant/plant.py <a COPY of the repository>   # the planted bugs of ANU-140: each must say "found": true
 ```
 
+## The whole suite, on GitHub
+
+The laptop runs the tests of your change. The whole suite of `magpiedb` takes 24 min there in the middle of 92 kept logs of December 2026, and up to 92 min next to other jobs (`results/compute-2026-12-27/laptop-suites/`).
+
+```sh
+gh workflow run ci.yml --ref <pushed branch> -f only=linux   # every Linux job (about 11 min); a pull request starts the same jobs by itself
+gh workflow run ci.yml --ref <pushed branch> -f only=core   # the tests of magpiedb on Linux, with `Options::pieces` on and off, and nothing else
+gh workflow run ci.yml --ref <pushed branch> -f only=macos   # the macOS jobs alone: before the merge of every change of `crates/core` or `crates/tantivy`, on the commit that you merge
+```
+
 ## Server
 
 ```sh

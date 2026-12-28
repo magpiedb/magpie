@@ -1,6 +1,7 @@
 name: ci
 # Pushes to main and pull requests run on Linux. macOS runs only when this workflow is started by hand: GitHub gives us
-# few macOS machines at once. Every change is tested on a Mac before it is merged (AGENTS.md "How to work").
+# few macOS machines at once. The whole suite runs here and not on a laptop (AGENTS.md "How to work", step 3). By hand:
+#   gh workflow run ci.yml --ref <branch> -f only=linux | macos | core
 #
 # The Linux tests run as parallel jobs: the tests of magpiedb in six shards (.github/core-tests.py; all but the load
 # memory with `Options::pieces` on and off), our Tantivy,
@@ -12,6 +13,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Which tests: all, the Linux jobs, the macOS jobs, or the tests of magpiedb on Linux"
+        type: choice
+        options: [all, linux, macos, core]
+        default: all
 # A new push to a pull request stops the run of the push before. Every push to main runs to its end.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -32,8 +39,15 @@ jobs:
           fetch-depth: 2 # the merge commit of the pull request, and its first parent: the base
       - run: .github/ci-changes.py --self-test
       - id: changes
-        if: github.event_name == 'pull_request'
-        run: .github/ci-changes.py HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+        if: github.event_name == 'pull_request' || inputs.only == 'macos' || inputs.only == 'core'
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          case "$ONLY" in
+            macos) printf 'engine=false\nserver=false\nbindings=false\n' ;;
+            core) printf 'engine=true\nserver=false\nbindings=false\n' ;;
+            *) .github/ci-changes.py HEAD^1 HEAD ;;
+          esac >> "$GITHUB_OUTPUT"
   # The release workflows refuse a library built with a test feature of magpiedb, `pieces-off-default`,
   # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
   # binding without the features (the check must pass) and with each (the check must refuse it). The Rust crate is
@@ -41,7 +55,7 @@ jobs:
   # `.github/package-check.sh` in `packages_pack` is the proof.
   a_release_refuses_the_test_feature:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' && inputs.only != 'core' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +65,7 @@ jobs:
   # data set, no result file in it), the Python sdist passes `twine check`, and the npm package is not private.
   # Nothing is published: `--dry-run` stops before the upload.
   packages_pack:
+    if: inputs.only != 'core' && inputs.only != 'macos'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -156,7 +171,7 @@ jobs:
   # Our copy of Tantivy: the changes of ours against the published crate. All tests of Tantivy: `crates/tantivy/upstream.sh test`.
   tantivy:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.engine != 'false' && inputs.only != 'core' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -353,7 +368,7 @@ jobs:
   # (GitHub runs at most 5 macOS jobs of us at once; in one job it took 77 minutes, run 51934464445). The shards of
   # `core-tests.py` are the ones of Linux, so a new test file runs here too. A run by hand from main saves the caches.
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'macos')
     runs-on: macos-latest
     timeout-minutes: 120
     strategy:
