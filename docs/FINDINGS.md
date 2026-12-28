@@ -12850,3 +12850,28 @@ Each one fails with a bug that was put in for it (`quiet-store-drops-facts/plant
 **Limits.** Made-up spans, no write log, and a "minute" of 50 ms in the runs. Not measured: a server with real traffic.
 
 **Run it.** As F222, with the topic `quiet-store-drops-facts`. Raw lines: `measure-main.txt` in its folder.
+
+## F225. After each commit the readers opened every segment again: 769 with 753 finished segments; now 3.3
+
+**Status: MEASURED** (counts; no times). Date: 2026-12-28. Main at 0bd5615a with the change (#100), and the same code with the old `reload` in its three places.
+
+**The cause.** A store makes new readers after each commit. Tantivy opens every segment for them, also those that the readers before had open (F140). So a small commit cost more in a store with more segments.
+
+**The change.** A segment with the same id and the same last delete comes from the reader before (change 18 of our Tantivy). Only the writer store does this. A read-only store still opens every segment, because there a file can get other bytes under the same name.
+
+For each commit of one span, on Linux:
+
+| Finished segments | Segments opened, before | Now | Instructions, before | Now |
+|---|---|---|---|---|
+| 8 | 19.8 | 3.3 | 55.9 million | 54.6 million |
+| 71 | 85.9 | 3.2 | 140.4 million | 132.5 million |
+| 300 | 313.1 | 3.3 | 113.1 million | 86.9 million |
+| 753 | 768.7 | 3.3 | 219.4 million | 154.5 million |
+
+It is more than 1, because the traces index replaces its commit record and its sums at each commit: one more segment there has a new delete.
+
+**Tests.** `a_reload_opens_only_what_is_new` (our Tantivy) and `the_merge_rule_reads_no_folder_and_looks_only_at_new_segments` (`tests/commit_cost.rs`), which counts the opened segments.
+
+**Limits.** Made-up spans, small segments (1,100 spans) and no write log. The instructions are of one long run less one short run. Why 71 segments need more than 300 was not looked at. The time of a commit was not measured on a quiet machine: F140 has 57 to 94 us for each segment that is opened, in a store of 1 billion spans.
+
+**Run it.** As F222, with the topics `reader-reuse`, `reader-reuse-300` and `reader-reuse-753`. For "before", write `reload()` for `reload_changed()` in `crates/core/src/store.rs`. Raw lines: `results/compute-2026-12-27/reader-reuse/measure-main.txt`.
