@@ -709,22 +709,31 @@ fn a_long_phrase_reads_a_bounded_number_of_pages() {
     println!("pack_lists: a phrase of up to 3,001 words read at most {most} pages of lists (the bound of one part: {PART_PAGES})");
 }
 
-/// ROWS AT ONE TIME ARE ORDERED BY THEIR IDS, which a pack does not know. Many spans of many packs, of live runs
-/// and of one frame start at the same millisecond, and the smallest ids are in the packs that are asked last. Every
-/// page of every size is the page of the control: no pack and no frame at the time of the cut or of the cursor is
-/// left out.
+/// ROWS AT ONE TIME ARE ORDERED BY THEIR IDS, which a pack does not know. Many spans of many packs and of live
+/// runs start at the same millisecond, and the smallest ids are in the packs that are asked last. Every page of
+/// every size is the page of the control: no pack and no frame at the time of the cut or of the cursor is left
+/// out, and none after it is left out because rows before the cursor were counted.
+///
+/// Two worlds. `mixed`: every run has all three times of the store. Not mixed: three packs and their frames share
+/// one time, and the next three packs have the next time.
 #[test]
 fn rows_at_one_time_come_in_the_order_of_their_ids() {
     let _one = alone();
-    let mut p = Pair::new("ties", true);
+    for mixed in [false, true] {
+        rows_at_one_time(mixed);
+    }
+}
+
+fn rows_at_one_time(mixed: bool) {
+    let mut p = Pair::new(&format!("ties-{mixed}"), true);
     for k in 0..14usize {
         let mut traces = Vec::new();
         for r in 0..2 {
-            // Three times for all spans of the store. The ids fall while the packs rise.
+            // Few times for all spans of the store. The ids fall while the packs rise.
             let trace = format!("t{:02}-{r}", 40 - k);
             let spans: Vec<Span> = (0..4)
                 .map(|i| {
-                    let at = [1_000, 1_000, 2_000, 3_000][(k + i) % 4];
+                    let at = if mixed { [1_000, 1_000, 2_000, 3_000][(k + i) % 4] } else { 1_000 * (k as i64 / 3) };
                     let mut s = Span::new(&trace, format!("s{:03}-{r}-{i}", 500 - 7 * k - i), "tool_call", at);
                     s.input = format!("common filler{k}; {LONG} {i}; {}tail", "padding ".repeat(90));
                     s
@@ -747,7 +756,7 @@ fn rows_at_one_time_come_in_the_order_of_their_ids() {
             for limit in [1, 2, 3, 5, 8, 13, 40] {
                 for (threads, order) in [(1, 0), (4, limit as u64 * 31 + 1)] {
                     testing::pack_search_order(threads, order);
-                    assert_eq!(span_pages(p.packed(), &fl, sort, limit, None).0, span_pages(p.control(), &fl, sort, limit, None).0, "{fl:?}, {sort:?}, pages of {limit}, {threads} threads");
+                    assert_eq!(span_pages(p.packed(), &fl, sort, limit, None).0, span_pages(p.control(), &fl, sort, limit, None).0, "mixed {mixed}: {fl:?}, {sort:?}, pages of {limit}, {threads} threads");
                     lists += 1;
                 }
             }
@@ -755,6 +764,6 @@ fn rows_at_one_time_come_in_the_order_of_their_ids() {
     }
     testing::pack_search_order(0, 0);
     let after = testing::pack_search_counts();
-    // Nearly every pack has a row at the best time, so few packs can be left out: the pages are the proof here.
-    println!("pack_lists: {lists} lists of rows at three times, page by page; packs asked {}, packs not asked {}, frames not opened {}", after[1] - before[1], after[8] - before[8], after[9] - before[9]);
+    // With mixed times every pack has a row at the best time, so no pack can be left out: the pages are the proof.
+    println!("pack_lists: times mixed in a run: {mixed}: {lists} lists of rows at few times, page by page; packs asked {}, packs not asked {}, frames not opened {}", after[1] - before[1], after[8] - before[8], after[9] - before[9]);
 }

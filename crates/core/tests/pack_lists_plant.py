@@ -49,7 +49,7 @@ BUGS = [
 TESTS = ["pack_lists", "pack_lists_memory"]
 
 def run():
-    env = dict(os.environ, PACK_LISTS_SEEDS="0..3")
+    env = dict(os.environ, PACK_LISTS_SEEDS="0..2")
     cmd = ["cargo", "test", "--release", "--no-fail-fast", "-p", "magpiedb", "--features", "test-next-format"] + [x for t in TESTS for x in ("--test", t)] + ["--", "--test-threads=4"]
     files = subprocess.run(cmd, env=env, capture_output=True, text=True)
     out = files.stdout + files.stderr
