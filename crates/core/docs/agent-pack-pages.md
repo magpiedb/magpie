@@ -75,7 +75,9 @@ or a whole run), compression level 3. "KB" of a run: its plain bytes in the pack
 | 1,000, one long history | 1 | 1 | 1 | 614,176 | 614,176 |
 | 360, no shared text, documents in 4 segments | 7 | 28 | 7 | 28,817,096 | 7,204,274 |
 
-The number "before" of the last row changes from run to run (28 here): four threads deal the documents out.
+**Some numbers "before" change from run to run:** each row with "documents in 4 segments", the 40 runs of 1 MB, `map_spans`
+and the diff. Four threads deal the documents out. The numbers "after" were the same in two runs, before and after
+the merge of `claude/pack-int`.
 
 ### A page of the 50 newest spans with previews
 
@@ -127,9 +129,9 @@ large rows. So nearly each row opens its frame again. The rows of that store are
 
 ## Report
 
-GATE 4 PARTLY 822b4f6b
+GATE 4 DONE 822b4f6b
 
-(The code is whole. Three of the four test modes still run; `@..@` is a count that is not there yet.)
+That is the last commit of code. The commits after it change pages and result files only.
 
 **The base is `claude/pack-int` (`0c8107fc`).** It was not ready after 2 hours, so the work began on `claude/pack-gate3`
 (`fee30b08`). `claude/pack-int` was merged in when it came (`822b4f6b`), and the four modes ran after that merge.
@@ -196,19 +198,24 @@ files at a time). Counts, no times.
 
 | mode | passed | failed | ignored |
 |---|---|---|---|
-| normal | @NORMAL@ |
-| `--features pieces-off-default` | @OFF@ |
+| normal | 1,109 | 2 | 60 |
+| `--features pieces-off-default` | 1,109 | 2 | 60 |
 | `--features test-next-format` | 1,139 | 2 | 60 |
-| `--features test-next-format,pieces-off-default` | @NEXTOFF@ |
+| `--features test-next-format,pieces-off-default` | 1,139 | 2 | 60 |
 
 - **The 2 failures** are the known ones of `tests/upgrade.rs` as root: `a_cleanup_that_fails_does_not_hide_the_cause`
   and `check_only_reads_and_every_command_removes_a_leftover`.
-- **Against `claude/pack-int`** (`review/pack-int.md`): 1,125 passed there in the test format, and 14 tests more here.
-- `cargo check --workspace --all-targets`: @CHECK@.
+- **Against `claude/pack-int`** (`review/pack-int.md`): the same counts, and 14 tests more in the test format.
+- `cargo check --workspace --all-targets`: no error.
 
 ### Packs off changes nothing
 
-@BYTES@
+`results/pack-gate3/bytes.sh <scratch folder> origin/claude/pack-int`, result in `results/pack-gate4/bytes.txt`: a normal
+build writes the bytes of the base.
+
+- 27 of 27 segment files of the span index and both payloads are the same, with pieces on and with pieces off.
+- The answers are the same: 2,137,398 bytes (every trace, session and span).
+- The files of `traces/` are compared by name and count only. They differ between two runs of one build (gate 3).
 
 ### The planted bugs
 
