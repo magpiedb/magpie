@@ -113,7 +113,8 @@ GATE 5 PARTLY 9d650c69
 Gate 5 is built on the branch `claude/pack-gate5`, in the test format only. Its first stop rule is one lost
 text: no test found one. It is PARTLY and not DONE for four reasons:
 
-- **The base.** `claude/pack-int` was not there after two hours. This branch has no search of packs.
+- **The base came late.** `claude/pack-int` was not there after two hours. It is merged in now (`c8deb018`). The
+  whole runs on the merged code are in work: the counts below are of the code before the merge.
 - **A text condition** does not find a packed span (gate 6b). With the option on, a count with a text is wrong.
 - **The second stop rule** (p99 of writes during a publish) was not run: no times on this machine.
 - **The third stop rule** (text left after the merges, 10% as a proposal): 13.3% on one made-up store. Not run on
@@ -121,13 +122,16 @@ text: no test found one. It is PARTLY and not DONE for four reasons:
 
 ### The base
 
-The task names a base for the case that `claude/pack-int` is not there: `claude/pack-gate3` with
-`claude/pack-join-fixes` merged in. That is commit `462126e2`. The merge had no conflict.
-
-- The one caller that the join fixes changed (`check::check` takes the rows) was in `store/publish.rs`. The first
-  commit of gate 5 writes that file again, so the base commit alone does not build in the test format.
-- `src/pack/search.rs` (gate 6a) is not in this branch. When `claude/pack-int` is there, merge it: it adds files,
-  and a conflict can only be in `store/publish.rs`. Take the file of this branch.
+- **At the start:** `claude/pack-int` was not there after two hours. The task names a base for that case:
+  `claude/pack-gate3` with `claude/pack-join-fixes` merged in. That is commit `462126e2`. No conflict.
+- **The caller.** The join fixes changed one caller (`check::check` takes the rows), in `store/publish.rs`. The
+  first commit of gate 5 writes that file again. So `462126e2` alone does not build in the test format.
+- **Later:** `claude/pack-int` came (`INTEGRATED 7017dd8e`). It is the same two branches and the search inside
+  packs (gate 6a). It is merged into this branch: commit `c8deb018`.
+- **Two conflicts** in that merge. `store/publish.rs`: the file of gate 5 is kept. `crates/core/AGENTS.md`: the
+  list of pages has both new pages.
+- **What the merge adds:** `src/pack/search.rs`, its tests, its pages. No store uses the search yet. No line of
+  gate 5 changed in the merge.
 
 ### What is built
 
@@ -347,7 +351,7 @@ Four places where the design page says something else, or could say more:
 |---|---|---|
 | `src/owners.rs` | none | |
 | `src/packs.rs` (the kept frames) | none | |
-| `src/pack/` | none | `search.rs` is not in this branch |
+| `src/pack/` | none | `search.rs` came with the merge of `claude/pack-int`, not changed |
 | `src/bulk.rs` | `always`, `wrap_always`, `delete_before_ready`, `add_ready`, one unit test | the ready segment and the old delete |
 | `src/store/delete.rs` | two calls of a touch, behind the feature | a delete of traces and a purge cancel a job |
 | `tests/model.rs` | `Cfg::packs`, `model_packs`, and the two copy helpers copy `packs/` | the model test with packs |
