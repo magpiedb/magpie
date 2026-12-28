@@ -161,7 +161,7 @@ All are in `tests/pack_docs.rs` (15 tests) and `tests/pack_rule.rs` (1 test). Th
 | `a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text` | 151 changed bits all over one file |
 | `another_pack_under_the_name_of_the_commit_is_refused` | The footer against the commit |
 | `a_trace_over_a_limit_stays_live` | A row over 4 MiB: its trace is not packed |
-| `a_text_condition_reads_no_packed_span_yet` | Reader 13. It holds the state of gate 3, for gate 6 to change |
+| `a_text_condition_finds_a_packed_span_through_its_pack` | Reader 13. Until gate 6b it was `a_text_condition_reads_no_packed_span_yet` and held a count of 0 (`agent-pack-store-search.md`) |
 | `a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader` | Six ways to break I4 |
 
 **Every read path of the property test:** `get_span`, `get_trace`, `export` (whole, by trace, from a time), `trace_spans`
@@ -331,6 +331,7 @@ Three places where the design page could say more:
 
 **Gate 6 (search).** A packed document has no word in any list, and rule I4 tests it. `Texts::pointed` is false for
 it, so the scan never gets one. `a_text_condition_reads_no_packed_span_yet` must change with your first step.
+(Done in gate 6b: `agent-pack-store-search.md`.)
 
 **Gates 8 and 9.** `Set::open` takes an open pack over from the snapshot before only when the whole name is the
 same: id, generation, file, length, checksum. A new generation is a new file and is opened. The old snapshot keeps

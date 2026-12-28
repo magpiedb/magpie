@@ -62,3 +62,92 @@ fn a_delete_with_not_around_a_text() {
         }
     }
 }
+
+/// Every record of the log of a store, as a log sink gets it.
+#[derive(Default)]
+struct Tape(std::sync::Mutex<Vec<(u64, Vec<u8>)>>);
+impl LogSink for Tape {
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        Ok(self.0.lock().unwrap().last().map_or(SinkHolds::Nothing, |r| SinkHolds::UpTo(r.0)))
+    }
+    fn keep(&self, _: u64, _: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        let mut kept = self.0.lock().unwrap();
+        for r in records.iter() {
+            kept.push((r.seq(), r.blocks().flatten().copied().collect()));
+        }
+        Ok(())
+    }
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        match e.file_type().unwrap().is_dir() {
+            true => copy_dir(&e.path(), &to.join(e.file_name())),
+            false => drop(std::fs::copy(e.path(), to.join(e.file_name())).unwrap()),
+        }
+    }
+}
+
+/// The same delete at a REPLAY: an open applies the record of the delete again, on the writer thread
+/// (`Writer::delete_traces`). Two logs: one with the outcome of the first run ("ran": the replay searches again),
+/// and one that stops before the outcome (the open decides). The store with packs keeps what the control keeps.
+#[test]
+fn a_replayed_delete_with_not_around_a_text() {
+    let word = Filter { text: Some(Text::Words("keep".into())), ..Default::default() };
+    let what = DeleteTraces::Filter(TraceFilter { not: Some(Box::new(TraceFilter { any_span: vec![word], ..Default::default() })), ..Default::default() });
+    let mut left: Vec<Vec<Vec<bool>>> = Vec::new();
+    for packs in [true, false] {
+        let tag = format!("replay-{packs}");
+        let (first, tape) = (dir(&tag), std::sync::Arc::new(Tape::default()));
+        let _ = std::fs::remove_dir_all(&first);
+        let opts = Options { commit_interval: None, durability: Durability::Disk, ..Default::default() };
+        let with_tape = Options { log_sink: Some(tape.clone()), ..opts.clone() };
+        let st = Store::open(&first, with_tape.clone()).unwrap();
+        for t in 0..4i64 {
+            let mut s = Span::new(format!("t{t}"), "a", "agent", t * 10);
+            s.input = if t < 3 { "please keep this run".into() } else { "nothing of note".into() };
+            st.write(vec![s]).unwrap();
+        }
+        st.commit().unwrap();
+        if packs {
+            let done = testing::publish_packs(&st, &["t0".into(), "t1".into()], None).unwrap();
+            assert_eq!(done.rows, 2);
+        }
+        st.close().unwrap();
+        // The store as it is before the delete: two copies of its folder.
+        let copies = [dir(&format!("{tag}-with-outcome")), dir(&format!("{tag}-no-outcome"))];
+        for c in &copies {
+            let _ = std::fs::remove_dir_all(c);
+            copy_dir(&first, c);
+        }
+        let before = tape.0.lock().unwrap().len();
+        let st = Store::open(&first, with_tape).unwrap();
+        assert_eq!(st.delete_traces(&what).unwrap().traces_deleted, 1, "packs: {packs}: the delete of the first run");
+        st.close().unwrap();
+        // The records of the delete: the delete, then its outcome.
+        let records: Vec<(u64, Vec<u8>)> = tape.0.lock().unwrap()[before..].to_vec();
+        assert_eq!(records.len(), 2, "packs: {packs}: a delete and its outcome");
+        let mut kept = Vec::new();
+        for (c, n) in copies.iter().zip([2, 1]) {
+            let wal = testing::live(c).join("wal");
+            std::fs::create_dir_all(&wal).unwrap();
+            for (seq, bytes) in &records[..n] {
+                std::fs::write(wal.join(format!("{seq:020}.log")), bytes).unwrap();
+            }
+            let st = Store::open(c, opts.clone()).unwrap();
+            if packs {
+                assert_eq!(testing::pack_rule(&st).unwrap().packed, 2, "the copy has its packed spans");
+            }
+            kept.push((0..4).map(|t| st.get_span(&format!("t{t}"), "a").unwrap().is_some()).collect::<Vec<bool>>());
+            st.close().unwrap();
+            let _ = std::fs::remove_dir_all(c);
+        }
+        let _ = std::fs::remove_dir_all(&first);
+        println!("a replayed delete, packs: {packs}: left with the outcome in the log {:?}, with no outcome {:?}", kept[0], kept[1]);
+        left.push(kept);
+    }
+    assert_eq!(left[1], vec![vec![true, true, true, false]; 2], "the control deletes t3 alone, in both replays");
+    assert_eq!(left[0], left[1], "the store with packs keeps what the control keeps");
+}
