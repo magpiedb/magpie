@@ -19,7 +19,7 @@ These limits are of release 0.2.0 ([how to get it](quick-start.md)). An F number
   - A copy of the folder with `cp` while a writer runs is not tested.
 - **Threads limit the open stores.** A tenant store holds 8 threads, and the process has one search pool of up to 8 threads for all stores. On a Mac, about 698 tenant stores fit (a computation, not a run). (`crates/server/tests/threads.rs`; F25, F100.)
   - A store with the default options holds 11 threads on a Mac with 10 CPUs (`Options::merge_threads`: a quarter of the CPUs, 4 to 16).
-  - One open store takes about 2 MB of memory before any write, and 2 to 15 MB after small writes. Up to 0.4.0: about 7 MB, and 11 to 25 MB. (F-compute-1.)
+  - One open store takes about 2 MB of memory before any write, and 2 to 15 MB after small writes. Up to 0.4.0: about 7 MB, and 11 to 25 MB. (F222.)
   - The server does not see a pids limit of a Kubernetes pod (`podPidsLimit`). Set `--max-open-tenants` by hand there.
   - How to count the threads: [Memory and threads](operations.md#memory-and-threads).
 - **New data is searchable after the next commit.** The store commits 0.5 s after the first write that waits, and the commit takes time too. On a busy Mac, the median wait from an OTLP reply to finding the span was 1,207 ms over 40 sends. The test ran on 2026-12-04 with other builds running. (`results/user-review/searchable-delay.json`, F90; `crates/server/tests/searchable.rs`.)

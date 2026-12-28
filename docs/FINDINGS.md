@@ -12754,7 +12754,7 @@ The other three sets commit for their text, and their commits are the same as be
 
 **Tests.** `the_facts_of_a_load_take_the_room_that_the_pieces_do_not_need` counts the commits of a small load with much room and with none. `tests/load_memory.rs` holds the limit of a load.
 
-## F-compute-1. An open store with no write held 5.2 MB, most of it for two empty queues; now 0.9 MB
+## F222. An open store with no write held 5.2 MB, most of it for two empty queues; now 0.9 MB
 
 **Status: MEASURED** (memory and counts; no times). Date: 2026-12-28. Main before and after the change (#97): ba21f343 and d077bf54.
 
@@ -12772,7 +12772,7 @@ The other three sets commit for their text, and their commits are the same as be
 
 **The work is the same.** A commit of one span takes 63.0 million instructions before and 63.1 now. A load takes 518,083 for each span before and 517,957 now.
 
-**The same on a Mac**, with the harness of F25: memory of the process for each open store, the middle of 3 runs, with pieces. "Main" is 0bd5615a, with the changes of F-compute-2 and F-compute-3 too.
+**The same on a Mac**, with the harness of F25: memory of the process for each open store, the middle of 3 runs, with pieces. "Main" is 0bd5615a, with the changes of F223 and F224 too.
 
 | | 0.4.0, 10 stores | Main, 10 stores | 0.4.0, 100 stores | Main, 100 stores |
 |---|---|---|---|---|
@@ -12788,7 +12788,7 @@ The first of 10 stores gets 10,000 spans, the tenth 1,000; of 100 stores the las
 
 **Run it.** The head of `results/compute-2026-12-27/measure.rs`, then `run.py writer-queue-memory <before> <after>` next to it. Raw lines: `results/compute-2026-12-27/writer-queue-memory/measure-main.txt`.
 
-## F-compute-2. A commit of one span made the schema ten times and filled two tables of 4 MB; now it takes 26% fewer instructions
+## F223. A commit of one span made the schema ten times and filled two tables of 4 MB; now it takes 26% fewer instructions
 
 **Status: MEASURED** (counts; no times). Date: 2026-12-28. Three states of main: d077bf54, e3052884 (with #98) and 98b3926d (with #99 too).
 
@@ -12815,9 +12815,9 @@ With 8 finished segments, #98 alone takes a commit from 72.7 to 63.5 million ins
 
 **Limits.** Made-up spans and no write log, so the flush of the disk is not in the counts. The time of a commit was not measured on a quiet machine.
 
-**Run it.** As F-compute-1, with the topics `meta-json-parsed-once` and `term-table-start-small`. Raw lines: `measure-main.txt` in the folder of each topic. The 10 reads are a count of the test on the code before #98 (`meta-json-parsed-once/README.md`).
+**Run it.** As F222, with the topics `meta-json-parsed-once` and `term-table-start-small`. Raw lines: `measure-main.txt` in the folder of each topic. The 10 reads are a count of the test on the code before #98 (`meta-json-parsed-once/README.md`).
 
-## F-compute-3. A store of 500,000 spans with no traffic kept 517 MB until it closed; now it holds 79 MB after 15 minutes with no write
+## F224. A store of 500,000 spans with no traffic kept 517 MB until it closed; now it holds 79 MB after 15 minutes with no write
 
 **Status: MEASURED** (memory and counts; no times). Date: 2026-12-28. Main before and after the change (#101, D756): 98b3926d and 0bd5615a.
 
@@ -12849,4 +12849,4 @@ Each one fails with a bug that was put in for it (`quiet-store-drops-facts/plant
 
 **Limits.** Made-up spans, no write log, and a "minute" of 50 ms in the runs. Not measured: a server with real traffic.
 
-**Run it.** As F-compute-1, with the topic `quiet-store-drops-facts`. Raw lines: `measure-main.txt` in its folder.
+**Run it.** As F222, with the topic `quiet-store-drops-facts`. Raw lines: `measure-main.txt` in its folder.
