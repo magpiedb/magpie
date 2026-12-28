@@ -1,0 +1,23 @@
+https://github.com/magpiedb/magpie/actions/runs/52085527634
+CAUGHT: before: the whole file is read for the list, and the rule is asked about an empty list: a_small_commit_never_makes_the_schema_again
+      assertion `left == right` failed: commit 0: whole reads of meta.json, calls of the span rule, of the traces rule
+        left: [10, 4, 4]
+       right: [0, 2, 2]
+CAUGHT: the whole file is read for the list: a_small_commit_never_makes_the_schema_again
+      assertion `left == right` failed: commit 0: whole reads of meta.json, calls of the span rule, of the traces rule
+        left: [6, 2, 2]
+       right: [0, 2, 2]
+CAUGHT: the rule is asked about an empty list: a_small_commit_never_makes_the_schema_again
+      assertion `left == right` failed: commit 0: whole reads of meta.json, calls of the span rule, of the traces rule
+        left: [0, 4, 4]
+       right: [0, 2, 2]
+CAUGHT: the rule is not asked about an empty committed list (an ended merge keeps its room): a_small_commit_never_makes_the_schema_again
+      assertion `left == right` failed: commit 0: whole reads of meta.json, calls of the span rule, of the traces rule
+        left: [0, 0, 0]
+       right: [0, 2, 2]
+CAUGHT: the deletes of a segment are lost: the_segments_alone_are_the_segments_of_the_whole_file
+      assertion `left == right` failed
+        left: "[{\"segment_id\":\"00000006-0000-0000-0000-000000000000\",\"max_doc\":7,\"deletes\":null},{\"segment_id\":\"00000007-0000-0000-0000-000000000000\",\"max_doc\":20,\"deletes\":null}]"
+       right: "[{\"segment_id\":\"00000006-0000-0000-0000-000000000000\",\"max_doc\":7,\"deletes\":null},{\"segment_id\":\"00000007-0000-0000-0000-000000000000\",\"max_doc\":20,\"deletes\":{\"num_deleted_do
+PASSES with no plant: a_small_commit_never_makes_the_schema_again
+PASSES with no plant: the_segments_alone_are_the_segments_of_the_whole_file

@@ -39,6 +39,14 @@ fn load_metas(
     directory: &dyn Directory,
     inventory: &SegmentMetaInventory,
 ) -> crate::Result<IndexMeta> {
+    read_metas(directory, |json| IndexMeta::deserialize(json, inventory))
+}
+
+/// Reads `meta.json` with `parse`: all of it, or a part.
+fn read_metas<T>(
+    directory: &dyn Directory,
+    parse: impl FnOnce(&str) -> serde_json::Result<T>,
+) -> crate::Result<T> {
     let meta_data = directory.atomic_read(&META_FILEPATH)?;
     let meta_string = String::from_utf8(meta_data).map_err(|_utf8_err| {
         error!("Meta data is not valid utf8.");
@@ -47,7 +55,7 @@ fn load_metas(
             "Meta file does not contain valid utf8 file.".to_string(),
         )
     })?;
-    IndexMeta::deserialize(&meta_string, inventory)
+    parse(&meta_string)
         .map_err(|e| {
             DataCorruption::new(
                 META_FILEPATH.to_path_buf(),
@@ -893,7 +901,9 @@ impl Index {
     /// Reads the meta.json and returns the list of
     /// `SegmentMeta` from the last commit.
     pub fn searchable_segment_metas(&self) -> crate::Result<Vec<SegmentMeta>> {
-        Ok(self.load_metas()?.segments)
+        read_metas(self.directory(), |json| {
+            IndexMeta::deserialize_segments(json, &self.inventory)
+        })
     }
 
     /// Returns the list of segment ids that are searchable.

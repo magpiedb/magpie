@@ -3,12 +3,13 @@
 //! traces. A store that has little traffic must not cost more for that than its texts ask for, and one with no traffic
 //! nothing.
 //!
-//! An allocator counts the bytes of the whole process (what the program asked for), so this file has one test that runs, and
-//! one that measures (`--ignored`): `TENANTS=100 SPANS=3000 TEXT=3000 cargo test --release -p magpiedb --test tenant_memory
+//! An allocator counts the bytes of the whole process (what the program asked for), so the tests of this file run one at a
+//! time (`ONE`). One measures (`--ignored`): `TENANTS=100 SPANS=3000 TEXT=3000 cargo test --release -p magpiedb --test tenant_memory
 //! -- --ignored --nocapture`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,8 @@ struct Counting;
 
 /// The bytes that are allocated now.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// `LIVE` is of the process: one test at a time.
+static ONE: Mutex<()> = Mutex::new(());
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -133,6 +136,7 @@ fn mb(b: usize) -> f64 {
 /// are quiet.
 #[test]
 fn a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let (tenants, spans, text) = (30, 200, 2_000);
     let (off, _) = run(false, tenants, spans, text, 0);
     let (on, quiet) = run(true, tenants, spans, text, 25);
@@ -143,10 +147,27 @@ fn a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing()
     assert_eq!(quiet[1..], [0, 0], "a quiet store holds no memory of texts and no tables");
 }
 
+/// A store that is open and got no write yet. (It held 5.2 MB: 4.3 MB more in the empty queues of its two index writers.)
+#[test]
+fn an_open_store_with_no_write_holds_little() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let root: PathBuf = std::env::temp_dir().join(format!("magpie-tenants-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    drop(open(&root.join("first"), true)); // what the process makes once
+    let start = LIVE.load(Relaxed);
+    let stores: Vec<Store> = (0..8).map(|t| open(&root.join(t.to_string()), true)).collect();
+    let each = (LIVE.load(Relaxed) - start) / stores.len();
+    eprintln!("an open store with no write: {:.2} MB", mb(each));
+    drop(stores);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(each < 3_000_000, "an open store with no write holds {each} bytes");
+}
+
 /// The measurement: what an operator of `--max-open-tenants` sees, pieces off and on.
 #[test]
 #[ignore = "a measurement: some minutes"]
 fn measure() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let (tenants, spans, text) = (env("TENANTS", 100), env("SPANS", 3_000), env("TEXT", 3_000));
     for pieces in [false, true] {
