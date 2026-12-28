@@ -27,7 +27,7 @@ pub(super) struct Later {
     pub bytes: usize,
     pub replace: bool,
     pub spans: Vec<Span>,
-    /// Of the spans in the record that the caller put in the log. None: a store with no log; the record is made here, for
+    /// Of the spans in the record that the caller put in the log. None: a store with no log; the record is written here, to
     /// the spool.
     pub places: Option<Vec<Place>>,
     pub held: Held,
@@ -70,7 +70,6 @@ pub(super) fn queue_limit(most: usize, bytes: usize) -> usize {
 pub(super) struct Ahead {
     pub fields: Fields,
     pub seen: Arc<Seen>,
-    pub refs: bool,
     pub keep: bool,
     pub wal: Arc<Mutex<Wal>>,
     pub shared: Arc<Shared>,
@@ -114,20 +113,30 @@ impl Ahead {
             1 => return Err(refuse("testing::FAIL_AHEAD".into())),
             testing::PANIC_AHEAD => panic!("testing::PANIC_AHEAD"),
             testing::SLOW_AHEAD => std::thread::sleep(std::time::Duration::from_millis(500)),
+            testing::CUT_AHEAD => {}
             _ => self.fail -= 1,
         }
-        let Later { mut at, bytes, replace, spans, places, held: _held } = w;
+        let Later { mut at, bytes, replace, spans, places, held } = w;
         let (places, marks) = match places {
             Some(places) => (places, self.seen.cut(&spans)),
             None => {
-                let (record, marks) = record_next_to_cuts(&self.seen, &spans, || Wal::encode(&OpRef::Spans { replace, spans: &spans }, self.refs));
-                let mut record = record?;
-                let places = std::mem::take(&mut record.spans);
-                let (file, num, from) = self.wal.lock().unwrap().spool_room(record.bytes.len() as u64)?;
-                record.bytes.header()[8..16].copy_from_slice(&at.seq.to_le_bytes());
-                record.bytes.blocks().try_for_each(|block| (&*file).write_all(block))?;
-                (at.file, at.at) = (num, from);
-                (places, marks)
+                // The texts go to the file as they are, with no copy of them in memory.
+                let write = || {
+                    let (file, num, from) = self.wal.lock().unwrap().spool_room(held.1)?;
+                    if self.fail == testing::CUT_AHEAD {
+                        let record = Wal::raw(&spans)?;
+                        let first = record.bytes.blocks().next().expect("a record has a block");
+                        (&*file).write_all(&first[..first.len() / 2])?;
+                        return Err(refuse("testing::CUT_AHEAD".into()));
+                    }
+                    let mut to = std::io::BufWriter::with_capacity(64 << 10, &*file);
+                    let places = crate::wal::write_raw(&mut to, at.seq, held.1 as usize, &spans)?;
+                    to.flush()?;
+                    (at.file, at.at) = (num, from);
+                    Ok(places)
+                };
+                let (places, marks): (Result<Vec<Place>>, Cuts) = record_next_to_cuts(&self.seen, &spans, write);
+                (places?, marks)
             }
         };
         let (made, op) = prepare_spans_how(&self.fields, spans, replace, marks, places, self.keep, false)?;

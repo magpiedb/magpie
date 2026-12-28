@@ -478,6 +478,58 @@ pub(crate) fn each_word<E>(text: &str, room: &mut [String; 2], mut f: impl FnMut
     Ok(())
 }
 
+/// No word goes on over this character, and nothing that comes before it changes the words after it. (A Han or Kana
+/// character is a word alone. A zero width space can be inside a pair.)
+fn is_edge(c: char) -> bool {
+    is_cjk(c) || !(c.is_alphanumeric() || is_mark(c) || is_pair(c) || c == ZWSP)
+}
+
+/// The last place up to `at` where the words can be read from: after an edge, or `from`, a place inside no word.
+fn edge_before(text: &str, from: usize, at: usize) -> usize {
+    text[from..at].char_indices().rev().find(|(_, c)| is_edge(*c)).map_or(from, |(i, c)| from + i + c.len_utf8())
+}
+
+/// A cut at `at` is inside a word: the end of it (of a run of pairs: the end of the run). `from`: a place before it that is
+/// inside no word. Only the text around `at` is read (as `last_word_end` and `word_at`: the cutter asks at a few places, and
+/// most texts are never cut).
+pub(crate) fn inside_word(text: &str, from: usize, at: usize) -> Option<usize> {
+    let sign = |b: Option<&u8>| b.is_none_or(|b| b.is_ascii() && !b.is_ascii_alphanumeric());
+    let bytes = text.as_bytes();
+    if at == from || sign(bytes.get(at)) || sign(bytes.get(at - 1)) {
+        return None;
+    }
+    let (start, mut end) = (edge_before(text, from, at), at);
+    for w in Words::new(&text[start..]) {
+        if start + w.from >= end {
+            break;
+        }
+        end = end.max(start + w.to);
+    }
+    (end > at).then_some(end)
+}
+
+/// The word with this position in `text[from..]`, where no word goes on over `from`: its first byte, and its end (in a run of
+/// pairs a cut there is inside the next one: `inside_word`).
+pub(crate) fn word_at(text: &str, from: usize, position: usize) -> Option<(usize, usize)> {
+    Words::new(&text[from..]).find(|w| w.position == position).map(|w| (from + w.from, from + w.to))
+}
+
+/// The end of the last word of a text, when `most` bytes or fewer follow it.
+pub(crate) fn last_word_end(text: &str, most: usize) -> Option<usize> {
+    let mut end = text.len();
+    loop {
+        end = text[..end].trim_end_matches(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric()).len();
+        let c = text[..end].chars().next_back().filter(|_| text.len() - end <= most)?;
+        let at = end - c.len_utf8();
+        // What follows `end` has no word in it, and no word goes on into it.
+        let start = if is_edge(c) { at } else { edge_before(text, 0, at) };
+        if let Some(w) = Words::new(&text[start..end]).last() {
+            return Some(start + w.to).filter(|to| text.len() - to <= most);
+        }
+        end = start;
+    }
+}
+
 /// Eight bytes with each ASCII capital in lower case.
 #[inline]
 fn lower(x: u64) -> u64 {
@@ -486,8 +538,8 @@ fn lower(x: u64) -> u64 {
     u64::from_le_bytes(b)
 }
 
-/// Where the words of a text are, one bit for each of its bytes: all that the cutter asks (cut.rs). A list of the words
-/// is twice as large as the text, and the cutter read it at a few places only.
+/// Where the words of a text are, one bit for each of its bytes: the cutter counts the positions of a text that is cut
+/// with it (`cut::Cutter::count`). A list of the words is twice as large as the text.
 #[derive(Default)]
 pub(crate) struct WordMap {
     /// The first byte of each word that has a position of its own.
@@ -590,6 +642,7 @@ impl WordMap {
     }
 
     /// The first byte at `at` or after it where the bit is `set`.
+    #[cfg(test)]
     fn next(bits: &[u64], at: usize, set: bool) -> Option<usize> {
         let of = |w: u64| if set { w } else { !w };
         let mut mask = !0u64 << (at % 64);
@@ -603,18 +656,22 @@ impl WordMap {
         None
     }
 
-    /// A cut at `at` is inside a word: the end of it (of a run of pairs: the end of the run).
+    /// A cut at `at` is inside a word: the end of it (of a run of pairs: the end of the run). This and the next two are for
+    /// the judge of the cutter (`cut::tests::Judge`), which asked the map before D757.
+    #[cfg(test)]
     pub fn inside(&self, at: usize) -> Option<usize> {
         (self.inside[at / 64] >> (at % 64) & 1 == 1).then(|| WordMap::next(&self.inside, at, false).expect("the bit after the text is not set"))
     }
 
     /// The end of the first word that starts at `at` or after it.
+    #[cfg(test)]
     pub fn next_end(&self, at: usize) -> Option<usize> {
         let start = WordMap::next(&self.starts, at, true)?;
         Some(WordMap::next(&self.inside, start + 1, false).expect("the bit after the text is not set"))
     }
 
     /// The end of the last word.
+    #[cfg(test)]
     pub fn end(&self) -> Option<usize> {
         let (i, w) = self.starts.iter().zip(&self.inside).map(|(a, b)| a | b).enumerate().rfind(|(_, w)| *w != 0)?;
         Some(i * 64 + 64 - w.leading_zeros() as usize)
@@ -829,6 +886,12 @@ mod tests {
                 // A run of pairs is one word after the other, each inside the one before it.
                 let end = inside(at).map(|mut to| { while let Some(next) = inside(to) { to = next } to });
                 assert_eq!(map.inside(at), end, "{at} in {text:?}");
+                // The same, from the text around the place only: read from the start, and from the last place inside no word.
+                if text.is_char_boundary(at) {
+                    let before = (0..at).rev().find(|p| text.is_char_boundary(*p) && inside(*p).is_none()).unwrap_or(0);
+                    assert_eq!((inside_word(text, 0, at), inside_word(text, before, at)), (end, end), "{at} after {before} in {text:?}");
+                }
+                assert_eq!(last_word_end(text, at), map.end().filter(|to| text.len() - to <= at), "{at} bytes after the last word of {text:?}");
                 if end.is_some() || !text.is_char_boundary(at) {
                     continue;
                 }
@@ -838,6 +901,8 @@ mod tests {
                 assert_eq!((map.count(0, at) as usize, map.count(at, text.len()) as usize), (before, all - before), "{at} in {text:?}");
                 let end = next.map(|t| { let mut to = t.to; while let Some(next) = inside(to) { to = next } to });
                 assert_eq!(map.next_end(at), end, "{at} in {text:?}");
+                let first = word_at(text, at, 0).map(|(from, to)| (from, inside_word(text, from, to).unwrap_or(to)));
+                assert_eq!(first, next.map(|t| t.from).zip(end), "{at} in {text:?}");
                 asked += 1;
             }
         }

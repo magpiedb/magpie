@@ -115,9 +115,9 @@ fn a_record_asks_for_blocks_of_one_size_and_not_for_one_buffer() -> Result<()> {
     assert!(for_record >= record as usize, "the test is wrong: {for_record} bytes asked for a record of {record}");
     assert!(for_record <= record as usize + 3 * MIB, "the record of {record} bytes asked for {for_record} bytes in all: it is copied as it grows");
 
-    // The spool: the same record, by the same code.
+    // The spool: the texts as they are, in the same blocks.
     let (_, largest_spool, record_spool) = one_write("spool", Durability::None, true)?;
-    assert_eq!(record_spool, record, "the record of the spool is not the record of the log");
+    assert!(record_spool > 9 * MIB as u64, "the test is wrong: the record of the spool has {record_spool} bytes");
     assert!(largest_spool <= MIB, "a write with the spool asked for a block of {largest_spool} bytes");
     Ok(())
 }

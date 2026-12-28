@@ -106,7 +106,7 @@ A number here is **measured** (a file in `results/` or a FINDINGS section is nex
 - **Hour** of a span: `started_at.div_euclid(3,600,000)`.
 - **W**: the words fields `w_in`, `w_out`.
 - **Pending span**: a span that the writer took since the last commit. Its document is in Tantivy's buffer and cannot be read back.
-- **Reference**: where the JSON of one pending span is in the write log or in the spool: 24 bytes.
+- **Reference**: where one pending span is in the write log (its JSON) or in the spool (D759: its texts as they are): 24 bytes.
 - **Hard case**: a write after which I1 cannot be proved from memory.
 - **Dirty**: a trace and hour that has a hard case in this commit.
 - **Rebuild**: at the commit, a dirty hour is deleted and every document of it is written again, whole.
@@ -413,13 +413,13 @@ A rebuild needs every pending span of its hour again, whole. Its document is in 
 
 | | The rule |
 |---|---|
-| Where | A folder of its own in the store folder: `spool/`. The same record and the same code as the log; no flush |
+| Where | A folder of its own in the store folder: `spool/`. The same files as the log, no flush. Since D759 a span has its two texts as they are there, not as JSON |
 | A failed append (a full disk, a part of a record written) | The write is refused before it is answered (`submit` appends before it sends the message, as for the log). The store then fails: after a part of a record the place of the next one is not known. The same holds for the log of a store with references. **A caller that already waits is refused too**: `submit` looks at `Shared::failed` before it waits for the lock of the log (today), and a second time under that lock, right before it appends; a caller that got past the first look while another caller's append failed does not append after the part of a record and is not answered with success. Test: `inflight_submit_after_partial_append_is_refused`, for the log and for the spool |
 | Cleanup | A file goes at the commit that holds its records. At `open` the folder is emptied **only after `WriterLock::acquire`**, as every other file change of a writer `open`: never by a read-only open, and a second writer is refused at the lock before it touches a file. (Version 6 found by a scratch test that a refused second writer had already run `Wal::open` in the live store's log folder. That is fixed in the product by the writer lock, commit `a3c7f83`, with four cases in `tests/second_writer.rs`.) |
 | After a crash | The spool is thrown away: with no log, what was not committed is lost, as today. It is never replayed |
 | S3 | It is not a file of an index: never uploaded |
 | A bad checksum at a read-back | The commit and the store fail. No mark: nothing of it was promised over a restart |
-| Cost | Each write is coded as JSON (one more buffer of the size of the batch, in `Store::record`, as with a log) and written to a file. No bound on the disk it takes but the commit. `magpie-server import` has `none` as its default. **Not measured**: gate 3a |
+| Cost | Each write is written to a file: the JSON of each span with no texts, and its texts (D759; before, all of it was JSON). No bound on the disk it takes but the commit. `magpie-server import` has `none` as its default. **Not measured**: gate 3a |
 
 The review looked at one way to do without a spool ("no pointer to an owner that is not committed") and showed it is not enough: a pending span with new text of its own is deleted by the rebuild too. No way without a copy of the pending spans is designed.
 

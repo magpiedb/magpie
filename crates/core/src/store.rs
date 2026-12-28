@@ -1359,8 +1359,8 @@ pub mod testing {
         /// own above this many ids (known.rs). 0: always.
         pub static KNOWN_INLINE_IDS: std::cell::Cell<u64> = const { std::cell::Cell::new(super::known::INLINE_IDS) };
         /// The thread next to the caller of a load (store/ahead.rs), when a write of this thread starts it: this write of
-        /// its own fails (1: the first; 0: none), it panics at its first one (`PANIC_AHEAD`), or it waits half a second
-        /// before each (`SLOW_AHEAD`).
+        /// its own fails (1: the first; 0: none), it panics at its first one (`PANIC_AHEAD`), it waits half a second before
+        /// each (`SLOW_AHEAD`), or the disk is full in the middle of its first record for the spool (`CUT_AHEAD`).
         pub static FAIL_AHEAD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// The writer thread of a store that this thread opens panics at its first write.
         pub static PANIC_IN_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1429,6 +1429,8 @@ pub mod testing {
     pub const PANIC_AHEAD: u32 = u32::MAX;
     /// See `FAIL_AHEAD`.
     pub const SLOW_AHEAD: u32 = u32::MAX - 1;
+    /// See `FAIL_AHEAD`.
+    pub const CUT_AHEAD: u32 = u32::MAX - 2;
     /// The next writes of this thread have a layout of `BY_HAND`: this thread makes their documents.
     pub(crate) fn lays_out_by_hand() -> bool {
         #[cfg(any(test, feature = "test-pieces-by-hand"))]
@@ -3129,7 +3131,7 @@ impl Writer {
                     }
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
                     self.next_piece = self.next_piece.max(at_least);
-                    // The reference of the span: where its JSON is in the write log or the spool (3.8). It stays
+                    // The reference of the span: where it is in the write log or the spool (3.8). It stays
                     // with the fact until the commit, or until an `upsert` or a `delete_trace` takes the fact.
                     if let Some(place) = places.next() {
                         let r = place.in_file(at.file, at.at);
@@ -3637,7 +3639,7 @@ impl Writer {
             count(5);
         }
         let (path, spool) = (back.path(at), back.in_spool(at));
-        let range = format!("bytes {} to {} (the JSON of one span)", at.at, at.at + at.len as u64);
+        let range = format!("bytes {} to {} (one span)", at.at, at.at + at.len as u64);
         let bytes = match got {
             Ok(bytes) => bytes,
             Err(Bad::Call(e)) => {
@@ -3664,7 +3666,8 @@ impl Writer {
                 }));
             }
         };
-        let span = serde_json::from_slice::<Span>(&bytes).map_err(|e| refuse(format!("a pending span read back from {}, {range}, has a good checksum and cannot be read: {e}", path.display())))?;
+        let read = if spool { crate::wal::read_raw(&bytes) } else { serde_json::from_slice::<Span>(&bytes).map_err(|e| e.to_string()) };
+        let span = read.map_err(|e| refuse(format!("a pending span read back from {}, {range}, has a good checksum and cannot be read: {e}", path.display())))?;
         if spool {
             count(2);
         } else if self.opts.durability != Durability::None {
@@ -7135,7 +7138,10 @@ impl Store {
         if f.durability == Durability::None && !(self.refs && matches!(op, OpRef::Spans { .. })) {
             return Ok(None);
         }
-        Ok(Some(Wal::encode(op, self.refs)?))
+        Ok(Some(match op {
+            OpRef::Spans { spans, .. } if f.durability == Durability::None => Wal::raw(spans)?,
+            _ => Wal::encode(op, self.refs)?,
+        }))
     }
 
     /// The log record of a write, and how its texts are cut (none in a store that makes no pieces).
@@ -7337,7 +7343,7 @@ impl Store {
             let mut tx = f.tx.lock().unwrap();
             let to = tx.clone()?;
             let (sender, rx) = mpsc::channel();
-            let ahead = ahead::Ahead { fields: self.fields, seen: seen.clone(), refs: self.refs, keep: self.keep, wal: f.wal.clone(), shared: f.shared.clone(), fail: testing::FAIL_AHEAD.get() };
+            let ahead = ahead::Ahead { fields: self.fields, seen: seen.clone(), keep: self.keep, wal: f.wal.clone(), shared: f.shared.clone(), fail: testing::FAIL_AHEAD.get() };
             // (No thread left in the system: the caller does the work, as before.)
             *thread = Some(std::thread::Builder::new().name("magpie-ahead".into()).spawn(move || ahead.run(rx, to)).ok()?);
             // What was sent before is in the queue of the writer thread; from here on everything goes through the new one.
@@ -7356,7 +7362,7 @@ impl Store {
         };
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans));
         let (n, bytes) = (spans.len(), spans.iter().map(queued_bytes).sum::<usize>() + ahead::cuts_room(&spans));
-        let spool = if record.is_none() { Wal::record_bytes(replace, &spans)? } else { 0 };
+        let spool = if record.is_none() { crate::wal::raw_bytes(&spans)? } else { 0 };
         self.room(record.as_ref().map_or(spool, |r| r.bytes.len()).max(bytes))?;
         let held = ahead::Held::new(&f.shared, spool as u64);
         self.submit_under(Some(ahead::queue_limit(f.max_queued_bytes, bytes)), bytes, record, |at| Msg::Later(ahead::Later { at, bytes, replace, spans, places, held }))?;

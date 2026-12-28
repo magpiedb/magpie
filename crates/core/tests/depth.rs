@@ -190,7 +190,7 @@ fn json_depth(text: &[u8]) -> usize {
     deepest
 }
 
-/// The records of the log files in `sub` (`wal`, `spool`) of a store: the JSON of each. A file of the log is
+/// The records of the log files in `sub` (`wal`) of a store: the JSON of each. A file of the log is
 /// `len u32 | crc32 u32 | seq u64 | JSON`, record after record.
 fn records(d: &Path, sub: &str) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
@@ -834,7 +834,7 @@ fn the_deepest_record_child() -> Result<()> {
 ///   two indexes of before the delete: a crash before its first commit), opened again on a thread with a stack
 ///   of 1 MiB, and what the record says is in the store.
 ///
-/// And the spool (`Durability::None` with pieces on): its records are the same bytes.
+/// And the spool (`Durability::None` with pieces on): each span is read back from its record.
 ///
 /// The deepest: a record of spans has 68 levels, a delete by a filter 69. (With the limit of 64 levels for a filter
 /// that this change once had, the delete was 133 levels, and the log needed a reader of its own.)
@@ -932,8 +932,7 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
             }
         }
     }
-    // 3. The spool: a store with no log that makes pieces. Its records of spans are the same bytes, and the commit
-    // reads each span back from them.
+    // 3. The spool: a store with no log that makes pieces. The commit reads each span back from its records.
     {
         let _together = together();
         let d = dir("worst-spool");
@@ -942,7 +941,7 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
         let spans = [deepest_span("written"), deepest_span("replaced")];
         st.write(vec![spans[0].clone()])?;
         st.upsert(vec![spans[1].clone()])?;
-        assert_eq!(measure(&d, "spool"), 2, "the test did not find its records in the spool");
+        assert_eq!(testing::read_back(&st)?, spans, "the spans in the spool");
         st.commit()?;
         st.close()?;
         testing::READ_BACK.set(false);

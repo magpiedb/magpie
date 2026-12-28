@@ -1,6 +1,6 @@
 # The thread next to the caller of a load: `magpie-ahead` (D751, F221)
 
-In a load of a store with pieces this thread makes the cuts and the documents of the large writes. With no log it makes their spool record too. Read this page before you change it.
+In a load of a store with pieces this thread makes the cuts and the documents of the large writes. With no log it writes them to the spool too. Read this page before you change it.
 
 The code: `src/store/ahead.rs`, `Store::ahead` and `Store::add_ahead` in `src/store.rs`, `Wal::spool_room` in `src/wal.rs`.
 
@@ -56,7 +56,7 @@ A review checks these first. Each has its reasons in a section below, and its te
 - With a log this thread writes nothing to the disk.
 - With no log it writes the spool. When that fails, the rules of an error hold, and the error names the full disk (`Error::disk_full`).
 - Before D751 the call itself gave that error. Every later write was refused then too.
-- The reserve (`Options::min_free_bytes`) refuses a write in its call, before the disk is full. With no log the call counts the bytes of the record without making it (`Wal::record_bytes`), so a record that is too large is refused there too.
+- The reserve (`Options::min_free_bytes`) refuses a write in its call, before the disk is full. With no log the call counts the bytes of the record without making it (`wal::raw_bytes`), so a record that is too large is refused there too.
 - The bytes that the thread still writes are not on the disk yet. The reserve counts them (`Shared::unspooled`) until the write is made.
 
 ## A stop or a crash in the middle
@@ -93,6 +93,9 @@ What the process had in its queues is gone. What the next open finds:
 
 ## The spool file
 
+- A span is in the spool with its input and output as they are: two lengths, the JSON of the span with both texts empty, the two texts (`wal::write_raw`, D759). The write log keeps its JSON. The JSON of long texts was most of the work of this thread on `real-lmcache`.
+- The spool has this one layout, also for the small writes that their caller makes (`Wal::raw`). Only `Writer::read_span` reads it, by the reference of one span (`wal::read_raw`), and the checksum of the reference covers the lengths and the texts.
+- The record is written while the texts are cut (`record_next_to_cuts`), with no copy of it in memory. When that write fails, the store fails before the documents are made.
 - The thread has a file of its own (`Wal::ahead`) and writes it with no lock held. With the lock, the caller waited a quarter of its time for its next number.
 - A commit leaves the file, and the thread starts a new one. The old file goes when a commit holds every number that was taken before it was left.
 - Two files must never have one name: `Wal::name`.
@@ -113,5 +116,7 @@ What the process had in its queues is gone. What the next open finds:
 | the queue | `the_queue_of_a_load_has_room_for_the_cuts_and_holds_three_writes`, `other_work_in_the_queue_does_not_keep_a_write_of_a_load_out` |
 | the reserve | `a_large_write_of_a_load_asks_for_the_room_of_the_records_that_wait`, `a_large_write_of_a_load_is_let_in_with_what_it_counts` (`tests/disk_space.rs`) |
 | the spool file | `the_mark_and_the_spool` (`src/wal.rs`) |
+| a span of the spool, a changed byte, a full disk at any byte | `a_span_of_the_spool_has_its_texts_as_they_are` (`src/wal.rs`) |
+| a rebuild that reads both spool files, and a changed byte in each | `a_rebuild_reads_its_spans_from_the_spool` |
 
-A thread-local test switch of the caller does not reach this thread. `testing::FAIL_AHEAD` is handed over at its start: an error, a panic, or a wait before each write.
+A thread-local test switch of the caller does not reach this thread. `testing::FAIL_AHEAD` is handed over at its start: an error, a panic, half a record in the spool, or a wait before each write.
