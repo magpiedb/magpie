@@ -89,6 +89,7 @@ jobs:
       - run: test "$(node -p 'require("./package.json").private ?? false')" = false && npm pack --dry-run
         working-directory: bindings/node
   # load_memory alone: it needs 4 CPUs (GitHub's Linux machines have 4) and says SKIPPED on fewer, which is no pass.
+  # The test is `#[ignore]`, so that a laptop leaves it out: a run without it is no pass either.
   # Three machines share its loads (LOAD_MEMORY_PART deals them out in turn): together they run each load once.
   core_load_memory:
     needs: changes
@@ -115,7 +116,8 @@ jobs:
           echo "CPUs: $(nproc)"
           args=$(.github/core-tests.py load_memory)
           # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
-          cargo test --release --locked -p magpiedb $args -- --test-threads=4 --show-output 2>&1 | tee "$RUNNER_TEMP/load_memory.log"
+          cargo test --release --locked -p magpiedb $args -- --include-ignored --test-threads=4 --show-output 2>&1 | tee "$RUNNER_TEMP/load_memory.log"
+          grep -q '^test a_load_stays_in_its_memory \.\.\. ok$' "$RUNNER_TEMP/load_memory.log" || { echo "the test of load_memory did not run"; exit 1; }
           if grep -q SKIPPED "$RUNNER_TEMP/load_memory.log"; then echo "load_memory was SKIPPED on $(nproc) CPUs: that is no pass"; exit 1; fi
   # The other tests of magpiedb: the model test, the scan of gate 6, the slow test files, and `rest`: the unit tests,
   # each test file that no other shard names (a new file runs there with no change of this workflow), the doc tests.
@@ -395,7 +397,7 @@ jobs:
         run: |
           for shard in ${{ matrix.shards }}; do .github/core-tests.py "$shard"; done > "$RUNNER_TEMP/processes"
           while read -r args; do
-            case $args in *" -- "*) ;; *) args="$args -- --test-threads=4" ;; esac
+            case $args in *" -- "*) ;; *) args="$args -- --include-ignored --test-threads=4" ;; esac  # (load_memory)
             # shellcheck disable=SC2086 # $args is the list of --test flags, split on purpose
             cargo test --release --locked -p magpiedb $args < /dev/null
           done < "$RUNNER_TEMP/processes"
