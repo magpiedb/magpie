@@ -4,7 +4,7 @@
 //! manifest. Every file is cut into blocks. A read takes its blocks from the cache dir and fetches each run of
 //! missing blocks with one ranged GET. The cache has a byte limit; the block used longest ago goes first.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -70,12 +70,26 @@ struct Cache {
     /// Last use -> block file name.
     by_use: BTreeMap<u64, String>,
     evicted: u64,
+    /// The manifest of the last `keep`, and the files that it names (`block_prefix` of their keys). A block of another
+    /// file stays only while that file is open: a query of an older manifest reads it.
+    manifest: u64,
+    named: HashSet<String>,
+    /// How many `S3File`s are open, by `block_prefix`.
+    open: HashMap<String, usize>,
+    /// A block of a file that `named` does not have was written since the last `keep`.
+    stray: bool,
+}
+
+/// The names of an object's blocks in the cache dir, without the block number (`<prefix>@<number>`). From the key, not
+/// the file name: two writers can each have a delete file with one name.
+fn block_prefix(key: &str) -> String {
+    key.strip_prefix("seg/").unwrap_or(key).replace('/', "_")
 }
 
 impl Cache {
     /// The blocks that an earlier process left in `dir`, or an empty cache.
     fn open(dir: &Path, limit: u64) -> io::Result<Cache> {
-        let mut c = Cache { dir: dir.into(), limit, bytes: 0, clock: 0, blocks: HashMap::new(), by_use: BTreeMap::new(), evicted: 0 };
+        let mut c = Cache { dir: dir.into(), limit, bytes: 0, clock: 0, blocks: HashMap::new(), by_use: BTreeMap::new(), evicted: 0, manifest: 0, named: HashSet::new(), open: HashMap::new(), stray: false };
         for e in std::fs::read_dir(dir)? {
             let e = e?;
             let name = e.file_name().to_string_lossy().into_owned();
@@ -112,11 +126,46 @@ impl Cache {
     /// Deletes the blocks used longest ago until `more` bytes fit under the limit.
     fn evict(&mut self, more: u64) {
         while self.bytes + more > self.limit && !plant("cache-no-evict") {
-            let Some((_, name)) = self.by_use.pop_first() else { break };
-            let (size, _) = self.blocks.remove(&name).expect("a block is in both lists");
-            let _ = std::fs::remove_file(self.dir.join(&name));
-            self.bytes -= size;
+            let Some((_, name)) = self.by_use.first_key_value() else { break };
+            let name = name.clone();
+            self.remove(&name);
             self.evicted += 1;
+        }
+    }
+
+    /// Deletes one block, if it is there.
+    fn remove(&mut self, name: &str) {
+        let Some((size, used)) = self.blocks.remove(name) else { return };
+        self.by_use.remove(&used);
+        let _ = std::fs::remove_file(self.dir.join(name));
+        self.bytes -= size;
+    }
+
+    /// Deletes every block of a file that `m` does not name: the text of a purged trace leaves the disk. The blocks of
+    /// a file that is open go when it is closed (`close`): the object can be gone from the bucket, and a query that
+    /// runs still reads them. `open_too`: also those. Looks at the list in memory, and only when there is news.
+    fn keep(&mut self, m: &Manifest, open_too: bool) {
+        if self.manifest == m.n && !(open_too && self.stray) {
+            return;
+        }
+        self.named = m.files.values().map(|at| block_prefix(&at.key)).collect();
+        let old = |name: &&String| name.rsplit_once('@').is_some_and(|(file, _)| !self.named.contains(file) && (open_too || !self.open.contains_key(file)));
+        for name in self.blocks.keys().filter(old).cloned().collect::<Vec<_>>() {
+            self.remove(&name);
+        }
+        (self.manifest, self.stray) = (m.n, false);
+    }
+
+    /// One `S3File` with `blocks` blocks is closed.
+    fn close(&mut self, file: &str, blocks: u64) {
+        let n = self.open.get_mut(file).expect("an open file is counted");
+        *n -= 1;
+        if *n > 0 {
+            return;
+        }
+        self.open.remove(file);
+        if !self.named.contains(file) {
+            (0..blocks).for_each(|b| self.remove(&format!("{file}@{b}")));
         }
     }
 
@@ -132,6 +181,7 @@ impl Cache {
         std::fs::write(&tmp, data)?;
         std::fs::rename(&tmp, self.dir.join(name))?;
         self.add(name.to_string(), data.len() as u64);
+        self.stray |= name.rsplit_once('@').is_some_and(|(file, _)| !self.named.contains(file));
         Ok(())
     }
 }
@@ -215,10 +265,12 @@ impl Reader {
             Err(_) => return Err(format!("{}: not empty and not a cache dir of magpie. Give an empty --cache-dir.", cache_dir.display()).into()),
         }
         let m = Arc::new(m);
+        let mut cache = Cache::open(cache_dir, opts.cache_bytes)?;
+        cache.keep(&m, false); // the blocks of an earlier reader, of files that are gone since
         let r = Arc::new(Reader {
             bucket: bucket.clone(),
             block: opts.block_bytes,
-            cache: Mutex::new(Cache::open(cache_dir, opts.cache_bytes)?),
+            cache: Mutex::new(cache),
             folders: RwLock::new([m.clone(), m.clone()]),
             newest: Mutex::new(m),
             refreshing: Mutex::new(()),
@@ -306,14 +358,17 @@ impl Reader {
         Ok(true)
     }
 
-    /// The folders show the newest manifest that the reader knows. True: they did not before.
+    /// The folders show the newest manifest that the reader knows, and the cache lets go of the files that it does not
+    /// name. True: they did not before.
     fn show(&self) -> bool {
         let newest = self.newest.lock().unwrap().clone();
         let mut f = self.folders.write().unwrap();
         if f[0].n == newest.n {
             return false;
         }
-        *f = [newest, f[0].clone()];
+        *f = [newest.clone(), f[0].clone()];
+        drop(f);
+        self.cache.lock().unwrap().keep(&newest, false);
         true
     }
 
@@ -365,6 +420,11 @@ impl Reader {
             let newer = self.look()?;
             let newest = self.newest.lock().unwrap().clone();
             if self.copy.get().is_some_and(|c| c.saw(&newest)) && matches!(why, Why::Timer) {
+                // While the copy answers, the store of the bucket stands still with its files open, and nobody asks it.
+                // (A query that began on it before the copy took over fetches a block again.)
+                if self.copy.get().is_some_and(|c| c.store().is_some()) {
+                    self.cache.lock().unwrap().keep(&newest, true);
+                }
                 return Ok(newer);
             }
             self.show();
@@ -501,9 +561,18 @@ struct S3Dir {
 struct S3File {
     r: Arc<Reader>,
     key: String,
-    /// The name of the file's blocks in the cache dir, without the block number.
+    /// `block_prefix` of the key.
     cached: String,
     len: u64,
+}
+
+impl Drop for S3File {
+    fn drop(&mut self) {
+        // (A lock that a panic left: the next start of the reader deletes the blocks.)
+        if let Ok(mut c) = self.r.cache.lock() {
+            c.close(&self.cached, self.len.div_ceil(self.r.block));
+        }
+    }
 }
 
 impl HasLen for S3File {
@@ -575,8 +644,8 @@ impl Directory for S3Dir {
     fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
         let name = format!("{}{}", self.sub, path.display());
         let at = self.r.at(&name).ok_or_else(|| OpenReadError::FileDoesNotExist(path.into()))?;
-        // The key, not the name: two writers can each have a delete file with one name.
-        let cached = at.key.strip_prefix("seg/").unwrap_or(&at.key).replace('/', "_");
+        let cached = block_prefix(&at.key);
+        *self.r.cache.lock().unwrap().open.entry(cached.clone()).or_default() += 1;
         Ok(Arc::new(S3File { r: self.r.clone(), key: at.key, cached, len: at.size }))
     }
     fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
@@ -755,5 +824,210 @@ mod tests {
                 assert!(one_trace * 2 < alone, "pieces {pieces}, attributes {attributes}, {text}: {one_trace} bytes of word lists with a trace id, {alone} without");
             }
         }
+    }
+
+    /// The files of the blocks in a cache dir: `block_prefix` and the bytes on the disk.
+    fn on_disk(cache: &Path) -> (HashSet<String>, u64) {
+        let (mut files, mut bytes) = (HashSet::new(), 0);
+        for e in std::fs::read_dir(cache).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name() != CACHE_NOTE) {
+            files.insert(e.file_name().to_str().unwrap().rsplit_once('@').unwrap().0.to_string());
+            bytes += e.metadata().unwrap().len();
+        }
+        (files, bytes)
+    }
+
+    fn named(m: &Manifest) -> HashSet<String> {
+        m.files.values().map(|at| block_prefix(&at.key)).collect()
+    }
+
+    /// The cache holds blocks of files of `m` only, and counts what is on the disk.
+    fn holds_only(r: &Reader, cache: &Path, m: &Manifest, what: &str) {
+        let (files, bytes) = on_disk(cache);
+        assert_eq!(files.difference(&named(m)).collect::<Vec<_>>(), Vec::<&String>::new(), "{what}: blocks of files that manifest {} does not name", m.n);
+        let c = r.cache.lock().unwrap();
+        assert_eq!((c.bytes, c.blocks.len()), (bytes, c.by_use.len()), "{what}: the count of the cache and the folder");
+    }
+
+    /// Puts a manifest in the bucket that names the files of `m` that `f` says, as a writer does after a purge or a merge.
+    /// (The two `meta.json` stay: these tests ask the cache, not the store.)
+    fn next_manifest(bucket: &Bucket, m: &Manifest, f: impl Fn(&str) -> bool) -> Manifest {
+        let mut next = Manifest { n: bucket.newest().unwrap().unwrap().0.n + 1, ..m.clone() };
+        next.files.retain(|name, _| f(name));
+        assert!(bucket.put_manifest(&next).unwrap());
+        next
+    }
+
+    const SMALL: ReaderOptions = ReaderOptions { cache_bytes: 1 << 30, block_bytes: 8 << 10, refresh: None };
+
+    /// Reads all of a file through the folder of the reader. The handle: as a query that runs has it.
+    fn read(r: &Arc<Reader>, name: &str) -> (Arc<dyn FileHandle>, Vec<u8>) {
+        let h = S3Dir { r: r.clone(), sub: "" }.get_file_handle(Path::new(name)).unwrap();
+        let bytes = h.read_bytes(0..h.len()).unwrap().to_vec();
+        (h, bytes)
+    }
+
+    /// The largest `.store` file of the spans: many blocks.
+    fn a_large_file(m: &Manifest) -> (String, FileAt) {
+        m.files.iter().filter(|(n, _)| n.ends_with(".store") && !n.contains('/')).max_by_key(|(_, at)| at.size).map(|(n, at)| (n.clone(), at.clone())).unwrap()
+    }
+
+    /// A query runs on a file while the reader moves to a manifest without it, and the object goes from the bucket:
+    /// the query reads its blocks from the cache as before, with no error. When it ends, the blocks go.
+    #[test]
+    fn a_query_of_the_old_manifest_keeps_its_blocks_until_it_ends() {
+        let (s3, bucket, dir) = a_store_in_a_bucket(false, false);
+        let cache = dir.0.join("cache");
+        let r = Reader::open(&bucket, &cache, SMALL).unwrap();
+        let (name, at) = a_large_file(&r.current());
+        let (query, bytes) = read(&r, &name);
+        let (second, _) = read(&r, &name);
+        assert!(at.size > 5 * r.block && bytes == s3.bytes(&at.key).unwrap());
+        let m = next_manifest(&bucket, &r.current(), |n| n != name);
+        assert!(r.look().unwrap() && r.show());
+        bucket.delete(&[at.key.clone()]).unwrap();
+        // (`[..]` and not `assert_eq!`: a failure must not print a file.)
+        assert!(query.read_bytes(0..query.len()).unwrap()[..] == bytes[..], "the bytes of the open file changed");
+        assert_eq!(r.not_found(), 0);
+        drop(second);
+        assert!(query.read_bytes(0..query.len()).unwrap()[..] == bytes[..], "another query ended, and this one lost its blocks");
+        assert_eq!(r.not_found(), 0);
+        drop(query);
+        holds_only(&r, &cache, &m, "after the last query");
+        // A query that opens the file late, from the manifest before (`Reader::at`): its error is the one for a deleted
+        // object, which `Reader::query` answers with the newest manifest.
+        let late = S3Dir { r: r.clone(), sub: "" }.get_file_handle(Path::new(&name)).unwrap();
+        assert_eq!(late.read_bytes(0..10).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(r.not_found(), 1);
+    }
+
+    /// A block that a query of the old manifest fetches after the move goes too, with the query.
+    #[test]
+    fn a_block_that_is_fetched_after_the_move_goes_with_its_query() {
+        let (s3, bucket, dir) = a_store_in_a_bucket(false, false);
+        let cache = dir.0.join("cache");
+        let r = Reader::open(&bucket, &cache, SMALL).unwrap();
+        let (name, at) = a_large_file(&r.current());
+        let query = S3Dir { r: r.clone(), sub: "" }.get_file_handle(Path::new(&name)).unwrap();
+        query.read_bytes(0..10).unwrap();
+        let m = next_manifest(&bucket, &r.current(), |n| n != name);
+        assert!(r.look().unwrap() && r.show());
+        assert!(query.read_bytes(0..query.len()).unwrap()[..] == s3.bytes(&at.key).unwrap()[..]);
+        assert!(on_disk(&cache).0.contains(&block_prefix(&at.key)), "the test fetched no block after the move");
+        drop(query);
+        holds_only(&r, &cache, &m, "after the query");
+    }
+
+    /// Eight threads read files while manifests that name them and do not name them follow one another: every read
+    /// gives the bytes of the object, and at the end the cache holds only what the newest manifest names. A file that a
+    /// manifest names again has its blocks fetched again.
+    #[test]
+    fn reads_while_the_manifests_change_give_the_right_bytes() {
+        let (s3, bucket, dir) = a_store_in_a_bucket(false, false);
+        let cache = dir.0.join("cache");
+        let r = Reader::open(&bucket, &cache, SMALL).unwrap();
+        let whole = r.current();
+        let (name, at) = a_large_file(&whole);
+        let want = s3.bytes(&at.key).unwrap();
+        let (stop, reads) = (AtomicU64::new(0), AtomicU64::new(0));
+        std::thread::scope(|scope| {
+            for k in 0..8usize {
+                let (r, name, want, stop, reads) = (&r, &name, &want, &stop, &reads);
+                scope.spawn(move || {
+                    while stop.load(Relaxed) == 0 {
+                        // (Two manifests in a row do not name it: the file cannot be opened then, as before.)
+                        let Ok(h) = (S3Dir { r: r.clone(), sub: "" }).get_file_handle(Path::new(name)) else { continue };
+                        for from in (k * 100..want.len()).step_by(20_000) {
+                            let to = (from + 9_000).min(want.len());
+                            assert!(h.read_bytes(from..to).unwrap()[..] == want[from..to], "wrong bytes at {from}..{to}");
+                        }
+                        reads.fetch_add(1, Relaxed);
+                    }
+                });
+            }
+            for round in 0..60 {
+                next_manifest(&bucket, &whole, |n| n != name || round % 3 == 0);
+                assert!(r.look().unwrap() && r.show());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            stop.store(1, Relaxed);
+        });
+        assert!(reads.load(Relaxed) > 20, "{} reads", reads.load(Relaxed));
+        assert_eq!(r.not_found(), 0);
+        holds_only(&r, &cache, &r.current(), "after the reads");
+        assert!(!r.current().files.contains_key(&name) && !on_disk(&cache).0.contains(&block_prefix(&at.key)));
+        next_manifest(&bucket, &whole, |_| true);
+        assert!(r.look().unwrap() && r.show());
+        assert!(read(&r, &name).1 == want && on_disk(&cache).0.contains(&block_prefix(&at.key)));
+        assert!(r.cache.lock().unwrap().open.is_empty(), "a closed file is still counted as open");
+    }
+
+    /// A reader that starts on the cache dir of an earlier one, after the bucket moved on. The blocks of the files that
+    /// are still named stay and are not fetched again. A file that is no block is not touched.
+    #[test]
+    fn a_start_lets_go_of_what_the_newest_manifest_does_not_name() {
+        let (s3, bucket, dir) = a_store_in_a_bucket(false, false);
+        let cache = dir.0.join("cache");
+        let r = Reader::open(&bucket, &cache, SMALL).unwrap();
+        let old = r.current();
+        let (name, _) = a_large_file(&old);
+        let other = old.files.keys().find(|n| n.ends_with(".store") && !n.contains('/') && **n != name).unwrap().clone();
+        read(&r, &name);
+        let stays = read(&r, &other).1;
+        drop(r);
+        std::fs::write(cache.join("notes"), "of a person").unwrap();
+        let m = next_manifest(&bucket, &old, |n| n != name);
+        let r = Reader::open(&bucket, &cache, SMALL).unwrap();
+        assert!(cache.join("notes").exists());
+        std::fs::remove_file(cache.join("notes")).unwrap();
+        r.cache.lock().unwrap().remove("notes");
+        holds_only(&r, &cache, &m, "after the start");
+        s3.take_gets();
+        assert!(read(&r, &other).1 == stays);
+        assert_eq!(s3.take_gets(), [], "blocks of a file that is still named were fetched again");
+    }
+
+    /// While a full copy answers, the store of the bucket stands still with its files open: their blocks go too when the
+    /// newest manifest does not name them, also those that a query of before fetches again.
+    #[test]
+    fn the_cache_lets_go_of_open_files_while_a_copy_answers() {
+        let (_s3, bucket, dir) = a_store_in_a_bucket(false, false);
+        let cache = dir.0.join("cache");
+        let r = Reader::open(&bucket, &cache, SMALL).unwrap();
+        let store = r.store().unwrap();
+        let old = r.current();
+        let (name, at) = a_large_file(&old);
+        let (query, bytes) = read(&r, &name);
+        r.keep_copy(&dir.0.join("copy"), CopyOptions { min_free_bytes: Some(0), ..Default::default() }).unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while !r.copy().unwrap().answers {
+            assert!(std::time::Instant::now() < end, "the copy does not answer: {:?}", r.copy());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let m = next_manifest(&bucket, &old, |n| n != name);
+        assert!(r.refresh(&store).unwrap());
+        assert!(r.copy().unwrap().answers && r.manifest() == old.n, "the copy does not answer, or the store of the bucket moved");
+        holds_only(&r, &cache, &m, "while the copy answers");
+        assert!(query.read_bytes(0..query.len()).unwrap()[..] == bytes[..]);
+        assert!(on_disk(&cache).0.contains(&block_prefix(&at.key)), "the query of before fetched nothing");
+        r.refresh(&store).unwrap();
+        holds_only(&r, &cache, &m, "after a query of before");
+        r.stop_copy();
+    }
+
+    /// A refresh with nothing new does not go through the blocks.
+    #[test]
+    fn a_refresh_with_nothing_new_does_not_walk_the_cache() {
+        let (_s3, bucket, dir) = a_store_in_a_bucket(false, false);
+        let r = Reader::open(&bucket, &dir.0.join("cache"), SMALL).unwrap();
+        let store = r.store().unwrap();
+        // A block that a walk would delete.
+        r.cache.lock().unwrap().add("no-such-file@0".into(), 1);
+        for _ in 0..3 {
+            assert!(!r.refresh(&store).unwrap());
+            assert!(r.cache.lock().unwrap().blocks.contains_key("no-such-file@0"), "a refresh with nothing new went through the cache");
+        }
+        next_manifest(&bucket, &r.current(), |_| true);
+        assert!(r.refresh(&store).unwrap());
+        assert!(!r.cache.lock().unwrap().blocks.contains_key("no-such-file@0"));
     }
 }

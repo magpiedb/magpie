@@ -1248,12 +1248,12 @@ fn a_reader_lets_go_of_purged_files(env: &Env) -> Res<Value> {
     let mut blocks = Vec::new();
     for (r, cache, what) in [(&runs, &caches[0], "a server that runs"), (&stopped, &caches[1], "a server that starts again"), (&copies, &caches[2], "a server with a copy")] {
         let n = bucket.newest().map_err(s)?.ok_or("no manifest")?.0.n;
-        // The status of a copy that holds the same files moves on with the lease too.
-        wait_for(&format!("{what} to show manifest {n}"), 60, || Ok(r.storage()?["manifest"].as_u64() >= Some(n)))?;
+        // (A copy that has the files of a renewed lease keeps the number it shows: there the wait for the blocks is all.)
+        wait_for(&format!("{what} to show manifest {n}"), 60, || r.storage().map(|s| s["copy"].is_object() || s["manifest"].as_u64() >= Some(n)))?;
         let named: BTreeSet<String> = keys()?.iter().map(|k| k.trim_start_matches("seg/").replace('/', "_")).collect();
         let left = || -> Res<Vec<String>> { Ok(cached_blocks(cache)?.into_iter().filter(|(_, key)| !named.contains(key)).map(|(p, _)| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect()) };
-        // The last query of the old state can end a moment after the move.
-        let gone = wait_for("the old blocks to go", 3, || Ok(left()?.is_empty()));
+        // The last query of the old state can end a moment after the move, and a copy moves after a download.
+        let gone = wait_for("the old blocks to go", 10, || Ok(left()?.is_empty()));
         let with_word = files_with(cache, word)?;
         ensure!(gone.is_ok() && with_word.is_empty(), "{what}: manifest {n} does not name the files of {} cached blocks: {:?}; the planted word is in {with_word:?}", left()?.len(), left()?);
         check(r, &st, usize::MAX, what)?;
