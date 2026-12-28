@@ -13562,3 +13562,35 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 - Not run on Amazon S3.
 
 **Run it.** `results/s3-lease-2026-12-28/README.md`.
+
+## F228. A purge returned while files with the deleted text were still in the folder; now it waits for them
+
+**Status: REPRODUCED and REPAIRED** (counts; no times). Date: 2026-12-28. "Before" is main at e40d0230, "after" is the same code with the repair. One Linux machine with 4 cores, and one Mac.
+
+**What was wrong.** `purge_deleted` returned `Ok` with `segments_with_deleted` 0, and files of a segment that no commit names were in the store folder. The old segment among them holds the text of the deleted traces.
+
+| Build | Before | Now |
+|---|---|---|
+| Linux, normal | 127 of 800 purges | 0 of 4,160 |
+| Linux, `pieces-off-default` | 134 of 800 purges | 0 of 4,160 |
+| macOS, normal | 25 of 800 purges | 0 of 2,000 |
+
+**Since 0.1.0.** The first form of the test left files in 102 of 800 purges on `v0.1.0` and in 100 of 800 on `v0.4.0`.
+
+**The cause.** The merge rule and the purge both merged one segment. Tantivy takes the merge that ends first. The other one kept the old files alive, and Tantivy 0.27 collected no garbage when it ended as not taken.
+
+**How long they stayed.** Until the next commit with a write, the next open by a writer, or a second purge. Not after 3 s, not after a commit with no write, and not after `close`.
+
+**The change (D763).** A merge that is not taken removes its files when it ends (change 21 of our Tantivy). A purge waits until no such merge runs, then collects once more.
+
+**Tests.** `tests/purge_leaves.rs` (8 stores at once; it looks at once, in both indexes, and on Linux for removed files that the process holds) and `a_merge_that_lost_leaves_no_file` (our Tantivy). Eight planted bugs, each found.
+
+**Limits.**
+
+- Made-up spans, stores of 40 spans. Not run on Windows.
+- An `Export` that began before the delete keeps its files until it is dropped.
+- A purge can now wait for a long merge that lost. That time was not measured, and the wait has no time limit.
+- A merge that fails while it writes still leaves its part of a new segment until the next commit. Not seen to fail here.
+- A read-only store in another process was not tested.
+
+**Run it.** `PURGE_LEAVES=520 cargo test --release -p magpiedb --test purge_leaves -- --nocapture`. For "before", the same test on main at e40d0230 (100 rounds).

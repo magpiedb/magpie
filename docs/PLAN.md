@@ -1195,3 +1195,4 @@ The design and its reasons: `docs/S3.md`, "An answer after the bucket". Anurag d
 |---|---|
 | D761 | BUILT. A writer renews its lease half a lease after its newest manifest was made, whatever its uploader does (`Up::renew_in`): no wait counts from its own begin. A renewal that fails does not end the upload beside it; only a fenced writer stops. F227. |
 | D762 | DECIDED. No lowest value for `--s3-lease`. The docs say the rule instead: a renewal can come half a lease late, so a lease of a few seconds has very little room. F227. |
+| D763 | BUILT. A purge returns only when no file of a segment that no commit names is in the store folder. A merge that is not taken collects the garbage when it ends (change 21 of our Tantivy), and `purge_deleted` waits while such a merge runs, then collects once more. F228, ANU-159. |
