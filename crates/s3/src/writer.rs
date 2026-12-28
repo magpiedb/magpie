@@ -939,7 +939,7 @@ impl Prepared {
             let opened = new.into_iter().filter_map(|n| Some((File::open(dir.join(&n)).ok()?, n))).map(|(f, n)| (n, f)).collect();
             feed.0.put((cp.clone(), opened, point));
         })?;
-        let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, last: self.last, last_point: 0, unsure: None, note: self.note, store_id: self.store_id, uploaded, taken: Taken::default(), status: status.clone(), gc_files: HashMap::new() };
+        let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, renewed: self.last.as_ref().map_or_else(Instant::now, made), last: self.last, last_point: 0, unsure: None, note: self.note, store_id: self.store_id, uploaded, taken: Taken::default(), status: status.clone(), gc_files: HashMap::new() };
         match &up.last {
             Some(m) => status.in_bucket(m.n, m.wal_seq, 0),
             None => {
@@ -974,6 +974,12 @@ impl<E: Into<Box<dyn std::error::Error + Send + Sync>>> From<E> for Stop {
     }
 }
 
+/// When this process made `m`, on the clock that only goes forward.
+fn made(m: &Manifest) -> Instant {
+    let ago = Duration::from_millis((now_ms() - m.made_at_ms).max(0) as u64);
+    Instant::now().checked_sub(ago).unwrap_or_else(Instant::now)
+}
+
 /// The uploader thread's state.
 struct Up {
     bucket: Arc<Bucket>,
@@ -983,6 +989,8 @@ struct Up {
     epoch: u64,
     /// The newest manifest, made by this writer.
     last: Option<Manifest>,
+    /// When `last` was made, on the clock that only goes forward (`renew_in`).
+    renewed: Instant,
     /// The commit point that `last` was made from (0: the manifest of the start).
     last_point: u64,
     /// The last manifest sent with no answer (an error: it may be in the bucket all the same), and its point. At
@@ -1003,12 +1011,11 @@ impl Up {
         let mut pending: Option<Opened> = None;
         // The first point that waits goes at once (a folder that is ahead of the bucket).
         let mut not_before = Instant::now();
-        let mut last_put = Instant::now();
         let mut next_gc = Instant::now() + self.opts.gc_interval;
         let (mut closing, mut tries_left) = (false, 3);
         let mut trouble = crate::trouble::Trouble::default();
         loop {
-            let due = if pending.is_some() { not_before } else { not_before.max(last_put + self.opts.lease / 2) };
+            let due = if pending.is_some() { not_before } else { not_before.max(Instant::now() + self.renew_in()) };
             // Not longer than a quarter second: `finish` must be seen soon.
             match waiting.take(due.saturating_duration_since(Instant::now()).min(Duration::from_millis(250))) {
                 // The newest point: it takes the place of one that failed before (its files close here).
@@ -1030,7 +1037,7 @@ impl Up {
                         eprintln!("magpie-server: s3 upload works again (it failed {how_long})");
                     }
                     *self.status.last_error.lock().unwrap() = None;
-                    (last_put, not_before) = (now, now + self.opts.upload_interval);
+                    not_before = now + self.opts.upload_interval;
                     if now >= next_gc && !closing {
                         next_gc = now + self.opts.gc_interval;
                         if let Err(e) = self.gc() {
@@ -1065,6 +1072,10 @@ impl Up {
 
     /// Uploads the files of a commit point that are not in the bucket, then its manifest.
     fn upload(&mut self, (cp, opened, point): &Opened) -> Result<(), Stop> {
+        // Also when no file gets through: a writer whose uploads fail one after the other is alive.
+        if self.renew_in().is_zero() {
+            self.renew()?;
+        }
         let need = names(cp)?;
         let known = self.uploaded.lock().unwrap().clone();
         let mut files = BTreeMap::new();
@@ -1189,8 +1200,9 @@ impl Up {
             first
         });
         loop {
-            // The files go on where they were: the work only waits while the manifest of the renewal is made.
-            match bucket.block(async { tokio::time::timeout(self.opts.lease / 2, &mut work).await }) {
+            // The files go on where they were: the work only waits while the manifest of the renewal is made. (They get a
+            // part of the lease between two renewals, also when a manifest takes long.)
+            match bucket.block(async { tokio::time::timeout(self.renew_in().max(self.opts.lease / 20), &mut work).await }) {
                 Ok(done) => return Ok(done?),
                 Err(_) => self.renew()?,
             }
@@ -1292,10 +1304,10 @@ impl Up {
 
     /// An idle writer: the same commit again with the next number, so that its lease stays fresh.
     fn renew(&mut self) -> Result<(), Stop> {
-        let Some(last) = &self.last else { return Ok(()) };
-        if plant("no-renew") {
+        let (Some(last), false) = (&self.last, plant("no-renew")) else {
+            self.renewed = Instant::now(); // nothing to renew: asked again after half a lease
             return Ok(());
-        }
+        };
         let m = Manifest { n: last.n + 1, made_at_ms: now_ms(), ..last.clone() };
         let (stored, point) = self.put(m, self.last_point)?;
         self.status.renewals.fetch_add(1, Relaxed);
@@ -1314,7 +1326,15 @@ impl Up {
         if let Err(e) = write_note(&self.dir, &self.note, false) {
             eprintln!("magpie-server: {}: cannot write {NOTE}: {e}", self.dir.display());
         }
+        self.renewed = made(&m);
         self.last = Some(m);
+    }
+
+    /// How long until the lease must be renewed: half a lease after the newest manifest was MADE, whatever this writer did
+    /// since (a wait, a part of an upload, a try that failed). Every wait of the uploader asks this, and none counts half a
+    /// lease from its own begin: two such waits, one after the other, were a whole lease.
+    fn renew_in(&self) -> Duration {
+        (self.renewed + self.opts.lease / 2).saturating_duration_since(Instant::now())
     }
 
     /// Deletes what no reader can need any more. A manifest is kept while it is current, and for `gc_grace` after
@@ -1395,7 +1415,7 @@ mod tests {
                     *hook.lock().unwrap() = Some((cp.clone(), files));
                 })
                 .unwrap();
-            let up = Up { bucket: p.bucket, dir: p.dir, opts: p.opts, id: p.id, epoch: p.epoch, last: p.last, last_point: 0, unsure: None, note: p.note, store_id: p.store_id, uploaded, taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new() };
+            let up = Up { bucket: p.bucket, dir: p.dir, opts: p.opts, id: p.id, epoch: p.epoch, renewed: Instant::now(), last: p.last, last_point: 0, unsure: None, note: p.note, store_id: p.store_id, uploaded, taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new() };
             let mut rig = Rig { s3, dir, store: Some(store), up, newest, writes: 0 };
             let first = rig.commit();
             rig.up.upload(&first).map_err(why).unwrap();
@@ -1493,6 +1513,41 @@ mod tests {
         rig.bucket_is_whole(&p);
         let again = |n: &str| n.ends_with(".del");
         assert_eq!(rig.s3.take_puts().iter().filter(|(k, _)| k.starts_with("seg/") && !again(k)).count(), p.1.iter().filter(|(n, _)| !again(n)).count());
+    }
+
+    /// A commit comes when the newest manifest is almost half a lease old. The renewal is due half a lease after that
+    /// manifest, not after the start of the upload: else the manifest is a whole lease old before it.
+    #[test]
+    fn an_upload_that_begins_late_renews_the_lease_in_time() {
+        let mut rig = Rig::new("late-upload", HOUR);
+        rig.up.opts.lease = Duration::from_secs(1);
+        rig.up.renew().map_err(why).unwrap();
+        let before = rig.up.status.renewals.load(Relaxed);
+        std::thread::sleep(Duration::from_millis(450));
+        let p = rig.commit();
+        *rig.s3.slow.lock().unwrap() = Some(".store"); // this file takes 200 ms
+        rig.up.upload(&p).map_err(why).unwrap();
+        assert!(rig.up.status.renewals.load(Relaxed) > before, "the upload began 450 ms after the newest manifest and took 200 ms, and no manifest came at 500 ms");
+        rig.bucket_is_whole(&p);
+    }
+
+    /// The bucket takes a manifest and refuses every file: each try of the upload fails at once. The writer is alive and
+    /// can say so, and another writer must not take its store.
+    #[test]
+    fn an_upload_that_fails_again_and_again_keeps_the_lease() {
+        let mut rig = Rig::new("failing-upload", HOUR);
+        rig.up.opts.lease = Duration::from_millis(400);
+        let before = rig.up.status.renewals.load(Relaxed);
+        let p = rig.commit();
+        rig.s3.refuse(|key| key.starts_with("seg/"));
+        for _ in 0..20 {
+            assert!(rig.up.upload(&p).is_err());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(rig.up.status.renewals.load(Relaxed) > before, "20 tries in more than two leases, and no manifest");
+        rig.s3.refuse(|_| false);
+        rig.up.upload(&p).map_err(why).unwrap();
+        rig.bucket_is_whole(&p);
     }
 
     /// The answer to the manifest of a commit is lost, and then the lease is renewed (in the long upload of the next
@@ -1606,7 +1661,7 @@ mod tests {
         let sent = rig.up.taken.lock().unwrap().len();
         assert!(sent > 0);
         let up = &rig.up;
-        let mut other = Up { bucket: up.bucket.clone(), dir: up.dir.clone(), opts: WriterOptions { gc_grace: Duration::ZERO, ..up.opts.clone() }, id: up.id.clone(), epoch: up.epoch, last: up.last.clone(), last_point: 0, unsure: None, note: up.note.clone(), store_id: up.store_id.clone(), uploaded: Uploaded::default(), taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new() };
+        let mut other = Up { bucket: up.bucket.clone(), dir: up.dir.clone(), opts: WriterOptions { gc_grace: Duration::ZERO, ..up.opts.clone() }, id: up.id.clone(), epoch: up.epoch, renewed: up.renewed, last: up.last.clone(), last_point: 0, unsure: None, note: up.note.clone(), store_id: up.store_id.clone(), uploaded: Uploaded::default(), taken: Taken::default(), status: Arc::default(), gc_files: HashMap::new() };
         std::thread::sleep(Duration::from_millis(5));
         other.gc().unwrap();
         assert!(other.status.gc_deleted_files.load(Relaxed) >= sent as u64, "the cleanup deleted too little: the test tests nothing");

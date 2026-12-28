@@ -3926,6 +3926,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("sync_a_name_never_leaves_the_folder", sync::a_name_never_leaves_the_folder, Needs::Bucket),
     ("copy_first_questions_with_and_without_a_copy", copy::first_questions_with_and_without_a_copy, Needs::Bucket),
     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
+    ("uploads_that_fail_keep_the_lease", upgrade::uploads_that_fail_keep_the_lease, Needs::Proxy),
     ("upgrade_of_a_writer_and_its_readers", upgrade::of_a_writer_and_its_readers, Needs::OldBuild),
     ("upgrade_and_the_copy_of_a_reader", upgrade::and_the_copy_of_a_reader, Needs::OldBuild),
     ("upgrade_of_an_empty_folder", upgrade::of_an_empty_folder, Needs::OldBuild),
@@ -3942,6 +3943,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
 const MOSTLY_WAITING: &[&str] = &[
     "a_slow_service_still_works",
     "a_long_upload_keeps_the_lease",
+    "uploads_that_fail_keep_the_lease",
     "a_thin_line_is_not_cut",
     "a_start_waits_seconds_for_a_lost_answer",
     "an_upload_waits_seconds_for_a_lost_answer",
