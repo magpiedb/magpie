@@ -831,12 +831,13 @@ fn e5_a_list_goes_to_the_disk_when_its_room_is_full() {
     let (w, c, made, said) = memory_with("40 outputs of 50 KiB of ids, a small room for the entries", &mut traces.into_iter(), Shape { level: 1, chunk: 64 << 10, depth: 3, ..SHAPE });
     said.unwrap();
     assert!(made.words > 200_000 && w <= 12 << 20 && c <= 24 << 20, "writer {w}, check {c}: {made:?}");
-    // In the middle of a run: one output of 3 MiB of ids, so list 2 has 400,000 keys in one run. The part of the sorter
-    // that is in memory goes to its file at a megabyte; with no such step it grows by about 90 bytes for each key.
-    let traces = vec![vec![Row { i: "read a file".into(), o: ids(&mut r, 3 << 20), at: 0 }]];
-    let (w, _, made, said) = memory_with("one output of 3 MiB of ids, a small room for the entries", &mut traces.into_iter(), Shape { level: 1, chunk: 64 << 10, depth: 2, ..SHAPE });
+    // In the middle of a run: one output of 3 MiB of words of two letters. Few words, so the pass of list 1 holds
+    // little; and 400,000 different keys of two words in ONE run. The part of the sorter that is in memory goes to
+    // its file at a megabyte; with no such step it holds every key of the run: the writer then had 55 MiB where it has 38.
+    let traces = vec![vec![Row { i: "read a file".into(), o: short_words(&mut r, 3 << 20, 2, 26), at: 0 }]];
+    let (w, _, made, said) = memory_with("one output of 3 MiB of words of two letters, a small room for the entries", &mut traces.into_iter(), Shape { level: 1, chunk: 64 << 10, depth: 2, ..SHAPE });
     said.unwrap();
-    assert!(made.lists[0][0] > 400_000 && w <= 64 << 20, "writer {w}: {made:?}");
+    assert!(made.lists[0][0] > 400_000 && w <= 46 << 20, "writer {w}: {made:?}");
 }
 
 /// 3,000 small runs of escaped lines in three frames, with lists up to 10 words: each run has a thousand common keys,
