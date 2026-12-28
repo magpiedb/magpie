@@ -1,4 +1,4 @@
-REVIEW IN WORK
+VERDICT: GO ON
 
 # Review of the purge repair (ANU-159)
 
@@ -62,12 +62,22 @@ The builder's test, `PURGE_LEAVES=520`:
 
 | Build | Purges that left or held a file |
 |---|---|
-| normal | @PLON@ |
-| `pieces-off-default` | @PLOFF@ |
+| normal | 0 of 4,160 |
+| `pieces-off-default` | 0 of 4,160 |
 
 My tests (`crates/core/tests/review_purge_leaves.rs`), `REVIEW_SECS=30`, `REVIEW_KILLS=200`, one after the other:
 
-@RUNS@
+| Test | normal | `pieces-off-default` |
+|---|---|---|
+| (b) 8 stores with writers that never stop | 249 purges, longest 869 ms | 292 purges, longest 867 ms |
+| Merges that lose at commits | 656 purges, longest 347 ms | 672 purges, longest 317 ms |
+| Two purges at once, 4 stores | 1,392 purges, longest 280 ms | 1,556 purges, longest 236 ms |
+| 8 callers purge one store | 415 purges, longest 1,450 ms | 449 purges, longest 1,297 ms |
+| A writer at full speed | 6 purges, longest 7,017 ms | 6 purges, longest 6,818 ms |
+| (c) Backups and exports next to purges | 641 backups, 1,691 exports | 595 backups, 1,713 exports |
+| (d) Kills in the middle of a purge | 200, all fine | 200, all fine |
+
+In (b) the commit timer was 3 ms. The machine was the limit: each store made about 6 commits a second by a call, and those of the timer were not counted.
 
 After each purge of test (b) the store was compared with a store that is never purged: counts, users, text, and the whole export. No span was lost or came back, no count was wrong, and no purge came near 60 s.
 
@@ -106,12 +116,12 @@ Each alone. "Builder" is `purge_leaves` (480 purges), `purge`, `delete` and `mag
 |---|---|
 | `cargo test --release -p magpiedb-tantivy` | 1,357 + 14 + 2 + 53 passed, 2 failed |
 | The fail-point tests of Tantivy (debug build) | 5 passed |
-| `cargo test --release --no-fail-fast -p magpiedb -- --test-threads=4` | @FULLON@ |
-| The same with `pieces-off-default` | @FULLOFF@ |
+| `cargo test --release --no-fail-fast -p magpiedb -- --test-threads=4` | 1,080 passed, 2 failed |
+| The same with `pieces-off-default` | 1,080 passed, 2 failed |
 
 - The 2 of Tantivy are `test_arg_check1` and `test_arg_check2`. They wait for a `debug_assert!`, which a `--release` build does not have. The repair does not touch that file.
 - The third test of `review_lost_merge.rs` was written after the Tantivy run. It passes alone.
-- @KNOWN@
+- The 2 of `magpiedb` are the two of `tests/upgrade.rs` that are known to fail for root. The counts hold my 11 tests; two of them (the full volume, the file that cannot be removed) do nothing without their variable, and ran apart.
 
 ## Not checked
 
