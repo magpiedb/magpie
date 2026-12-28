@@ -244,17 +244,18 @@ prints every count below. Made-up text only. One cloud machine, 4 CPUs, as root.
 | `a_list_of_the_newest_rows_stops_before_the_old_packs` | 40 packs in a row of time. A page of 5 asks 4 packs and leaves 36. A word opens no frame. A page of 2 leaves frames of its pack closed. All pages to the end are the list of the control | both orders |
 | `a_call_over_the_work_limit_is_refused_and_says_so` | A count is refused before a frame opens, with the bytes it needs. A trace list too. A page of 2 comes. A page of 60 is an error, not a short page. The same words with 1 to 8 threads, 4 orders, a small account | 6 settings |
 | `a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay` | Refused live: nothing deleted, and no later open runs it. Ran live: a replay with a limit of 1 byte deletes the same traces. A log that stops before the outcome: that open decides by its own limit | 4 copies of a store |
+| `rows_at_one_time_come_in_the_order_of_their_ids` | Many spans of many packs and of live runs at one millisecond, the smallest ids in the packs that are asked last. Every page of 1 to 40 rows, both orders, a word, a phrase, a time range. Once with packs of one time each, once with every time in every run | 2 worlds, 84 lists each |
 | `two_hundred_packs_with_room_for_five` | 200 packs. The wide part holds five opens and the work of a thread. Counts, lists, trace lists and a trace by its id are those of the control | below |
 | `a_delete_an_update_and_a_publish_next_to_a_reader` | 3 readers, one on a read-only store, walk lists page by page while a writer replaces packed spans, deletes runs, deletes by a filter and publishes packs. The quiet rows are in every list, once, in their order | 12 rounds of the writer; about 700 lists in one run |
 | `a_long_phrase_reads_a_bounded_number_of_pages` | Finding 6: phrases of 2 to 3,001 words on one pack. The counts are right | at most 1,027 pages of lists |
-| `the_memory_of_the_packs_is_never_over_its_limit` (`pack_lists_memory.rs`) | The allocator that counts, three accounts, 4 callers at once. Below | |
+| `the_memory_of_the_packs_is_never_over_its_limit` (`pack_lists_memory.rs`) | The allocator that counts: three accounts with 4 callers at once, then packs of 6,000 rows. No reader made in the lane stays in memory. Below | |
 
 ### 200 packs with room for 5: what the test can say
 
 - The packs of the test are small: a reader holds 1,377 bytes, and an open reserves at most 67,611.
 - The wide part is five such opens and 3 MiB for the work of one thread. The floor is 3 MiB.
-- One run: 13,524 opens of a pack for 200 packs, 13,473 readers that went for room, 3,054 times the lane.
-- The account held at most 5,083,092 bytes of its 6,629,511. Nothing was forced.
+- One run: 16,913 opens of a pack for 200 packs, 16,902 readers that went for room, 3,183 times the lane.
+- The account held at most 5,236,535 bytes of its 6,629,511. Nothing was forced.
 - **A limit of this test:** the fixed parts of a pack in work (512 KiB, 1 MiB of states) are larger than five of
   these small readers. So more than five readers can be in memory when no pack is in work.
 - With readers of 4 MB that is not so. Such packs are for the data sets of gate 10.
@@ -266,23 +267,74 @@ packs work in the phase `Packs`. Four callers at once: counts, lists, trace list
 
 | account (limit, floor) | threads of a search | most held by the account | most bytes in use | most in use over reserved | lane taken |
 |---|---|---|---|---|---|
-| 128 MiB, 48 MiB | 1 | 6,528,105 | 241,075 | 4,904 | 0 |
-| 128 MiB, 48 MiB | 4 | 10,317,720 | 245,037 | under 0 | 0 |
-| 6,646,916, 3 MiB (five opens) | 1 | 5,145,467 | 261,751 | 23,200 | 1,394 |
-| 6,646,916, 3 MiB | 4 | 5,288,489 | 225,092 | 4,808 | 4,511 |
-| 3 MiB and 64 KiB, 3 MiB (the lane only) | 1 | 1,906,062 | 75,152 | 33,252 | 10,001 |
-| 3 MiB and 64 KiB, 3 MiB | 4 | 2,512,729 | 77,092 | 31,673 | 18,916 |
+| 128 MiB, 48 MiB | 1 | 6,623,037 | 261,310 | 16,728 | 0 |
+| 128 MiB, 48 MiB | 4 | 10,155,459 | 260,495 | under 0 | 0 |
+| 6,646,916, 3 MiB (five opens) | 1 | 5,141,790 | 239,433 | 17,816 | 1,109 |
+| 6,646,916, 3 MiB | 4 | 5,297,135 | 211,151 | 5,936 | 4,186 |
+| 3 MiB and 64 KiB, 3 MiB (the lane only) | 1 | 1,906,494 | 75,800 | 31,251 | 9,670 |
+| 3 MiB and 64 KiB, 3 MiB | 4 | 1,906,494 | 76,173 | 33,149 | 18,762 |
+
+**12 packs of 6,000 rows**, a count of six phrases under an `or`, the start values of the account:
+
+| callers | most held by the account | most bytes in use | most in use over reserved |
+|---|---|---|---|
+| 1 | 11,864,240 | 2,538,001 | 768 |
+| 4 | 27,022,568 | 4,704,885 | under 0 |
 
 - **Never over the limit:** the account, and the real bytes. Nothing forced.
-- **Reserve first:** at the worst moment the bytes in use were 33,252 over the bytes reserved. The test allows
+- **Reserve first:** at the worst moment the bytes in use were 33,149 over the bytes reserved. The test allows
   64 KiB: small things made before their lease (the end of a file for its footer, the list of packs of a call).
+- **One caller alone** is the sharp case: the unused room of another call cannot hide bytes that were not reserved.
 - The account reserves far more than is used: the room of a pack in work is a bound, not a count.
 - After the store closes the account holds 0 bytes.
 
 ## The planted bugs
 
-`python3 crates/core/tests/pack_lists_plant.py out.json`, in a scratch copy, one bug at a time. It runs
-`pack_lists` (3 worlds) and `pack_lists_memory`. The result of the last run is below the report.
+`python3 crates/core/tests/pack_lists_plant.py out.json`, in a scratch copy with a target folder of its own, one
+bug at a time. It runs `pack_lists` (2 worlds of the property test) and `pack_lists_memory`. The raw result:
+`results/pack-gate7/planted.json`.
+
+**24 bugs, 24 caught.** Three were NOT caught at first. Each got a test, and then ran again:
+
+| bugs | what was missing | the test that came |
+|---|---|---|
+| 1 to 4 | no rows at one time at the cut of a page or at the cursor | `rows_at_one_time_come_in_the_order_of_their_ids` |
+| 15 | nothing asked if a reader made in the lane stays in memory | a check in the memory test, for the account with room in the lane only |
+| 24 | the packs of the memory test had few rows, so the kept lists were a few bytes | packs of 6,000 rows, one caller alone |
+
+Short names: R = `random_questions..`, T = `rows_at_one_time..`, E = `a_list_of_the_newest_rows..`, W =
+`a_call_over_the_work_limit..`, D = `a_delete_by_a_filter..`, N = `a_delete_an_update_and_a_publish..`, H =
+`two_hundred_packs..`, P = `a_long_phrase..`, M = `the_memory_of_the_packs..`.
+
+| # | the bug | file | tests that fail |
+|---|---|---|---|
+| 1 | a row at the time of the cursor counts as a row after it | `ask` | T |
+| 2 | a frame whose best row is as good as the worst kept row is not opened | `ask` | T |
+| 3 | the groups stop at a pack whose best row is as good as the worst kept row | `ask` | T |
+| 4 | a pack of a group whose best row is as good as the worst kept row is left out | `ask` | T |
+| 5 | a pack whose last row is at the time of the cursor is not asked | `ask` | R, T |
+| 6 | a frame whose last row is at the time of the cursor is not opened | `ask` | T |
+| 7 | the frames of a pack go from new to old also for the oldest rows | `ask` | N, E, R, T, H |
+| 8 | a count is never refused by the work limit | `ask` | W, D |
+| 9 | a list over the work limit gives the rows that it has | `ask` | W |
+| 10 | every row of a pack counts as dead | `ask` | W, N, D, E, R, T, M, H |
+| 11 | the rows that the frames of the second round found are forgotten | `ask` | W, D, R, M, H |
+| 12 | the answer of a pack is cut before its last live rows | `ask` | W, N, D, E, R, T, M, H |
+| 13 | the wide part of the account is the whole limit | `account` | M, H |
+| 14 | bytes of the wide part are never given back | `account` | W, R, M, H |
+| 15 | a reader that was paid from the floor is kept after the lane | `packs` | M |
+| 16 | the open of a pack reserves nothing | `packs` | M, H |
+| 17 | a replay of a delete that ran keeps the work limit of its open | `delete` | D |
+| 18 | a refusal of the work limit comes out as an error of the index | `lib` | W, D |
+| 19 | a list of spans forgets the rows of the packs | `query` | W, N, E, R, T, M, H |
+| 20 | the packs are asked for the other end of the list | `query` | W, N, E, R, T, M, H |
+| 21 | one part of a text reads any number of pages of the longer lists | `search` | P |
+| 22 | a call that needs exactly the work limit is refused | `ask` | D |
+| 23 | a word that a part has twice is read for each place | `search` | P |
+| 24 | the lists of the second round are kept with no bound | `ask` | M |
+
+**Not planted, and why:** a bug that lets go of a reader that somebody uses. The reader stays alive in the hands
+of its user and its bytes stay reserved, so no answer and no count of the account changes. It costs one more open.
 
 ## Which timed runs gate 10 needs
 
@@ -301,10 +353,9 @@ No time is measured in this gate. These decide numbers that are OPEN:
 
 ## Report
 
-GATE 7 PARTLY ad00be59
+GATE 7 DONE 2e14aaa6
 
-**PARTLY because the runs are not all done:** the four whole modes and the planted bugs are still running on
-this commit. Nothing that ran has failed but the two known tests of root (below).
+One cloud machine, 4 CPUs, Linux, as root. Made-up text only. Counts, no times.
 
 ### What is built
 
@@ -313,24 +364,40 @@ this commit. Nothing that ran has failed but the two known tests of root (below)
 - The memory account of 8.6, with a value and its reason (D-pack-7-2).
 - Change (a) of 8.7 for lists, and change (b).
 - Findings 4, 5, 6 and 12 of the review of gate 6a: D-pack-7-3 to 7-9, 7-13, and `pack-design.md` 8.7 and 13.
+- The stop rule of the gate: no page differed from the control, no memory over the limit, no call that did not
+  end, no refusal that changed with the threads, the order or the memory.
 
-### Test counts so far
+### Test counts of each mode
+
+`cargo test --release --no-fail-fast -p magpiedb -- --test-threads=4`, each mode in a target folder of its own.
 
 | mode | passed | failed | ignored |
 |---|---|---|---|
+| plain | 1,140 | 2 | 63 |
+| `--features pieces-off-default` | 1,140 | 2 | 63 |
 | `--features test-next-format` | 1,231 | 2 | 63 |
-| plain | running | | |
-| `--features pieces-off-default` | not run yet | | |
-| both features | not run yet | | |
+| `--features pieces-off-default,test-next-format` | 1,231 | 2 | 63 |
 
-- The 2 failures are `a_cleanup_that_fails_does_not_hide_the_cause` and
+- **The 2 failures, in every mode,** are `a_cleanup_that_fails_does_not_hide_the_cause` and
   `check_only_reads_and_every_command_removes_a_leftover` of `tests/upgrade.rs`. They fail for root
   (`crates/core/AGENTS.md`, "Tests"). This machine runs as root.
-- The tests of this gate: 8 in `pack_lists.rs`, 1 in `pack_lists_memory.rs`. All pass.
+- **Which commit.** The whole modes ran on `e776bc57` and `c903381c`. The engine code (`crates/core/src`) is the
+  same from `e776bc57` to `2e14aaa6`: only tests, pages and the merge of `claude/pack-int2` came after.
+- **On `2e14aaa6`** the pack tests of the search and of this gate ran again in both modes with the test format:
+  `pack_lists` 8, `pack_lists_memory` 1, `pack_store_search` 9, `pack_store_search_l1` 2, `pack_search` 9,
+  `pack_search_review` 14, `pack_docs` 15, `pack_pages` 14. All pass.
+- `cargo check --workspace --all-targets`: passes. With `--features test-next-format` it passes without the two
+  bindings (`--exclude magpie-node --exclude magpie-python`), as on the base (`review/pack-int2.md`).
+- `python3 docs/agents/check-split.py`: OK after the merge of `claude/pack-int2`.
 
-### The planted bugs so far
+### The planted bugs
 
-11 of 24 ran. All 11 made a test fail. The table comes with the last push.
+24 planted, 24 caught, after three tests were made stronger (the section above). The first run caught 20.
+
+### The merge of `claude/pack-int2`
+
+Merged at `2c94bb2b` (its stage 2), with no conflict. It brought pages for agents, one result file and its
+report. No engine code.
 
 ### What is NOT done
 
@@ -338,9 +405,26 @@ this commit. Nothing that ran has failed but the two known tests of root (below)
 - **No public option for the limit of the account.** A test door sets it (D-pack-7-11).
 - **The frames that a reader of texts keeps** (gate 4) are not in the account. They have their own bound.
 - **The answer of a call in the lane** stays in the floor until its query ends. Many such calls at once can
-  force a reservation. No test did.
+  force a reservation (`FORCED`). No test did.
 - **200 packs with readers of 4 MB** were not tried: the test packs are small (see the test).
+- **A pack at the limits of the format** (3.10) was not asked in the lane. The floor is calculated for the
+  packs of the writer (D-pack-7-2).
+- **A list of traces does not stop early.** It gives the exact total, so it costs a count (8.3).
+- **Each side of a list stops by its own rows only** (D-pack-7-1). So a list can ask more packs than one joined
+  list would. What that costs is a question for the timed run.
+- **The readers that the account lists** keep an entry of 24 bytes for a pack that left its snapshot, until room
+  is next needed.
 - **The server, Node and Python** were not run. No query shape changed. With the test format the bindings do
-  not build since gate 5 (`review/pack-int2.md`).
-- **`python3 docs/agents/check-split.py` says FAIL**, with and without the line that this gate added to
-  `crates/core/AGENTS.md`. Not repaired here.
+  not build since gate 5 (`review/pack-int2.md`); `pack_scan_bytes` is one more field of `Options` there.
+- **No review by another builder yet.**
+
+### What the next gates must know
+
+- **Gate 8 (purge, packs made again):** a pack that is made again has a new file name, so it is a new `Open`
+  with a new reader. The kept places of a segment (`At::segment`) are by segment id and delete number: a commit
+  that changes no document keeps them, and they hold pack ids, not files.
+- **Gate 8:** an empty row of a pack that was made again has no live document, so it is a dead row here and is
+  never looked at. No test of this gate has such a pack.
+- **Gate 9 (S3):** the open of a pack reads the end of its file twice: once for the bound of its memory, once in
+  `Pack::open`. One read can serve both.
+- **Gate 10:** the timed runs above. `pack_scan_bytes` and the limit of the account become public options there.
