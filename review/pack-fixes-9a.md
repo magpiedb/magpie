@@ -12,3 +12,7 @@ In work: repaired, the counts come at the end.
 ## 2. SHOULD: three copies of one span id
 
 In work: repaired, the counts come at the end.
+
+## 3. SHOULD: a test that failed by chance
+
+In work: repaired, the counts come at the end.

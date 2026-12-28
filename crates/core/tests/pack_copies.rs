@@ -463,13 +463,19 @@ fn an_upgrade_refuses_a_carried_span_that_names_another_row() {
     let _one = alone();
     let mut p = Pair::new("upgrade-wrong-row", true, true);
     fill(&mut p, 91);
+    // Both looks at the files are on a CLOSED store: the close waits for the merges, and a merge changes segment files.
+    for st in p.stores.take().unwrap() {
+        st.close().unwrap();
+    }
     let before = hashes(&p.dirs[0]);
     // The test switch: one carried span goes into the new generation with the row after its own.
     testing::UPGRADE_CHANGE.set(3);
-    let e = closed(&mut p, |dir, opts| rebuild_same(dir, opts)).unwrap_err().to_string();
+    let done = rebuild_same(&p.dirs[0], &p.opts[0]);
     testing::UPGRADE_CHANGE.set(0);
+    let e = done.map(|r| r.steps).unwrap_err().to_string();
     assert!(e.contains("does not hold what the source holds"), "{e}");
     same_files("the store is the source, and no file of it changed", &hashes(&p.dirs[0]), &before);
+    p.stores = Some([Store::open(&p.dirs[0], p.opts[0].clone()).unwrap(), Store::open(&p.dirs[1], p.opts[1].clone()).unwrap()]);
     assert_eq!(magpiedb::internals::live_folder(&p.dirs[0]).unwrap(), p.dirs[0]);
     p.same("after the refused upgrade");
 }
