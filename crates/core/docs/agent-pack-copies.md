@@ -181,14 +181,15 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
 
 ## Report
 
-GATE 9A PARTLY @COMMIT@
+GATE 9A PARTLY c532edba
 
 Gate 9a is built on the branch `claude/pack-gate9a`, in the test format only. Its stop rule is a copy that does not
 open, or has another text: no test found one. The first line names the last commit of code and tests; this page
 came after it.
 
-- **PARTLY, not DONE,** for the reasons of "What is NOT done": above all, no review yet, and the kept texts of a
-  summary are taken on trust from the source, with a check after.
+- **PARTLY, not DONE:** the two whole modes of the test format still run. Their counts are not here yet.
+- **Also read "What is NOT done":** no review yet, and the kept texts of a summary are taken on trust from the
+  source, with a check after.
 - **The base:** `origin/claude/pack-base3` at `db674a23`. Nothing was merged in since.
 - **No file of `crates/s3` and of `crates/server` changed.** `src/packs.rs` did not change at all.
 
@@ -259,8 +260,8 @@ format have `--target-dir target/test-feature-test-next-format`.
 |---|---|---|---|
 | normal build, pieces on | 1,156 | 2 | 63 |
 | normal build, `--features pieces-off-default` | 1,155 | 3 | 63 |
-| `--features test-next-format`, pieces on | @M3@ |
-| `--features test-next-format,pieces-off-default` | @M4@ |
+| `--features test-next-format`, pieces on | running | | |
+| `--features test-next-format,pieces-off-default` | not run yet | | |
 
 - **The 2 failures** of every mode: `a_cleanup_that_fails_does_not_hide_the_cause` and
   `check_only_reads_and_every_command_removes_a_leftover` of `tests/upgrade.rs`. They fail for root (known).
