@@ -104,6 +104,25 @@ job.
 No lost data today: the swap commit flushes that folder (`crates/tantivy/src/indexer/segment_updater.rs:47`). It
 is a detail of Tantivy, as the trap of 5.4. No test can see it: the stops are `abort`, not a loss of power.
 
+### F7. SHOULD: old spans with little text are read by every job and never packed
+
+`crates/core/src/pack/format.rs:34` (`MAX_PACK_ROWS` 524,288), `crates/core/src/store/pack_job.rs:630` (the pack is
+full), `:703` (under `MIN_NEW`: no pack). Two rules of size that cannot both hold when a span has under 32 bytes
+of new text on average: 524,288 rows come before 16 MiB.
+
+Order of events: 540 old traces of 1,000 spans, 10 bytes of output each. The job (plan of the product, no quiet
+time) reads 524 traces, the pack is full of rows, it has 5.24 MB of new text, and all is thrown away.
+
+Proof, probe `review_spans_with_little_text_are_read_and_never_packed`:
+
+```
+job 0: Nothing("the candidates have 5240000 bytes of new text, and a pack has at least 16777216", ..) (it took 3.69s)
+job 0: live documents that are not packed: 540000, packed: 0
+```
+
+Who meets it: plain OpenTelemetry spans have no input and no output. A store with many of them for each model
+call never gets a pack. Then F1 hides it: the next jobs say "the candidates are those of the last job".
+
 ## Checked, no fault found
 
 Read in the code:
@@ -120,6 +139,7 @@ Run, each against a control store with the same writes and no pack (probes of th
 |---|---|---|
 | `review_a_stop_between_the_two_commits_after_a_publish` | publish, then `abort` between the two commits of a commit (late span, replaced packed span, deleted packed trace), of a `delete_traces`, of a `drop_before` | every span once, same reads, the next job and a reopen too |
 | `review_small_pages_over_a_store_with_packed_and_live_traces` | 5 rounds of traffic and 10 jobs; pages of 1, 3, 5 spans and 1, 2, 5 traces over the whole store, both orders, counts | same as the control |
+| `review_a_load_with_groups_and_drops_next_to_the_thread_of_the_jobs` | 8 seeds: loads in about 170 groups each (every third one slow), a `drop_before`, a job every 2 ms; 489 publishes, 72 cancelled jobs | same reads at each round, no job failed, all packed at the end |
 | `review_a_full_disk_in_the_job` | a volume of 6 MiB (tmpfs) with 160 KiB free, 12 jobs | each job fails with "No space left on device", `packs/` is empty, every span reads as written, a write and its commit pass |
 
 Output of the full-disk probe (it shows F2 too: free space falls with each failed job, and the commit gives it back):
@@ -130,8 +150,11 @@ job 11: Failed("io: No space left on device (os error 28)"); free 143360; packs/
 jobs true: a small write and its commit after that: Ok(()); free 98304; health Ok
 ```
 
-Not tested here: a loss of power (every stop is `abort`), a load with groups next to a job, the retention timer
-next to the thread of the jobs (the race test has no drop; `model_packs` has drops for a part of its seeds).
+Not tested here: a loss of power (every stop is `abort`), and the retention timer itself (the probe calls
+`drop_before`).
+
+The full-disk probe needs a small volume: `mount -t tmpfs -o size=6m tmpfs <folder>`, then
+`MAGPIE_REVIEW_SMALL=<folder>`. Without the variable it does nothing.
 
 ## Planted bugs
 

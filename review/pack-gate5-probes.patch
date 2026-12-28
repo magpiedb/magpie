@@ -2,7 +2,7 @@ diff --git a/crates/core/tests/pack_gate5_review.rs b/crates/core/tests/pack_gat
 new file mode 100644
 --- /dev/null
 +++ b/crates/core/tests/pack_gate5_review.rs
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,474 @@
 +//! Review of gate 5: probes. Not part of the product tests.
 +#![cfg(feature = "test-next-format")]
 +#![allow(dead_code)]
@@ -377,5 +377,103 @@ new file mode 100644
 +        println!("jobs {with_jobs}: a small write and its commit after that: {wrote:?}; free {}; health {:?}", free_of(&small), st.health());
 +        drop(st);
 +        let _ = std::fs::remove_dir_all(&dir);
++    }
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// A load with groups (bulk.rs) next to the thread of the jobs, and drops by time next to it.
++// ---------------------------------------------------------------------------------------------------------------
++
++#[test]
++fn review_a_load_with_groups_and_drops_next_to_the_thread_of_the_jobs() {
++    testing::PACK_PERIOD_MS.store(2, Relaxed);
++    for (i, n) in [0, 0, 6_000, 1].into_iter().enumerate() {
++        testing::PACK_THREAD[i].store(n, Relaxed);
++    }
++    let mut done = 0;
++    for seed in 0..8u64 {
++        let pieces = seed % 2 == 0;
++        let dir = Dir::new(&format!("review-load-{seed}"));
++        let dirs = [dir.join("packed"), dir.join("control")];
++        testing::CUT_ALL.set(seed % 4 < 2);
++        let base = options(pieces);
++        let packed = Options { pack_after: Some(Duration::ZERO), ..base.clone() };
++        // Many small groups, every third one slow: later groups are ready before earlier ones.
++        testing::BULK.set(Some(testing::BulkLimits { workers: 3, text_bytes: 3_000, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 2, fail_group: 0 }));
++        let a = Store::open(&dirs[0], packed.clone()).unwrap();
++        testing::BULK.set(None);
++        let b = Store::open(&dirs[1], base.clone()).unwrap();
++        let mut p = Pair { stores: Some([a, b]), dirs, opts: [packed, base], model: Model::default(), _dir: dir };
++        let mut rng = Rng(4000 + seed);
++        for round in 0..5 {
++            traffic(&mut p, &mut rng, &format!("r{round}"), 8);
++            if round == 3 {
++                // A drop of the first hour in both stores, while the thread packs.
++                for st in p.stores.as_ref().unwrap() {
++                    st.drop_before(HOUR).unwrap();
++                }
++                for copies in p.model.spans.values_mut() {
++                    copies.retain(|c| c.started_at >= HOUR);
++                }
++                p.model.spans.retain(|_, c| !c.is_empty());
++            }
++            p.commit();
++            p.same(&format!("seed {seed}, round {round}"));
++        }
++        let all = p.model.spans.values().map(Vec::len).sum::<usize>() as u64;
++        let mut rule = testing::pack_rule(p.packed()).unwrap();
++        for _ in 0..2000 {
++            if rule.packed == all {
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(5));
++            rule = testing::pack_rule(p.packed()).unwrap();
++        }
++        let st = testing::pack_status(p.packed()).unwrap();
++        println!("seed {seed}: {rule:?}; jobs done {}, cancelled {}, failed {}, nothing {}; groups {:?}", st.jobs_done, st.jobs_cancelled, st.jobs_failed, st.jobs_nothing, testing::bulk_counts(p.packed()));
++        assert_eq!(st.jobs_failed, 0, "seed {seed}: {:?}", st.last_error);
++        assert_eq!((rule.packed, rule.documents), (all, all), "seed {seed}");
++        p.same(&format!("seed {seed}, at the end"));
++        done += st.jobs_done;
++    }
++    assert!(done > 20, "too few jobs: {done}");
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// Finding: a pack is full at 524,288 rows (`MAX_PACK_ROWS`), and none is made under 16 MiB of new text. Old spans
++// with less than 32 bytes of new text each (plain OpenTelemetry spans have none) are never packed: each job reads
++// 524,288 documents and throws them away.
++// ---------------------------------------------------------------------------------------------------------------
++
++#[test]
++fn review_spans_with_little_text_are_read_and_never_packed() {
++    let dir = Dir::new("review-rows");
++    testing::CUT_ALL.set(false);
++    let st = Store::open(dir.join("s"), Options { durability: Durability::None, ..options(false) }).unwrap();
++    // 540 traces of 1,000 spans, each span with 10 bytes of output and no input: 540,000 rows, 5.4 MB of text.
++    for t in 0..540 {
++        let spans: Vec<Span> = (0..1000)
++            .map(|i| {
++                let mut s = Span::new(format!("t{t:04}"), format!("t{t:04}-s{i:04}"), "tool_call", t as i64 * 1000 + i as i64);
++                s.output = format!("ok {i:07}");
++                s
++            })
++            .collect();
++        st.write(spans).unwrap();
++        if t % 60 == 59 {
++            st.commit().unwrap();
++        }
++    }
++    st.commit().unwrap();
++    // The plan of the product (16 MiB least, 64 MiB to close), with no quiet time.
++    let plan = PackPlan { quiet: Duration::ZERO, ..PackPlan::before(i64::MAX) };
++    for i in 0..2 {
++        let at = std::time::Instant::now();
++        let out = testing::pack_now(&st, &plan, None).unwrap();
++        let text = format!("{out:?}");
++        println!("job {i}: {} (it took {:?})", &text[..text.len().min(200)], at.elapsed());
++        let left = testing::pack_text_left(&st).unwrap();
++        println!("job {i}: live documents that are not packed: {}, packed: {}", left[2], left[4]);
++        assert!(matches!(out, PackOutcome::Done(_)), "540,000 old spans, and the job made no pack: {}", &text[..text.len().min(200)]);
 +    }
 +}
