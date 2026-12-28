@@ -1,9 +1,16 @@
-VERDICT: IN WORK (the review is not at its end; this line is set at the end)
+VERDICT: GO ON
 
 # Review of pack gate 5: the job and the publish
 
 Branch `claude/pack-gate5` at `2aeb5440`, base `462126e2`. Linux, 4 CPUs, release build with `test-next-format`.
 No product file is changed. The probe tests are in `review/pack-gate5-probes.patch`.
+
+**In short.** No lost span, no doubled span, no wrong answer and no damaged store was found: not in the code, not
+in 8 probes, not in the stops. So no MUST FIX. Eight SHOULD and LATER findings (F1 to F8), and 7 of 11 planted bugs that no
+test catches.
+
+**Before `pack_after` is a public option (gate 10):** F1 and F7 (stores that never get a pack), F3 and F4 (memory
+with no bound), F2 and F5 (disk). And a test that the thread keeps `pack_after` (planted bug B10).
 
 Run the probes:
 
@@ -126,8 +133,19 @@ job 1: Nothing("the candidates are those of the last job, which had too little t
 ```
 
 Who meets it: plain OpenTelemetry spans have no input and no output. A store with many of them for each model
-call never gets a pack. Job 1 shows the rule of D-pack-5-13 at work: it reads nothing while the count of
-candidates is the same. In a store with traffic the count changes each minute, and each job reads all again.
+call never gets a pack.
+
+Job 1 shows the rule of D-pack-5-13: it reads nothing while the count of candidates is the same. In a store with
+traffic the count changes each minute, and each job reads all again.
+
+### F8. LATER: the compatibility number 15 names two formats
+
+`crates/core/src/span.rs:842`. The test format of `main` is 15 with the column `x_next` and no packs. The test
+format of this branch is 15 too, with `pk_pack`, `pk_row` and packs in the payload. `door.rs` reads one number, so
+a test build of `main` passes the door of a store with a pack.
+
+No release has the number, and D-pack-3-1 (gate 3) decided it. At gate 10 the packs need a number of their own,
+or a build with no packs opens such a store, shows empty texts and writes a payload with no pack.
 
 ## Checked, no fault found
 
@@ -167,4 +185,45 @@ The full-disk probe needs a small volume: `mount -t tmpfs -o size=6m tmpfs <fold
 
 ## Planted bugs
 
-In work.
+11 bugs, one at a time, in a scratch clone with a target folder of its own. None is one of the 47 of
+`results/pack-gate5/plant.py`. The script: `review/pack-gate5-plant.py <clone> <result file>`.
+
+The tests of each run: the 28 + 1 + 2 + 1 tests of the `pack_job*` files, `model_packs`, and the unit test
+`a_ready_segment_..` of `bulk.rs`. With no bug: 248 tests pass (the filter also takes other tests of the library).
+
+| bug | where | result | the tests that fail |
+|---|---|---|---|
+| B1 the folder `packs/` is not flushed after the pack file | `pack_job.rs:714` | NOT CAUGHT | |
+| B2 the swap commit has the next write-log number | `publish.rs:338` | CAUGHT | 11 tests |
+| B3 a delete of traces cancels only when it takes every candidate | `publish.rs:249` | CAUGHT | `every_touch_of_a_candidate_cancels_the_job` |
+| B4 a trace after the close of the pack stays watched | `pack_job.rs:600` | NOT CAUGHT | |
+| B5 a trace with a span exactly at the cutoff is a candidate | `pack_job.rs:285` | NOT CAUGHT | |
+| B6 a trace that was over a limit is never a candidate again | `pack_job.rs:295` | NOT CAUGHT | |
+| B7 the publish does not settle the groups of a load | `publish.rs:315` | NOT CAUGHT | |
+| B8 the watch does not ask the reader of the writer for a later snapshot | `publish.rs:270` | NOT CAUGHT | |
+| B9 the open leaves a folder in `packs/` | `publish.rs:386` | CAUGHT | `an_open_removes_every_file_of_packs_that_the_commit_does_not_name` |
+| B10 the thread packs every trace, whatever `pack_after` says | `pack_job.rs:188` | NOT CAUGHT | |
+| B11 only the first span of a batch touches its trace | `store.rs:2960` | CAUGHT | `model_packs` alone |
+
+What the seven say:
+
+- **B10 is the gap that matters.** Each test with the thread has `pack_after: Some(Duration::ZERO)`. No test has a
+  trace that is too young. The one option of the gate can be ignored and every test passes.
+- **B5:** no test has a span exactly at the cutoff. With the bug such a trace is packed in part: its span at the
+  cutoff stays live. Rule 5.1 says "each of its spans".
+- **B6:** `a_trace_over_a_limit_stays_live_and_is_counted` does not change the trace after it and ask again.
+  D-pack-5-12 ("until that count changes") has no test.
+- **B4:** no test touches a trace that the job let go because the pack was full. With the bug such a touch
+  cancels a job that it must not cancel.
+- **B1:** no test can catch it. Every stop is `abort`, and the page cache of the system lives on. See F6.
+- **B7 and B8 change nothing today.** The commit of step 1 settles the groups (`store.rs:4399`), and the reader of
+  the writer is shown right after each reload. They are second guards. A second guard with no test goes in the
+  next change.
+- **B11** is caught by the model test alone, by a random case. `lessons.md` says such a catch can be luck: a test
+  with two traces in one batch would hold it.
+
+## What was not done
+
+- No timed run (the rules of the task). The time of a job, of its check and of a close that waits: not measured.
+- No loss of power. No store over 540,000 spans. No Mac: every run is Linux.
+- The search of packs and the delete by a filter with `not` (gate 6b): not looked at, as the task says.
