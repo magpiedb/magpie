@@ -1011,6 +1011,10 @@ mod tests {
         assert!(on_disk(&cache).0.contains(&block_prefix(&at.key)), "the query of before fetched nothing");
         r.refresh(&store).unwrap();
         holds_only(&r, &cache, &m, "after a query of before");
+        // With nothing new, a refresh does not go through the blocks here either: it would delete this one.
+        r.cache.lock().unwrap().add("no-such-file@0".into(), 1);
+        r.refresh(&store).unwrap();
+        assert!(r.cache.lock().unwrap().blocks.contains_key("no-such-file@0"), "a refresh with nothing new went through the cache");
         r.stop_copy();
     }
 
