@@ -53,6 +53,24 @@ pub const MAX_WORD: usize = 1023;
 /// Bytes of the footer, without the tail.
 pub const MAX_FOOTER: usize = 4096;
 
+// The room of THIS writer and of THIS check. Not limits of the format (3.10): a reader tests none of them, and a file
+// over one is a right file. They bound the memory of making a pack and of checking it (design 5.2, gate 2: 512 MiB;
+// `docs/pack-join-fixes.md`, findings 4 and 5). Which keys are common is free, and so is the number of lists (3.7): the
+// writer marks no more common keys than these, and ends its lists at a run that is over the other two. The check
+// holds the same things, so it refuses a file over one of them with `Fault::Limit`: no publish, the traces stay live.
+/// The common words of a pack, at most, as bytes: a word counts its bytes and `COMMON_WORD` more.
+pub const COMMON_WORDS: usize = 32 << 20;
+pub const COMMON_WORD: usize = 64;
+/// The common keys of all longer lists of a pack together, at most.
+pub const COMMON_KEYS: usize = 1 << 19;
+/// Entries that the pass of a longer list holds of ONE run, at most: a key with the piece of text that has it (12
+/// bytes), and the same for the common keys of the list before (8 bytes). So at most half of this many different
+/// ones. A run of 4 MiB has at most 2 million positions, so only a text with two words at most positions (the
+/// letters of an escape) can come here.
+pub const RUN_ENTRIES: usize = 4 << 20;
+/// The different keys of all longer lists together that ONE run has, at most.
+pub const RUN_KEYS: usize = RUN_ENTRIES / 2;
+
 // What a part holds (3.2).
 pub const FRAMES: u16 = 1;
 pub const START: u16 = 2;
@@ -305,6 +323,627 @@ pub fn decode(e: u64, others: &mut &[u8], nm: Option<(usize, usize)>, mut put: i
         at = to;
     }
     Ok(())
+}
+
+// ---- a packed block (3.1) ----
+
+/// Unpacks a packed block (3.1): exactly one zstd frame (zstd itself would read several, one after the other, and
+/// would pass over a skippable one), with no dictionary id in its header. `start`: the start text of a frame of
+/// texts, as raw content, never as a dictionary that zstd made; empty: none.
+///
+/// ONE function for the reader and for the check before a publish. Before, each had its own: the check asked zstd for
+/// the dictionary id, and zstd says "none" for a field that is there and holds 0, so it passed a header that the reader
+/// refuses (`docs/pack-join-fixes.md`, finding 2). The test here is the one of the page: the two bits of the header that
+/// say how many bytes the field has must be 0.
+///
+/// `plain` was tested against its limit by the caller. A frame that says another content size is refused before
+/// the plain bytes are reserved; zstd never writes more than the bytes that are reserved.
+pub fn unpack(z: &[u8], crc: u32, plain: usize, start: &[u8]) -> Res<Vec<u8>> {
+    use std::io;
+    use zstd::zstd_safe;
+    if crc32fast::hash(z) != crc {
+        return bad("a block of a pack is damaged");
+    }
+    if z.len() < 5 || z[..4] != ZSTD || zstd_safe::find_frame_compressed_size(z) != Ok(z.len()) {
+        return bad("a block of a pack is not one zstd frame");
+    }
+    if z[4] & 3 != 0 {
+        return bad("a block of a pack names a dictionary");
+    }
+    match zstd_safe::get_frame_content_size(z) {
+        Ok(Some(n)) if n != plain as u64 => return bad("a block of a pack has another length"),
+        Err(_) => return bad("a block of a pack is not one zstd frame"),
+        _ => {}
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(plain).map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "no memory for a block of a pack"))?;
+    let mut d = zstd_safe::DCtx::try_create().ok_or_else(|| io::Error::new(io::ErrorKind::OutOfMemory, "no memory for zstd"))?;
+    let wrong = |c| Fault::Wrong(format!("a block of a pack does not unpack: {}", zstd_safe::get_error_name(c)));
+    if !start.is_empty() {
+        d.ref_prefix(start).map_err(wrong)?;
+    }
+    d.decompress(&mut out, z).map_err(wrong)?;
+    if out.len() != plain {
+        return bad("a block of a pack has another length");
+    }
+    Ok(out)
+}
+
+// ---- one reading of the numbers of a list (3.7, 3.8) ----
+//
+// The reader and the check before a publish both call these, and neither adds or tests such a number by itself. Before,
+// each side had its own sum: the check's wrapped at 64 bits and passed runs in the wrong order, which the reader refused
+// (`docs/pack-join-fixes.md`, finding 1). A sum of numbers of a file never wraps here: it stops at the largest number,
+// and that one is over every limit.
+
+/// A number of a common key in a longer key: at most 32 bits.
+pub fn small(n: u64) -> Res<u32> {
+    u32::try_from(n).or_else(|_| bad("a key of a pack has a number that is too large"))
+}
+/// The number that ends a key in a page of names (3.7): runs * 2 + (1 if common). Gives the runs and "common". `of`:
+/// the runs of the pack. A key is in 1 run or more: a key in no run is refused (the reader took it before, the check
+/// did not: finding 3), and so is one in more runs than the pack has.
+#[inline]
+pub fn key_runs(names: &mut &[u8], of: usize) -> Res<(u64, bool)> {
+    let x = vget(names)?;
+    if x >> 1 == 0 {
+        return bad("a key of a pack is in no run");
+    }
+    if x >> 1 > of as u64 {
+        return bad("a list of a pack has more runs than the pack");
+    }
+    Ok((x >> 1, x & 1 == 1))
+}
+/// The next run of a key, from the stream RUNS (3.8): the number there is the runs left out since the last one.
+/// `next`: one more than the last run of the key (0 before its first run). `of`: the runs of the pack. The runs of a
+/// key rise strictly; a step that would leave the pack, or go over 64 bits, is refused.
+#[inline]
+pub fn next_run(runs: &mut &[u8], next: &mut u64, of: usize) -> Res<usize> {
+    let run = next.saturating_add(vget(runs)?);
+    if run >= of as u64 {
+        return bad("a list of a pack names a run that is not there");
+    }
+    *next = run + 1;
+    Ok(run as usize)
+}
+/// The next key of a page of a longer list (3.7): `v` x less the x before it, `v` y, less the y before it when x is the
+/// same. `last`: the key before it on the page, (0, 0) at the start of a page. `any`: the page had a key before this
+/// one; then the key must be after it.
+#[inline]
+pub fn next_pair(names: &mut &[u8], last: (u32, u32), any: bool) -> Res<(u32, u32)> {
+    let (d, e) = (small(vget(names)?)?, small(vget(names)?)?);
+    if any && (d, e) == (0, 0) {
+        return bad("the keys of a pack are not in order");
+    }
+    Ok((last.0.checked_add(d).ok_or(Short)?, if d == 0 { last.1.checked_add(e).ok_or(Short)? } else { e }))
+}
+
+// ---- one reading of what an open needs (3.2 to 3.9) ----
+//
+// The reader (`read.rs`) and the check before a publish (`check.rs`) read the same bytes. Until the fixes after the
+// review each had its own code for them, and three times the two said different things of one file
+// (`docs/pack-join-fixes.md`). Now every rule of FORM stands here once: the parts of the footer, a packed block, the
+// start text, the directory, the tables of pages, the keys of a page of names, the numbers of the rows of a key, the
+// popular blocks, the rows of a frame. A rule of form that is added to one side only is a bug: add it here.
+
+/// Reads `bytes` bytes of the file from `place` on.
+pub type ReadAt<'a> = &'a dyn Fn(u64, usize) -> Res<Vec<u8>>;
+
+pub fn known(foot: &Footer, kind: u16) -> Res<&Piece> {
+    match foot.part(kind) {
+        Some(p) => Ok(p),
+        None => bad(format!("a pack has no part of kind {kind}")),
+    }
+}
+/// A part that is one packed block, unpacked. Its plain bytes are tested against `most` before anything is read.
+pub fn block_part(foot: &Footer, kind: u16, most: usize, read: ReadAt) -> Res<Vec<u8>> {
+    let p = known(foot, kind)?;
+    if p.plain > most as u64 {
+        return bad(format!("part {kind} of a pack has {} bytes, over the limit of {most}", p.plain));
+    }
+    if p.len > packed_bound(p.plain as usize) as u64 {
+        return bad(format!("part {kind} of a pack has more packed bytes than {} plain bytes can have", p.plain));
+    }
+    unpack(&read(p.at, p.len as usize)?, p.crc, p.plain as usize, &[])
+}
+/// Every byte of the file against the checksum of its part (5.3, step 1), also of a part that no read looks at.
+/// `read(place, to)` fills `to`.
+pub fn whole(foot: &Footer, mut read: impl FnMut(u64, &mut [u8]) -> Res<()>) -> Res<()> {
+    let mut b = vec![0; 64 << 10];
+    for p in &foot.parts {
+        let (mut crc, mut at) = (crc32fast::Hasher::new(), 0);
+        while at < p.len {
+            let n = b.len().min((p.len - at) as usize);
+            read(p.at + at, &mut b[..n])?;
+            crc.update(&b[..n]);
+            at += n as u64;
+        }
+        if crc.finalize() != p.crc {
+            return bad(format!("part {} of a pack is damaged: its checksum is another", p.kind));
+        }
+    }
+    Ok(())
+}
+
+/// What an open reads of a pack after its footer. No frame and no page of a list is in it.
+pub struct Opened {
+    /// The start text (3.3).
+    pub start: Vec<u8>,
+    pub frames: Vec<Frame>,
+    /// First row of each run, and one more: the rows of the pack.
+    pub first_row: Vec<u32>,
+    /// For each run where its main tree starts in it.
+    pub main: Vec<u32>,
+    /// The table of list 1, and of list 2, 3, ..
+    pub words: List,
+    pub levels: Vec<List>,
+    /// The file has lists of longer keys of a kind that this build does not know: they are left out (3.6).
+    pub left_out: bool,
+    /// The plain bytes of the part of the popular blocks, when the file has one: `popular` reads them.
+    pub blocks: Option<Vec<u8>>,
+}
+/// The open of a pack, after `Footer::read`: the rules of 3.2 for the parts, then the start text, the directory, the
+/// tables of pages and the plain bytes of the popular blocks. `named`: the pack id and the generation that the commit
+/// names; another file is refused (3.11).
+pub fn opened(foot: &Footer, named: Option<(u64, u32)>, read: ReadAt) -> Res<Opened> {
+    if !SCHEMAS.contains(&foot.schema) {
+        return bad(format!("a pack of a store with schema {}, and this build reads {SCHEMAS:?}", foot.schema));
+    }
+    if let Some((id, generation)) = named {
+        if (foot.id, foot.generation) != (id, generation) {
+            return bad(format!("this file is pack {} generation {}, not pack {id} generation {generation}", foot.id, foot.generation));
+        }
+    }
+    // 3.2: parts 1 to 6 are always there; 7, 8 and 9 come together or not at all; a part that is not one packed
+    // block says 0 plain bytes.
+    for kind in FRAMES..=WORD_ROWS {
+        known(foot, kind)?;
+    }
+    let keys = [KEY_PAGES, KEY_NAMES, KEY_ROWS].map(|k| foot.part(k).is_some());
+    if keys != [keys[0]; 3] {
+        return bad("the parts of the longer keys of a pack are not all there");
+    }
+    if let Some(p) = [FRAMES, WORD_NAMES, WORD_ROWS, KEY_NAMES, KEY_ROWS].iter().filter_map(|k| foot.part(*k)).find(|p| p.plain != 0) {
+        return bad(format!("part {} of a pack is not one packed block, and says plain bytes", p.kind));
+    }
+
+    let start = block_part(foot, START, MAX_START, read)?;
+    if start.starts_with(&TRAINED) {
+        return bad("the start text of a pack begins as a dictionary of zstd");
+    }
+    let (frames, first_row, main) = directory(&block_part(foot, DIRECTORY, MAX_TABLE, read)?, foot)?;
+
+    let t = block_part(foot, WORD_PAGES, MAX_TABLE, read)?;
+    let (mut b, mut at) = (t.as_slice(), [0, 0]);
+    let parts = [known(foot, WORD_NAMES)?, known(foot, WORD_ROWS)?];
+    let words = table(&mut b, parts, &mut at, true)?;
+    if !b.is_empty() || at != [parts[0].len, parts[1].len] {
+        return bad("the pages of a pack do not fill their part");
+    }
+    drop(t);
+    let (mut levels, mut left_out) = (vec![], false);
+    if keys[0] {
+        let t = block_part(foot, KEY_PAGES, MAX_TABLE, read)?;
+        let (mut b, mut at) = (t.as_slice(), [0, 0]);
+        let (n, kind) = (vget(&mut b)?, vget(&mut b)?);
+        // Lists of another kind are left out, as a part that is not known: the answers are right without them.
+        // Nothing else of them is read, also not how many they are: a later kind can have its own limit.
+        if kind == KEY_KIND {
+            if n > MAX_LISTS as u64 {
+                return bad(format!("a pack has {n} lists, over the limit of {MAX_LISTS}"));
+            }
+            let parts = [known(foot, KEY_NAMES)?, known(foot, KEY_ROWS)?];
+            for _ in 0..n {
+                levels.push(table(&mut b, parts, &mut at, false)?)
+            }
+            if !b.is_empty() || at != [parts[0].len, parts[1].len] {
+                return bad("the pages of a pack do not fill their part");
+            }
+        } else {
+            left_out = true
+        }
+    }
+    let blocks = match foot.part(BLOCKS) {
+        Some(_) => Some(block_part(foot, BLOCKS, MAX_TABLE, read)?),
+        None => None,
+    };
+    Ok(Opened { start, frames, first_row, main, words, levels, left_out, blocks })
+}
+
+/// The popular blocks (3.9), from the plain bytes of their part: `f(how many blocks, the text, its runs, its three
+/// streams)` for each. The text is UTF-8 and ends with a plain sign. `runs`: the runs of the pack. The streams are
+/// read as those of a word: `next_run`, then ENDS, then `decode`.
+pub fn popular<'a>(mut b: &'a [u8], runs: usize, mut f: impl FnMut(usize, &'a str, u64, [&'a [u8]; 3]) -> Res<()>) -> Res<usize> {
+    let n = upto(&mut b, MAX_BLOCKS, "popular blocks")?;
+    for _ in 0..n {
+        let len = upto(&mut b, MAX_TABLE, "bytes in a block")?;
+        let Ok(text) = std::str::from_utf8(cut(&mut b, len)?) else { return bad("a popular block of a pack is not UTF-8") };
+        if !text.bytes().last().is_some_and(plain) {
+            return bad("a popular block of a pack ends inside a word");
+        }
+        let in_runs = upto(&mut b, runs, "runs of a block")? as u64;
+        let l = [upto(&mut b, MAX_TABLE, "bytes of rows")?, upto(&mut b, MAX_TABLE, "bytes of rows")?, upto(&mut b, MAX_TABLE, "bytes of rows")?];
+        f(n, text, in_runs, [cut(&mut b, l[0])?, cut(&mut b, l[1])?, cut(&mut b, l[2])?])?;
+    }
+    if !b.is_empty() {
+        return bad("the popular blocks of a pack have bytes too many");
+    }
+    Ok(n)
+}
+
+/// The next word of a page of list 1 (3.7): `v` bytes that are the same as at the start of the word before it, `v`
+/// more bytes, these bytes. `word`: in, the word before it on the page (empty at the start of a page); out, the
+/// word. It is 1 to 1,023 bytes of UTF-8 and after the word before it.
+pub fn next_word(names: &mut &[u8], word: &mut Vec<u8>) -> Res<()> {
+    let (same, n) = (vget(names)?, upto(names, MAX_WORD, "bytes in a word")?);
+    if same > word.len() as u64 || same as usize + n > MAX_WORD {
+        return bad("a word of a pack has a wrong length");
+    }
+    let (old, new) = (&word[same as usize..], cut(names, n)?);
+    // With an empty word before the first one this also says that no word is empty.
+    if new <= old {
+        return bad("the words of a pack are not in order");
+    }
+    // Else the word is UTF-8 as the one before it is.
+    let look = !new.is_ascii() || old.first().is_some_and(|c| c & 0xC0 == 0x80);
+    word.truncate(same as usize);
+    word.extend_from_slice(new);
+    if look && std::str::from_utf8(word).is_err() {
+        return bad("a word of a pack is not UTF-8");
+    }
+    Ok(())
+}
+/// A key (x, y) of list `n` >= 2 (3.7): x and y are numbers of common keys of list n-1, which has `commons` of them;
+/// and for n >= 3 the last n-2 words of x are the first n-2 of y, or no text can have the key. `parts`: the two parts
+/// of each common key of list n-1 (not looked at for n = 2). Only a read of the whole lists can ask this.
+pub fn key_parts(n: usize, key: (u32, u32), commons: usize, parts: &[(u32, u32)]) -> Res<()> {
+    if key.0 as usize >= commons || key.1 as usize >= commons {
+        return bad("a key of a pack has a part that is not common");
+    }
+    if n > 2 && parts.get(key.0 as usize).map(|p| p.1) != parts.get(key.1 as usize).map(|p| p.0) {
+        return bad(format!("a key of list {n} of a pack has two parts that do not follow each other"));
+    }
+    Ok(())
+}
+
+/// The keys of one page of names (3.7), one after the other, with every rule of a page that the names can show: the
+/// first key is the one of the table, the keys rise, a key is in 1 run or more, the page has a key, its last key is
+/// before the first key of the next page, and it has as many common keys as the table of the next page says.
+pub struct Names<'a> {
+    list: &'a List,
+    page: usize,
+    words: bool,
+    rest: &'a [u8],
+    any: bool,
+    word: Vec<u8>,
+    pair: (u32, u32),
+    next_common: u32,
+}
+impl<'a> Names<'a> {
+    /// `names`: the plain bytes of the names of page `page` of `list`, a page that the list has. `words`: list 1.
+    pub fn new(list: &'a List, page: usize, words: bool, names: &'a [u8]) -> Names<'a> {
+        Names { list, page, words, rest: names, any: false, word: vec![], pair: (0, 0), next_common: list.pages[page].commons }
+    }
+    /// The key that was read last, in list 1: a word, UTF-8.
+    pub fn word(&self) -> &[u8] {
+        &self.word
+    }
+    /// The key that was read last, in a list of longer keys.
+    pub fn pair(&self) -> (u32, u32) {
+        self.pair
+    }
+    /// No key is left: the next call of `next` tests the end of the page.
+    pub fn done(&self) -> bool {
+        self.rest.is_empty()
+    }
+    /// How the key stands to the first key of page `i` as the table has it (None: there is no such page).
+    fn to_first(&self, i: usize) -> Option<std::cmp::Ordering> {
+        if self.words { (i < self.list.pages.len()).then(|| self.word.as_slice().cmp(self.list.word(i))) } else { self.list.pairs.get(i).map(|f| self.pair.cmp(f)) }
+    }
+    /// The next key: in how many runs it is, and its number among the common keys of the list when it is common.
+    /// None: the page has no more key, and its end is right. `runs`: the runs of the pack.
+    pub fn next(&mut self, runs: usize) -> Res<Option<(u64, Option<u32>)>> {
+        if self.rest.is_empty() {
+            if self.list.pages.get(self.page + 1).is_some_and(|n| n.commons != self.next_common) {
+                return bad("a page of a pack has another number of common keys");
+            }
+            if !self.any || self.to_first(self.page + 1).is_some_and(|o| o.is_ge()) {
+                return bad("a page of a pack has a key of the next page, or none");
+            }
+            return Ok(None);
+        }
+        if self.words {
+            next_word(&mut self.rest, &mut self.word)?
+        } else {
+            self.pair = next_pair(&mut self.rest, self.pair, self.any)?
+        }
+        let (in_runs, common) = key_runs(&mut self.rest, runs)?;
+        if !self.any && self.to_first(self.page) != Some(std::cmp::Ordering::Equal) {
+            return bad("a page of a pack does not start with the key that its table names");
+        }
+        self.any = true;
+        let number = common.then_some(self.next_common);
+        self.next_common = self.next_common.checked_add(common as u32).ok_or(Short)?;
+        Ok(Some((in_runs, number)))
+    }
+}
+
+// ---- the directory and the tables of pages (3.4, 3.6) ----
+
+/// A frame, as the directory names it (3.4). `at`: its place in the file. `earliest`, `latest`: the two times, ms
+/// since 1970, that enclose the start of every row of the frame that has a document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub at: u64,
+    pub len: u32,
+    pub plain: u32,
+    pub crc: u32,
+    pub first_run: u32,
+    pub runs: u32,
+    pub first_row: u32,
+    pub earliest: i64,
+    pub latest: i64,
+}
+/// A packed block: its place in the file, its bytes there, its plain bytes, its checksum.
+#[derive(Clone, Copy)]
+pub struct Block {
+    pub at: u64,
+    pub len: u32,
+    pub plain: u32,
+    pub crc: u32,
+}
+/// A page of a list (3.6): the names of its keys, their rows (three streams, the lengths of the first two), and how
+/// many common keys the pages before it have.
+pub struct Page {
+    pub names: Block,
+    pub rows: Block,
+    pub cuts: [u32; 2],
+    pub commons: u32,
+}
+/// The table of one list: its pages, and the first key of each. For list 1 the first words stand one after the other
+/// in `words`, and `ends` has the end of each; for a longer list `pairs` has them.
+#[derive(Default)]
+pub struct List {
+    pub pages: Vec<Page>,
+    pub words: Vec<u8>,
+    pub ends: Vec<u32>,
+    pub pairs: Vec<(u32, u32)>,
+}
+impl List {
+    /// The first word of page `i` of list 1.
+    pub fn word(&self, i: usize) -> &[u8] {
+        &self.words[if i == 0 { 0 } else { self.ends[i - 1] as usize }..self.ends[i] as usize]
+    }
+    pub fn memory(&self) -> usize {
+        self.pages.capacity() * size_of::<Page>() + self.words.capacity() + self.ends.capacity() * 4 + self.pairs.capacity() * 8
+    }
+}
+/// The directory (3.4): the frames, the first row of each run and one more, the main tree of each run.
+pub fn directory(dir: &[u8], foot: &Footer) -> Res<(Vec<Frame>, Vec<u32>, Vec<u32>)> {
+    let text = known(foot, FRAMES)?;
+    let mut b = dir;
+    // A frame takes 9 bytes or more of the directory and a run 2: no list is reserved for more than the bytes have.
+    let (mut at, mut run, mut time, mut frames) = (0u64, 0u32, 0i64, Vec::with_capacity((foot.frames as usize).min(b.len() / 9)));
+    for _ in 0..foot.frames {
+        let (len, plain, runs) = (vget(&mut b)?, upto(&mut b, MAX_FRAME, "bytes in a frame")?, upto(&mut b, MAX_FRAME_RUNS, "runs in a frame")? as u32);
+        let earliest = time.wrapping_add(zag(vget(&mut b)?));
+        let latest = earliest.wrapping_add(vget(&mut b)? as i64);
+        let crc = get32(&mut b)?;
+        if runs == 0 || latest < earliest || len > packed_bound(plain) as u64 || len > text.len - at {
+            return bad("a frame of a pack has wrong numbers");
+        }
+        time = earliest;
+        frames.push(Frame { at: text.at + at, len: len as u32, plain: plain as u32, crc, first_run: run, runs, first_row: 0, earliest, latest });
+        (at, run) = (at + len, run.checked_add(runs).ok_or(Short)?);
+    }
+    if at != text.len || run != foot.runs {
+        return bad("the frames of a pack do not fit its footer");
+    }
+    let n = (run as usize).min(b.len() / 2);
+    let (mut first_row, mut main, mut rows) = (Vec::with_capacity(n + 1), Vec::with_capacity(n), 0u32);
+    first_row.push(0);
+    for _ in 0..run {
+        let n = upto(&mut b, MAX_RUN_ROWS, "rows in a run")? as u32;
+        let m = vget(&mut b)?;
+        if m >= n as u64 {
+            return bad("a run of a pack has wrong numbers");
+        }
+        rows = rows.checked_add(n).filter(|r| *r <= foot.rows).ok_or(Short)?;
+        main.push(m as u32);
+        first_row.push(rows);
+    }
+    if rows != foot.rows || !b.is_empty() {
+        return bad("the directory of a pack does not fit its footer");
+    }
+    for f in &mut frames {
+        f.first_row = first_row[f.first_run as usize]
+    }
+    Ok((frames, first_row, main))
+}
+
+/// The table of the pages of one list (3.6). `at`: where the next page is in the part of the names and in the one of
+/// the rows.
+pub fn table(b: &mut &[u8], parts: [&Piece; 2], at: &mut [u64; 2], words: bool) -> Res<List> {
+    let n = vget(b)?;
+    // A page takes 17 bytes or more of its table.
+    let most = (b.len() / 17).min(usize::try_from(n).unwrap_or(usize::MAX));
+    let mut l = List { pages: Vec::with_capacity(most), ..List::default() };
+    if words {
+        l.ends.reserve_exact(most);
+        l.words.reserve_exact(b.len().saturating_sub(17 * most));
+    } else {
+        l.pairs.reserve_exact(most);
+    }
+    for i in 0..n {
+        if words {
+            if vget(b)? != 0 {
+                return bad("the first word of a page has no start");
+            }
+            let n = upto(b, MAX_WORD, "bytes in a word")?;
+            let (first, last) = (cut(b, n)?, if i == 0 { &[][..] } else { l.word(i as usize - 1) });
+            // The word before the first one is the empty word, so this also says that no first word is empty.
+            if first <= last {
+                return bad("the pages of a list are not in order");
+            }
+            l.words.extend_from_slice(first);
+            l.ends.push(l.words.len() as u32);
+        } else {
+            let first = (small(vget(b)?)?, small(vget(b)?)?);
+            if l.pairs.last().is_some_and(|l| *l >= first) {
+                return bad("the pages of a list are not in order");
+            }
+            l.pairs.push(first);
+        }
+        let commons = small(vget(b)?)?;
+        // The common keys before a page: none before the first, and never fewer than before the page before.
+        if l.pages.last().map_or(0, |p: &Page| p.commons) > commons || (i == 0 && commons != 0) {
+            return bad("a page of a pack has another number of common keys");
+        }
+        let mut size = |i: usize| -> Res<Block> {
+            let (len, plain) = (vget(b)?, upto(b, MAX_PAGE, "bytes in a page")?);
+            if len > packed_bound(plain) as u64 || len > parts[i].len - at[i] {
+                return bad("a page of a pack has a wrong length");
+            }
+            at[i] += len;
+            Ok(Block { at: parts[i].at + at[i] - len, len: len as u32, plain: plain as u32, crc: 0 })
+        };
+        let (mut names, mut rows) = (size(0)?, size(1)?);
+        let cuts = [vget(b)?, vget(b)?];
+        if cuts[0].saturating_add(cuts[1]) > rows.plain as u64 {
+            return bad("a page of a pack has wrong streams");
+        }
+        (names.crc, rows.crc) = (get32(b)?, get32(b)?);
+        l.pages.push(Page { names, rows, cuts: cuts.map(|c| c as u32), commons });
+    }
+    Ok(l)
+}
+
+// ---- a frame (3.5) ----
+
+/// The texts of one frame, unpacked (3.5). Rows have their numbers of the pack.
+pub struct Unpacked {
+    plain: Vec<u8>,
+    rows: Vec<Row>,
+    first_row: usize,
+    mask: u8,
+}
+/// A row of a frame. Its input is the first `keep` bytes of the input of row `up` (a number in the frame; nothing
+/// when `keep` is 0), then its own rest. Places are in the plain bytes of the frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    pub up: u32,
+    pub keep: u32,
+    pub rest: u32,
+    pub rest_len: u32,
+    pub out: u32,
+    pub out_len: u32,
+}
+impl Unpacked {
+    /// The rows of the frame, as numbers of the pack.
+    pub fn rows(&self) -> std::ops::Range<usize> {
+        self.first_row..self.first_row + self.rows.len()
+    }
+    /// The bits of the special characters that a text of the frame can have (`SPECIAL`).
+    pub fn mask(&self) -> u8 {
+        self.mask
+    }
+    /// None: the frame has no such row.
+    pub fn row(&self, row: usize) -> Option<&Row> {
+        self.rows.get(row.checked_sub(self.first_row)?)
+    }
+    /// Bytes of the input of a row.
+    pub fn input_len(&self, row: usize) -> Option<usize> {
+        self.row(row).map(|r| (r.keep + r.rest_len) as usize)
+    }
+    /// The row's own rest of its input: UTF-8.
+    pub fn rest(&self, row: usize) -> Option<&[u8]> {
+        self.row(row).map(|r| &self.plain[r.rest as usize..(r.rest + r.rest_len) as usize])
+    }
+    /// The output of a row: UTF-8.
+    pub fn output(&self, row: usize) -> Option<&[u8]> {
+        self.row(row).map(|r| &self.plain[r.out as usize..(r.out + r.out_len) as usize])
+    }
+    /// Adds the whole input of a row to `to`: UTF-8, at most the plain bytes of the frame. False: no such row.
+    pub fn input(&self, row: usize, to: &mut Vec<u8>) -> bool {
+        let Some(r) = self.row(row) else { return false };
+        // The pieces, from the last one back: the own rest, then of each earlier row what is under `need`.
+        let (from, mut need, mut up) = (to.len(), r.keep, r.up);
+        to.resize(from + (r.keep + r.rest_len) as usize, 0);
+        to[from + need as usize..].copy_from_slice(&self.plain[r.rest as usize..(r.rest + r.rest_len) as usize]);
+        while need > 0 {
+            let a = &self.rows[up as usize];
+            if need > a.keep {
+                to[from + a.keep as usize..from + need as usize].copy_from_slice(&self.plain[a.rest as usize..(a.rest + need - a.keep) as usize]);
+                need = a.keep;
+            }
+            up = a.up;
+        }
+        true
+    }
+    /// Bytes that the unpacked frame holds.
+    pub fn memory(&self) -> usize {
+        self.plain.capacity() + self.rows.capacity() * size_of::<Row>()
+    }
+}
+/// `Row::up` of a row that shares nothing.
+pub const NONE: u32 = u32::MAX;
+
+/// The plain bytes of a frame (3.5) become its rows. `runs`: how many rows each run has, and the first row of its
+/// main tree, as the directory says; `n`: the rows of them all.
+pub fn parse(plain: Vec<u8>, first_row: usize, n: usize, runs: impl Iterator<Item = (u32, u32)>) -> Res<Unpacked> {
+    let mut b = plain.as_slice();
+    let mask = cut(&mut b, 1)?[0];
+    if mask & !SPECIAL != 0 {
+        return bad("a frame of a pack names special characters that are not known");
+    }
+    let (h, t) = (upto(&mut b, plain.len(), "bytes of heads in a frame")?, upto(&mut b, plain.len(), "bytes of rests in a frame")?);
+    let (mut head, rests_at) = (cut(&mut b, h)?, plain.len() - b.len());
+    let rests = cut(&mut b, t)?;
+    let outs_at = plain.len() - b.len();
+    // Every piece of a text starts and ends between two characters: tested here, so a later read has no error.
+    let (Ok(rests), Ok(outs)) = (std::str::from_utf8(rests), std::str::from_utf8(b)) else { return bad("a text of a pack is not UTF-8") };
+    // A row takes 3 bytes or more of the heads.
+    let mut rows: Vec<Row> = Vec::with_capacity(n.min(h / 3));
+    let (mut t, mut o) = (0usize, 0usize);
+    for (n, main) in runs {
+        let (base, mut tree) = (rows.len(), None);
+        for i in 0..n as usize {
+            let d = upto(&mut head, i, "rows between a row and its earlier row")?;
+            let (up, keep) = if d > 0 {
+                let p = &rows[base + i - d];
+                let Some(keep) = ((p.keep + p.rest_len) as u64).checked_sub(vget(&mut head)?) else { return bad("a row of a pack shares more than the earlier row has") };
+                (base + i - d, keep as u32)
+            } else {
+                tree = Some(i as u32);
+                (0, 0)
+            };
+            let (x, y) = (upto(&mut head, rests.len() - t, "bytes in a row")?, upto(&mut head, outs.len() - o, "bytes in a row")?);
+            if !rests.is_char_boundary(t + x) || !outs.is_char_boundary(o + y) {
+                return bad("a text of a pack is cut inside a character");
+            }
+            // The rule that the whole search stands on: a shared part ends right after a plain sign, or is all of two
+            // equal inputs. So the place of the cut is between two characters too.
+            if keep > 0 && !(keep == rows[up].keep + rows[up].rest_len && x == 0) {
+                // The row whose own rest has the last shared byte: a row with no earlier row keeps 0, so this ends.
+                let mut a = &rows[up];
+                while keep <= a.keep {
+                    a = &rows[a.up as usize]
+                }
+                if !super::format::plain(plain[(a.rest + keep - a.keep - 1) as usize]) {
+                    return bad("a row of a pack shares a part that ends inside a word");
+                }
+            }
+            rows.push(Row { up: if keep > 0 { up as u32 } else { NONE }, keep, rest: (rests_at + t) as u32, rest_len: x as u32, out: (outs_at + o) as u32, out_len: y as u32 });
+            (t, o) = (t + x, o + y);
+        }
+        if tree != Some(main) {
+            return bad("the main tree of a run is not where the directory says");
+        }
+    }
+    if !head.is_empty() || t != rests.len() || o != outs.len() {
+        return bad("a frame of a pack has bytes too many");
+    }
+    Ok(Unpacked { plain, rows, first_row, mask })
 }
 
 #[cfg(test)]

@@ -234,6 +234,7 @@ fn store(seed: u64) -> (Vec<Vec<Row>>, Shape) {
         }
     }
     let shape = Shape {
+        room: write::ROOM,
         frame: 1 + r.below(6000),
         start_text: r.below(4000),
         page: 1 + r.below(3000),
@@ -308,6 +309,8 @@ fn pack_as(dir: &Folder, traces: &[Vec<Row>], shape: Shape, id: u64) -> Res<Pack
         }
     }
     assert_eq!(w.rows() as usize, rows.len());
+    // A test makes one pack after the other in its folder, and the writer never writes over a file.
+    let _ = std::fs::remove_file(dir.pack());
     let made = w.finish(&dir.pack(), id, GENERATION)?;
     assert_eq!(made.bytes, std::fs::metadata(dir.pack())?.len());
     Ok(Packed { rows: rows.into_iter().map(|r| r.expect("every row of the pack has a row of the source")).collect(), over, made })
@@ -315,7 +318,7 @@ fn pack_as(dir: &Folder, traces: &[Vec<Row>], shape: Shape, id: u64) -> Res<Pack
 /// The check before a publish, against the rows that the pack was made of.
 fn checked(dir: &Folder, p: &Packed) -> Res<Checked> {
     let mut asked = 0;
-    let c = check::check(&dir.pack(), &dir.0, ID, GENERATION, &mut |row: u32| {
+    let c = check::check(&dir.pack(), &dir.0, ID, GENERATION, p.rows.len() as u32, &mut |row: u32| {
         assert_eq!(row, asked, "the rows are asked in order, each once");
         asked += 1;
         let r = &p.rows[row as usize];
@@ -481,7 +484,7 @@ fn the_bytes_of_the_trial() {
         let hash = if cfg!(feature = "test-next-format") { now.as_str() } else { hash };
         assert_eq!((p.made.bytes, now.as_str()), (bytes, hash), "{name}: not the bytes of the trial");
         assert_eq!(p.over.len(), large as usize, "{name}");
-        let c = check::check(&dir.pack(), &dir.0, 0, GENERATION, &mut |row: u32| {
+        let c = check::check(&dir.pack(), &dir.0, 0, GENERATION, p.rows.len() as u32, &mut |row: u32| {
             let r = &p.rows[row as usize];
             Ok(Some(Text { input: r.input.clone(), output: r.output.clone(), started_at: r.at }))
         })
@@ -536,7 +539,7 @@ fn the_check_finds_every_planted_bug() {
         (14, "of two words at one position only the first is in list 1", small, &["list 1 is not what the texts"]),
         (15, "a popular block names a row that has not its text", small, &["and has not its text"]),
         (16, "the checksum of a part is of other bytes", small, &["its checksum is another"]),
-        (17, "the directory names another first row of the main tree", small, &["main tree of a run of a pack is not where", "names rows that its run does not have", "list 1 is not what the texts"]),
+        (17, "the directory names another first row of the main tree", small, &["main tree of a run is not where", "names rows that its run does not have", "list 1 is not what the texts"]),
         (18, "list 1 gives the words of an output to the next row", small, &["list 1 is not what the texts"]),
         (19, "a table of pages counts the common keys before a page wrong", small, &["another number of common"]),
         (20, "a common longer key has every row that can have it", small, &["a common key with a row too many or too few"]),
@@ -750,7 +753,7 @@ fn an_empty_pack_and_an_empty_row() {
     checked(&dir, &p).unwrap();
     assert_eq!(check::check_alone(&dir.pack(), &dir.0).unwrap().rows, 1);
     // A row with no document (section 3.14) is right when it is empty.
-    let c = check::check(&dir.pack(), &dir.0, ID, GENERATION, &mut |_: u32| Ok(None)).unwrap();
+    let c = check::check(&dir.pack(), &dir.0, ID, GENERATION, 1, &mut |_: u32| Ok(None)).unwrap();
     assert_eq!((c.rows, c.empty_rows), (1, 1));
 }
 
@@ -763,7 +766,7 @@ fn the_check_is_of_this_pack_and_of_this_source() {
     let p = pack(&dir, &traces, FAST).unwrap();
     checked(&dir, &p).unwrap();
     let source = |change: &dyn Fn(u32, &mut Text) -> bool| {
-        check::check(&dir.pack(), &dir.0, ID, GENERATION, &mut |n: u32| {
+        check::check(&dir.pack(), &dir.0, ID, GENERATION, p.rows.len() as u32, &mut |n: u32| {
             let r = &p.rows[n as usize];
             let mut t = Text { input: r.input.clone(), output: r.output.clone(), started_at: r.at };
             Ok(change(n, &mut t).then_some(t))
@@ -773,8 +776,8 @@ fn the_check_is_of_this_pack_and_of_this_source() {
         let e = r.unwrap_err().to_string();
         assert!(e.contains(words), "{e}");
     };
-    says(check::check(&dir.pack(), &dir.0, ID + 1, GENERATION, &mut |_: u32| panic!("no row is asked")), "not pack 8 of generation 1");
-    says(check::check(&dir.pack(), &dir.0, ID, GENERATION + 1, &mut |_: u32| panic!("no row is asked")), "not pack 7 of generation 2");
+    says(check::check(&dir.pack(), &dir.0, ID + 1, GENERATION, 0, &mut |_: u32| panic!("no row is asked")), "not pack 8 generation 1");
+    says(check::check(&dir.pack(), &dir.0, ID, GENERATION + 1, 0, &mut |_: u32| panic!("no row is asked")), "not pack 7 generation 2");
     let last = p.rows.len() as u32 - 1;
     says(source(&|n, t| { if n == last { t.input.push('!') } true }), &format!("row {last}: its input is not the one of its source"));
     says(source(&|n, t| { if n == 0 { t.output.push('!') } true }), "row 0: its output is not the one of its source");
@@ -884,7 +887,7 @@ fn memory_of(new_text: u64, shape: Shape) -> (Made, Checked, [usize; 2], [f64; 2
     let (c, check_peak) = counted(|| {
         // The source gives the texts of one trace at a time, as the job reads them from its snapshot.
         let mut held: (u32, Vec<Row>) = (u32::MAX, vec![]);
-        check::check(&dir.pack(), &dir.0, ID, GENERATION, &mut |row: u32| {
+        check::check(&dir.pack(), &dir.0, ID, GENERATION, places.len() as u32, &mut |row: u32| {
             let (t, i) = places[row as usize];
             if held.0 != t {
                 held = (t, agent_trace(t as u64));

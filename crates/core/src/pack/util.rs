@@ -97,6 +97,76 @@ pub fn zag(n: u64) -> i64 {
     (n >> 1) as i64 ^ -((n & 1) as i64)
 }
 
+/// A list of things that mostly come many times (a key for each position of a text where it stands). It is sorted and
+/// freed of its repeats each time it is full, and is then full at twice what it holds. So it never holds more than
+/// twice its different things, however often each one comes, and never more than `most`.
+///
+/// Before, the writer and the check kept one entry for each position and looked for repeats at the end of a run or of
+/// a row: a megabyte of short lines with two words at each position took a gigabyte
+/// (`docs/pack-join-fixes.md`, finding 4).
+pub struct Once<T> {
+    v: Vec<T>,
+    full: usize,
+    most: usize,
+    over: bool,
+}
+impl<T: Ord + Copy> Default for Once<T> {
+    fn default() -> Once<T> {
+        Once::new(usize::MAX)
+    }
+}
+impl<T: Ord + Copy> Once<T> {
+    /// A list that holds at most `most` things at once, so at most `most / 2` different ones. With more it is `over`:
+    /// it is empty from then on and takes nothing.
+    pub fn new(most: usize) -> Once<T> {
+        Once { v: Vec::new(), full: 0, most, over: false }
+    }
+    #[inline]
+    pub fn push(&mut self, x: T) {
+        if self.v.len() >= self.full {
+            if self.over {
+                return;
+            }
+            self.tidy();
+            if self.over {
+                return;
+            }
+        }
+        self.v.push(x)
+    }
+    fn tidy(&mut self) {
+        self.v.sort_unstable();
+        self.v.dedup();
+        if self.v.len() > self.most / 2 {
+            (self.v, self.full, self.over) = (Vec::new(), 0, true);
+            return;
+        }
+        self.full = (self.v.len() * 2).max(1 << 12).min(self.most);
+        self.v.reserve_exact(self.full - self.v.len());
+    }
+    /// It had more different things than it may hold. What it gives is then not what it was given.
+    pub fn over(&self) -> bool {
+        self.over
+    }
+    /// The different things, in order. None: it is `over`.
+    pub fn sorted(&mut self) -> Option<&[T]> {
+        if !self.over {
+            self.v.sort_unstable();
+            self.v.dedup();
+            if self.v.len() > self.most / 2 {
+                (self.v, self.full, self.over) = (Vec::new(), 0, true);
+            }
+        }
+        (!self.over).then_some(&self.v[..])
+    }
+    /// Empty again, and not `over`. It keeps its room.
+    pub fn clear(&mut self) {
+        self.v.clear();
+        self.over = false;
+        self.full = self.v.capacity().min(self.most);
+    }
+}
+
 /// A set of rows of one pack: one bit for each row.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bits(pub Vec<u64>);
@@ -241,6 +311,36 @@ mod tests {
             assert_eq!(zag(zig(n)), n);
         }
         assert_eq!((zig(0), zig(-1), zig(1), zig(1000)), (0, 1, 2, 2000));
+    }
+
+    /// `Once` gives the different things in order, holds at most twice of them, and stops at its limit.
+    #[test]
+    fn a_list_of_things_that_come_many_times() {
+        let mut r = Rng(11);
+        for round in 0..200 {
+            let (kinds, n, most) = (1 + r.below(if round % 4 == 0 { 30_000 } else { 300 }), r.below(200_000), if round % 3 == 0 { 1 << 13 } else { usize::MAX });
+            let (mut once, mut all, mut peak) = (Once::new(most), std::collections::BTreeSet::new(), 0);
+            for _ in 0..n {
+                let x = r.below(kinds) as u32;
+                once.push(x);
+                all.insert(x);
+                peak = peak.max(once.v.capacity());
+                assert!(once.v.len() <= most);
+            }
+            let want: Vec<u32> = all.iter().copied().collect();
+            match once.sorted().map(<[u32]>::to_vec) {
+                None => assert!(once.over() && want.len() > most / 2, "round {round}: over with {} of {most}", want.len()),
+                Some(got) => {
+                    assert!(!once.over() && want.len() <= most / 2, "round {round}");
+                    assert_eq!(got, want, "round {round}");
+                    assert!(peak <= (2 * want.len()).max(1 << 12).min(most), "round {round}: {peak} held for {} different things", want.len());
+                }
+            }
+            once.clear();
+            assert!(!once.over() && once.sorted() == Some(&[][..]));
+            once.push(7);
+            assert_eq!(once.sorted(), Some(&[7][..]));
+        }
     }
 
     #[test]
