@@ -3,23 +3,137 @@ VERDICT: NOT YET (the review runs; this line is set at the end)
 # Review of pack gate 4: pages (`claude/pack-gate4`, `8be60aa`)
 
 Base: `origin/claude/pack-int`. The diff: `crates/core/src/{packs,owners,query,export,diff,store}.rs`,
-`tests/pack_pages.rs`, `docs/agent-pack-pages.md`. No product file is changed by this review.
+`tests/pack_pages.rs`, `docs/agent-pack-pages.md`. This review changes no product file.
 
-Machine: a cloud container, 4 CPUs, Linux, as root. No timed run was made.
+Machine: a cloud container, 4 CPUs, Linux, as root. Release builds with `--features test-next-format`. No timed
+run was made. All texts of the tests are made up.
+
+The tests of the review: `review/pack-gate4-tests.patch` (a new file `crates/core/tests/review_gate4.rs`). Run:
+`cargo test --release -p magpiedb --features test-next-format --test review_gate4 -- --test-threads=1 --nocapture`.
 
 ## Parts
 
 | part | state |
 |---|---|
-| 1. Wrong answers | read; tests run next |
-| 2. Bounds, frames opened twice, the stated miss | read; tests run next |
+| 1. Wrong answers | done: none found |
+| 2. Bounds, frames opened twice, the stated miss | done: findings 1 to 5 |
 | 3. Errors | open |
-| 4. Feature off, no pack | read |
-| 5. Readers next to a publish or a merge | read |
+| 4. Feature off, no pack | read; a run is open |
+| 5. Readers next to a publish or a merge | open |
 | 6. Planted bugs | open |
 
-## Read so far (no test yet, so no finding yet)
+## Part 1: wrong answers
 
-- `diff.rs:432-460`: the new order cannot change the answer. The second loop reads in start order what the budget left out.
-- `export.rs:754`: `!pack, !row` only turns the order of the packed rows. The lines go out by row number.
-- With no pack every new sort key is `(None, old key)`: the order of before.
+**No wrong answer found.** The 14 tests of `tests/pack_pages.rs` pass here (`14 passed; 0 failed`, 54 s).
+
+The test `hard_texts_are_those_of_the_control` of the review compares a store with packs to its control:
+
+- **Texts:** characters of 2, 3 and 4 bytes with no space, empty inputs and outputs, shared histories, one input of 3 MB.
+- **Writes:** a packed trace that is deleted, a packed span that is replaced, a live copy of a packed span.
+- **Reads:** pages with cursors (limits 1 to 1,000; 0 to `usize::MAX` characters), `find_traces`, `get_trace`,
+  `trace_spans`, `get_span`, the export, a diff.
+
+Output: `REVIEW hard texts: 3420 pages the same as the control; frames unpacked 4124, different 6`.
+
+Read, and right:
+
+- `diff.rs:445-472`: the new order cannot change a diff. The second loop reads in start order each step that the
+  budget left out.
+- `export.rs:754`: `!pack, !row` turns only the order of the reads. The lines go out by row number (`read_rows`).
+- `packs.rs:226-240` (`input_start`): `format.rs:914` refuses a row that keeps more than its earlier row has, so
+  no slice is out of range.
+- `packs.rs:244-252` (`text_start`): 4 bytes for each character always hold the first `n` characters.
+
+## Part 2: the bounds, frames opened twice, the stated miss
+
+### Finding 1. LATER (the code), SHOULD (the report): a page with copies opens frames many times
+
+`query.rs:3064-3072` (`TopByTime::finish`). The report says a frame "can go in between". Measured: 47 opened, 8 different.
+
+1. Two runs of 240 spans of 60 KB are written twice with `write` (same ids, same starts). Each time they are packed: two packs.
+2. `search_query`, limit 50, 200 characters.
+3. `finish` reads both copies of each row whole, in the order of the page. Four frames of 1 MB take turns. With
+   the packed bytes of the next one they are over 4 MiB.
+
+Proof (`copies_in_two_packs`):
+
+```
+REVIEW copies how=1: page of 50: frames unpacked 47, different 8, plain bytes 40747704  <-- A FRAME TWICE
+REVIEW copies how=1: page of 100 of one trace: frames unpacked 15, different 8, plain bytes 11702220  <-- A FRAME TWICE
+```
+
+The test of the gate (`the_copies_of_a_page_..`) has runs of 20 KB: all its frames have room. A span is there twice
+only after two `write` calls with one id and one start, so the code is LATER. The report must say the measured size.
+
+### Finding 2. LATER: copies are not the only case of the page. `diff_traces` opens every frame twice
+
+`query.rs:2663` (`count_and_page`) and `diff.rs:426-432`. The report names only the page.
+
+1. The same store as finding 1. `diff_traces` of the two runs.
+2. `count_and_page` calls `finish`: it reads every copy whole for the copy order, with frames of its own
+   (`&mut Frames::new(CALL_FRAMES)`), and drops them.
+3. `diff_run` reads every step again with a new `SpanReader`.
+
+Proof:
+
+```
+REVIEW copies how=1: diff_traces: frames unpacked 120, different 60, plain bytes 115221720  <-- A FRAME TWICE
+```
+
+Without copies the diff opens each frame once (`the_other_lists_open_each_frame_once` passes).
+
+### Finding 3. LATER: one copy live and one packed: `map_spans` and the diff read in the order of the documents
+
+`export.rs:295` and `diff.rs:435`: the order is `place(places[i][0])`, the place of the FIRST copy only.
+
+1. Two runs are written and packed. The same spans are written again and stay live.
+2. For a span whose first place is the live copy, `place` gives `None`: it is sorted by its document.
+3. Its packed copy is then read in the order of the documents, not of the rows.
+
+Proof (`one_copy_packed_one_live`; 480 of 960 documents packed):
+
+```
+REVIEW copies how=2: map_spans: frames unpacked 19, different 15, plain bytes 18483483  <-- A FRAME TWICE
+REVIEW copies how=2: diff_traces: frames unpacked 64, different 30, plain bytes 61691628  <-- A FRAME TWICE
+```
+
+`get_trace`, `trace_spans`, the pages and the export of that store opened each frame once.
+
+### Finding 4. The kept frames stay in their bound
+
+No fault found. `packs.rs:201-204` makes room before the read, with `frame_memory` (packed and plain bytes, 24
+bytes a row). `Unpacked::memory` is never more: `format.rs:359` reserves the exact plain bytes, `format.rs:906` at
+most the rows.
+
+Measured by the test of the gate, with a frame of 4,469,679 bytes in the pack:
+
+```
+limit 0: held 6316730 at most, 1157 frames unpacked, 56 different, largest 4469679
+limit 4194304: held 6317798 at most, 977 frames unpacked, 56 different, largest 4469679
+```
+
+**What the bound is not** (LATER, for gate 7): it is for each reader. An open `Export` keeps up to 32 MiB between
+two chunks for as long as its caller holds it; before this gate it kept one frame. Each thread of `why` keeps 4 MiB.
+Design 7.2 asks for "the memory of 8.6": no account yet (D-pack-4-2 says so).
+
+### Finding 5. SHOULD: the stated miss is right, and the stop rule of the gate is not yet decided
+
+The number is right. This run printed it again:
+
+```
+| page of 50, Newest, 200 characters: 60 runs of 200 KB at the same time, 20 packs | 50 | 50 | 50 | 10080998 |
+```
+
+- 10,080,998 > 8,388,608. These are bytes UNPACKED by the page. The page HELD at most 4 MiB and 2 MiB at once
+  (`pack_pages.rs:275` passes).
+- "8 MiB" is not in `pack-design.md`. Its rule for gate 4 (section 13) is a TIME: "a page over the rule of gate 0:
+  then previews as a new part first".
+- The rule of gate 0 for the newest 50: a median over 50 ms, a worst over 250 ms, or over 10 ms and more than 10 ms
+  slower than the live store.
+
+**What design says must happen:** section 7.3: "Gate 4 measures the page. If it is over the stop rule (gate 0),
+previews come as a new part with the SKIP flag." So the main session must time a page of 50 spans of 50 runs
+(`real-swe-smith`) on a quiet machine. Until then gate 4 has no result for its stop rule.
+
+The advice of the builder (time first, then decide) is what design says. A page of runs of 1,200 KB unpacks
+62,507,603 bytes: that case will not pass a time rule without the new part.
