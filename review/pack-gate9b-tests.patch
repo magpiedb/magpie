@@ -1,0 +1,624 @@
+diff --git a/crates/s3/src/packs_tests.rs b/crates/s3/src/packs_tests.rs
+index c6afcff1..e3d8bf66 100644
+--- a/crates/s3/src/packs_tests.rs
++++ b/crates/s3/src/packs_tests.rs
+@@ -658,3 +658,7 @@ fn the_end_of_a_pack_is_what_its_open_reads() {
+     std::fs::write(&other, "no pack").unwrap();
+     assert!(packs::end_of(&std::fs::File::open(&other).unwrap(), 7).is_none() && !packs::file_ok(&other, false));
+ }
++
++/// The tests of the review of gate 9b (review/pack-gate9b.md).
++#[path = "review_tests.rs"]
++mod review;
+diff --git a/crates/s3/src/review_tests.rs b/crates/s3/src/review_tests.rs
+new file mode 100644
+index 00000000..91668394
+--- /dev/null
++++ b/crates/s3/src/review_tests.rs
+@@ -0,0 +1,412 @@
++//! Tests of the review of gate 9b (review/pack-gate9b.md). A bucket in memory, the test format. Texts are made up.
++//!
++//! `REVIEW_SEEDS=<from>..<to>` (default 0..8): the seeds of `random_schedules_lose_no_text_and_leave_no_purged_text`.
++
++use super::*;
++
++struct Rng(u64);
++
++impl Rng {
++    fn next(&mut self) -> u64 {
++        (self.0 ^= self.0 << 13, self.0 ^= self.0 >> 7, self.0 ^= self.0 << 17);
++        self.0
++    }
++    fn below(&mut self, n: usize) -> usize {
++        (self.next() % n as u64) as usize
++    }
++}
++
++fn seeds() -> std::ops::Range<u64> {
++    let text = std::env::var("REVIEW_SEEDS").unwrap_or_else(|_| "0..8".into());
++    let (a, b) = text.split_once("..").expect("REVIEW_SEEDS=<from>..<to>");
++    a.parse().unwrap()..b.parse().unwrap()
++}
++
++/// The writer of `r` is gone with its folder `at`; a new one starts on the empty folder `next`.
++fn kill_and_start(r: &mut Rig, at: &str, next: &str, opts: &WriterOptions) {
++    r.s3.refuse(|_| true);
++    let _ = r.store.take().unwrap().close();
++    let _ = r.up.take().unwrap().finish();
++    r.s3.refuse(|_| false);
++    std::fs::remove_dir_all(r.dir.join(at)).unwrap();
++    let (store, up) = prepare(&r.bucket, &r.dir.join(next), opts.clone()).unwrap().open(options()).unwrap();
++    (r.store, r.up) = (Some(store), Some(up));
++}
++
++/// Random writes, pack jobs, deletes, purges, packs made again, refused PUTs, kills with the loss of the disk, restores
++/// and readers. After each step that can be compared: every text is the one of the control. All the time: the newest
++/// manifest names only objects that are in the bucket. After each purge and the wait: no object holds the planted text.
++#[test]
++fn random_schedules_lose_no_text_and_leave_no_purged_text() {
++    if no_packs("random_schedules_lose_no_text_and_leave_no_purged_text") {
++        return;
++    }
++    let mut totals = BTreeMap::new();
++    for seed in seeds() {
++        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
++        let ack = if seed % 2 == 0 { Ack::Disk } else { Ack::Bucket };
++        let grace = Duration::from_millis(1500);
++        let opts = WriterOptions { ack, lease: Duration::from_millis(600), gc_grace: grace, gc_interval: Duration::from_millis(100), ..quick() };
++        let (s3, bucket) = Faulty::bucket();
++        let dir = Folder::new();
++        let (store, up) = prepare(&bucket, &dir.join("w0"), opts.clone()).unwrap().open(options()).unwrap();
++        let control = Store::open(&dir.join("control"), Options { durability: Durability::None, commit_interval: None, ..Default::default() }).unwrap();
++        let mut r = Rig { s3, bucket, store: Some(store), up: Some(up), control, traces: BTreeSet::new(), dir };
++        let mut machine = 0;
++        // The look at the newest manifest, all the time.
++        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
++        let (b, stopped) = (r.bucket.clone(), stop.clone());
++        let watch = std::thread::spawn(move || {
++            let (mut last, mut looks) = (0, 0u64);
++            while !stopped.load(Relaxed) {
++                // (A list that the test refuses on purpose says nothing.)
++                if let Some((m, _)) = b.newest().ok().flatten().filter(|(m, _)| m.n > last) {
++                    let Ok(there) = b.list("seg") else { continue };
++                    let there: BTreeMap<String, u64> = there.into_iter().map(|o| (o.key, o.size)).collect();
++                    for (name, at) in &m.files {
++                        assert_eq!(there.get(&at.key), Some(&at.size), "seed {seed}: manifest {} names {name}, which is not in the bucket", m.n);
++                    }
++                    (last, looks) = (m.n, looks + 1);
++                }
++                std::thread::sleep(Duration::from_millis(2));
++            }
++            looks
++        });
++        let (mut made, mut planted_live, mut purged): (usize, BTreeMap<String, &str>, Vec<(&str, Instant)>) = (0, BTreeMap::new(), Vec::new());
++        let mut deleted_words: Vec<&str> = Vec::new();
++        let mut count = |what: &str| *totals.entry(what.to_string()).or_insert(0u64) += 1;
++        let mut refusing = false;
++        for step in 0..36 {
++            let what = if step < 3 { 0 } else { rng.below(12) };
++            match what {
++                0..=2 => {
++                    for _ in 0..1 + rng.below(3) {
++                        let name = format!("t{made}");
++                        // Some traces carry a planted word, each word in one trace.
++                        let word = (made % 3 == 0 && made / 3 < PLANTED.len()).then(|| PLANTED[made / 3]);
++                        if let Some(w) = word {
++                            planted_live.insert(name.clone(), w);
++                        }
++                        r.write(run(&name, 2 + rng.below(5), word));
++                        made += 1;
++                    }
++                    r.commit();
++                    count("writes");
++                }
++                3 | 4 => {
++                    let live: Vec<String> = r.traces.iter().cloned().collect();
++                    let some: Vec<&str> = live.iter().filter(|_| rng.below(3) > 0).map(String::as_str).collect();
++                    if !some.is_empty() {
++                        r.pack_written(&some);
++                        count("pack jobs");
++                    }
++                }
++                5 | 6 => {
++                    let live: Vec<String> = r.traces.iter().cloned().collect();
++                    if live.len() > 2 {
++                        let t = live[rng.below(live.len())].clone();
++                        r.delete(&t);
++                        if let Some(w) = planted_live.remove(&t) {
++                            deleted_words.push(w);
++                        }
++                        count("deletes");
++                    }
++                }
++                7 => {
++                    // A purge, and its manifest in the bucket: from then the wait of the cleanup runs.
++                    r.s3.refuse(|_| false);
++                    refusing = false;
++                    r.purge();
++                    r.uploaded();
++                    purged.extend(deleted_words.drain(..).map(|w| (w, Instant::now())));
++                    count("purges");
++                }
++                8 => {
++                    // The service refuses some PUTs for a while.
++                    let kind = rng.below(3);
++                    r.s3.refuse(move |key| match kind {
++                        0 => key.ends_with(".pack"),
++                        1 => key.starts_with("manifest/"),
++                        _ => key.starts_with("seg/"),
++                    });
++                    refusing = true;
++                    count("times of refused PUTs");
++                }
++                9 => {
++                    r.s3.refuse(|_| false);
++                    refusing = false;
++                    r.commit();
++                    let m = r.uploaded();
++                    let to = r.dir.join(&format!("restored-{step}"));
++                    restore(&r.bucket, &to, &m).unwrap();
++                    let st = read_only(&to);
++                    r.same(&st, &format!("seed {seed}, step {step}: a restore of manifest {}", m.n));
++                    testing::pack_rule(&st).unwrap();
++                    drop(st);
++                    std::fs::remove_dir_all(to).unwrap();
++                    count("restores");
++                }
++                10 => {
++                    // The process and the disk are gone. With the answers from the disk, what no manifest has is lost by the
++                    // rule: so the manifest first. With the log in the bucket the kill comes at once, PUTs refused or not.
++                    r.commit();
++                    if ack == Ack::Disk {
++                        r.s3.refuse(|_| false);
++                        r.uploaded();
++                    }
++                    refusing = false;
++                    let (at, next) = (format!("w{machine}"), format!("w{}", machine + 1));
++                    machine += 1;
++                    kill_and_start(&mut r, &at, &next, &opts);
++                    r.control.commit().unwrap();
++                    r.same(r.store(), &format!("seed {seed}, step {step}: machine {machine}"));
++                    count("kills with a lost disk");
++                }
++                _ => {
++                    // A reader with a cache that is smaller than the end of a pack.
++                    r.s3.refuse(|_| false);
++                    refusing = false;
++                    r.commit();
++                    r.uploaded();
++                    let cache = r.dir.join(&format!("cache-{step}"));
++                    let reader = Reader::open(&r.bucket, &cache, ReaderOptions { block_bytes: 1 << 10, cache_bytes: 3 << 10, refresh: None }).unwrap();
++                    let st = reader.store().unwrap();
++                    r.same(&st, &format!("seed {seed}, step {step}: a reader with a small cache"));
++                    count("readers with a small cache");
++                }
++            }
++            // A purge whose wait is over: no object holds its text.
++            let due: Vec<&str> = purged.iter().filter(|(_, at)| at.elapsed() > grace + Duration::from_secs(3)).map(|p| p.0).collect();
++            if !due.is_empty() && !refusing {
++                let to = r.dump(&format!("look-{step}"));
++                let (left, _) = found(&to, &due);
++                let _ = std::fs::remove_dir_all(to);
++                assert!(left.is_empty(), "seed {seed}, step {step}: a purged text is in the bucket after the wait: {left:?}");
++                purged.retain(|(w, _)| !due.contains(w));
++                count("looks for a purged text");
++            }
++        }
++        // The end: everything purged, the wait, and nothing is left. Every manifest that is there can be restored.
++        r.s3.refuse(|_| false);
++        r.commit();
++        r.purge();
++        let last = r.uploaded();
++        let words: Vec<&str> = purged.iter().map(|p| p.0).chain(deleted_words.iter().copied()).collect();
++        let began = Instant::now();
++        wait("the cleanup of every object with a purged text", || {
++            let to = r.dump(&format!("end-{}", began.elapsed().as_millis()));
++            let (left, looked) = found(&to, &words);
++            let _ = std::fs::remove_dir_all(to);
++            assert!(looked.files > 0);
++            left.is_empty() && began.elapsed() > grace
++        });
++        let to = r.dir.join("last");
++        restore(&r.bucket, &to, &last).unwrap();
++        r.same(&read_only(&to), &format!("seed {seed}: the last restore"));
++        let live_words: Vec<&str> = planted_live.values().copied().collect();
++        if !live_words.is_empty() {
++            assert_eq!(found(&to, &live_words).0.is_empty(), false, "seed {seed}: the look finds no live planted text: it says nothing");
++        }
++        stop.store(true, Relaxed);
++        let looks = watch.join().unwrap();
++        *totals.entry("manifests looked at".into()).or_insert(0) += looks;
++        *totals.entry("machines".into()).or_insert(0) += machine as u64 + 1;
++    }
++    println!("random schedules: {totals:?}");
++}
++
++/// A manifest whose `end` of a pack is wrong (0, 1, the size, more than the size): a reader still has every text.
++#[test]
++fn a_wrong_end_in_a_manifest_changes_no_text() {
++    if no_packs("a_wrong_end_in_a_manifest_changes_no_text") {
++        return;
++    }
++    let mut r = Rig::new(quick());
++    r.pack(&["a", "b", "c"], 6);
++    r.pack(&["d"], 9);
++    let m = r.uploaded();
++    let _ = r.up.take().unwrap().finish();
++    let mut n = r.bucket.newest().unwrap().unwrap().0.n;
++    for (i, end) in [Some(0u64), Some(1), Some(17), None, Some(u64::MAX)].into_iter().enumerate() {
++        for block_bytes in [1u64 << 10, 256 << 10] {
++            n += 1;
++            let mut wrong = Manifest { n, ..m.clone() };
++            for (name, at) in wrong.files.iter_mut() {
++                if name.starts_with("packs/") {
++                    at.end = if i == 3 { Some(at.size) } else { end.or(Some(at.size + 5)) };
++                }
++            }
++            assert!(r.bucket.put_manifest(&wrong).unwrap());
++            let reader = Reader::open(&r.bucket, &r.dir.join(&format!("cache-{i}-{block_bytes}")), ReaderOptions { block_bytes, cache_bytes: 1 << 30, refresh: None }).unwrap();
++            assert_eq!(reader.manifest(), n);
++            r.same(&reader.store().unwrap(), &format!("end {end:?} (case {i}), blocks of {block_bytes}"));
++        }
++    }
++}
++
++/// `sync` in `packs/`: a file that nobody here knows stays; a download that stopped (`.restoring`, `.s3-new`) goes.
++#[test]
++fn a_sync_leaves_a_file_that_nobody_knows_and_takes_a_half_download() {
++    if no_packs("a_sync_leaves_a_file_that_nobody_knows_and_takes_a_half_download") {
++        return;
++    }
++    let mut r = Rig::new(quick());
++    r.pack(&["a", "b"], 5);
++    let first = r.uploaded();
++    let dir = r.dir.join("copy");
++    restore(&r.bucket, &dir, &first).unwrap();
++    r.delete("a");
++    r.purge();
++    let next = r.uploaded();
++    let packs = dir.join("packs");
++    for name in ["notes.txt", "x.tmp", "0-0-0123456789abcdef.pack.bak", "PACK-1.tmp"] {
++        std::fs::write(packs.join(name), "of somebody else").unwrap();
++    }
++    for half in ["3-1-0123456789abcdef.pack.restoring", "3-1-0123456789abcdef.pack.s3-new"] {
++        std::fs::write(packs.join(half), "half of a text of a user").unwrap();
++    }
++    sync(&r.bucket, &dir, &next, &SyncOptions::default()).unwrap();
++    let mut want = pack_names(&next);
++    want.extend(["notes.txt", "x.tmp", "0-0-0123456789abcdef.pack.bak", "PACK-1.tmp"].map(|n| format!("packs/{n}")));
++    want.sort();
++    assert_eq!(in_folder(&dir), want);
++    r.same(&read_only(&dir), "the folder");
++}
++
++/// A pack of more than 10 MiB (the upload goes in parts): it comes back whole, and a reader reads it by ranges.
++#[test]
++fn a_pack_over_ten_mib_goes_up_and_comes_back() {
++    if no_packs("a_pack_over_ten_mib_goes_up_and_comes_back") {
++        return;
++    }
++    let mut r = Rig::new(quick());
++    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
++    // Text that a packer cannot make small: 16 hex digits a word.
++    let mut text = |bytes: usize| (0..bytes / 17).map(|_| format!("{:016x} ", rng.next())).collect::<String>();
++    let names: Vec<String> = (0..300).map(|i| format!("big{i:03}")).collect();
++    for name in &names {
++        let spans = (0..10)
++            .map(|i| {
++                let mut s = Span::new(name.as_str(), format!("s{i}"), "agent_run", 1_700_000_000_000 + i);
++                (s.input, s.output) = (text(8 << 10), text(1 << 10));
++                s
++            })
++            .collect();
++        r.write(spans);
++    }
++    let packs = r.pack_written(&names.iter().map(String::as_str).collect::<Vec<_>>());
++    let m = r.uploaded();
++    let big: Vec<&String> = m.files.iter().filter(|(n, at)| n.starts_with("packs/") && at.size > 10 << 20).map(|(n, _)| n).collect();
++    assert!(!big.is_empty(), "no pack over 10 MiB: {:?}", packs.iter().map(|p| p.3).collect::<Vec<_>>());
++    for name in &big {
++        let at = &m.files[*name];
++        assert_eq!(r.s3.bytes(&at.key).map(|b| b.len() as u64), Some(at.size), "{name}");
++        assert!(at.end.is_some_and(|end| end > 0 && end < at.size), "{name}: {at:?}");
++    }
++    let to = r.dir.join("big-restored");
++    restore(&r.bucket, &to, &m).unwrap();
++    r.control.commit().unwrap();
++    r.same(&read_only(&to), "a restore of a pack over 10 MiB");
++    r.s3.take_gets();
++    let reader = Reader::open(&r.bucket, &r.dir.join("big-cache"), ReaderOptions::default()).unwrap();
++    let st = reader.store().unwrap();
++    let (got, want) = (st.get_trace("big150").unwrap(), r.control.get_trace("big150").unwrap());
++    assert!(got.len() == 10 && got.iter().zip(&want).all(|(a, b)| (&a.input, &a.output) == (&b.input, &b.output)));
++    let gets = r.s3.take_gets();
++    let of_packs: Vec<_> = gets.iter().filter(|(k, _)| k.ends_with(".pack")).collect();
++    let bytes: u64 = of_packs.iter().map(|g| g.1.end - g.1.start).sum();
++    println!("a pack over 10 MiB: sizes {:?}, ends {:?}; one trace of 10 spans from a cold reader: {} requests to packs, {bytes} bytes", big.iter().map(|n| m.files[*n].size).collect::<Vec<_>>(), big.iter().map(|n| m.files[*n].end).collect::<Vec<_>>(), of_packs.len());
++    assert!(bytes < m.files[big[0]].size / 2, "one trace fetched {bytes} bytes of a pack of {}", m.files[big[0]].size);
++}
++
++/// Random names made of the parts that a path can be made of: `is_name` takes only the one form.
++#[test]
++fn random_names_pass_only_in_the_one_form() {
++    let parts = ["packs/", "packs", "/", "\\", "..", ".", "\0", "0", "1", "7", "42", "-", ".pack", "a", "f", "F", "g", "pack-", ".tmp", ".source", " ", "\n", "0123456789abcdef", "18446744073709551615", "4294967295", "4294967296", "%2f", "é", "+", "traces/"];
++    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
++    let (mut passed, mut asked) = (0, 0);
++    for _ in 0..400_000 {
++        let n = 1 + rng.below(7);
++        let mut name: String = (0..n).map(|_| parts[rng.below(parts.len())]).collect();
++        if rng.below(4) == 0 {
++            // Near the good form.
++            let more = if rng.below(3) == 0 { format!("-{}{}", parts[rng.below(parts.len())], parts[rng.below(parts.len())]) } else { String::new() };
++            name = format!("packs/{}-{}-{}{more}{}", parts[rng.below(parts.len())], parts[rng.below(parts.len())], ["0123456789abcdef", "0123456789abcde", "0123456789ABCDEF"][rng.below(3)], [".pack", ".pack/", ".pack.tmp", ""][rng.below(4)]);
++        }
++        asked += 1;
++        if !packs::is_name(&name) {
++            continue;
++        }
++        passed += 1;
++        // Checked in another way than `is_name` does it.
++        let rest = name.strip_prefix("packs/").unwrap().strip_suffix(".pack").unwrap();
++        let p: Vec<&str> = rest.split('-').collect();
++        assert!(testing::NEXT_FORMAT && p.len() == 3 && name.is_ascii() && name.matches('/').count() == 1 && !name.contains("..") && !name.contains('\\') && !name.contains('\0'), "{name:?}");
++        assert!(p[0].parse::<u64>().is_ok_and(|v| format!("{v}") == p[0]) && p[1].parse::<u32>().is_ok_and(|v| format!("{v}") == p[1]), "{name:?}");
++        assert!(p[2].len() == 16 && p[2].chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)), "{name:?}");
++        assert!(std::path::Path::new(&name).components().count() == 2 && std::path::Path::new(&name).components().all(|c| matches!(c, std::path::Component::Normal(_))), "{name:?}");
++    }
++    println!("random names: {passed} of {asked} passed");
++    assert!(!testing::NEXT_FORMAT || passed > 100, "only {passed} names passed: the test says nothing");
++}
++
++/// A reader that has blocks of one generation of a pack in its cache reads the next generation after a refresh: the
++/// blocks of the old file are never taken for the new one.
++#[test]
++fn a_reader_with_a_warm_cache_reads_the_next_generation() {
++    if no_packs("a_reader_with_a_warm_cache_reads_the_next_generation") {
++        return;
++    }
++    let mut r = Rig::new(quick());
++    r.pack(&["a", "b", "c", "d"], 6);
++    r.uploaded();
++    for (i, (block_bytes, gone)) in [(1u64 << 10, "b"), (256 << 10, "c")].into_iter().enumerate() {
++        let reader = Reader::open(&r.bucket, &r.dir.join(&format!("warm-{i}")), ReaderOptions { block_bytes, cache_bytes: 1 << 30, refresh: None }).unwrap();
++        let shown = reader.store().unwrap();
++        r.same(&shown, "the reader before the purge");
++        r.delete(gone);
++        r.purge();
++        let m = r.uploaded();
++        assert!(pack_names(&m).iter().any(|n| n.contains(&format!("-{}-", i + 1))), "no generation {}: {:?}", i + 1, pack_names(&m));
++        reader.refresh(&shown).unwrap();
++        assert_eq!(reader.manifest(), m.n);
++        r.same(&shown, &format!("the reader after the purge, blocks of {block_bytes}"));
++        assert!(shown.get_trace(gone).unwrap().is_empty());
++    }
++}
++
++/// Finding 2 of the review: FAILS today, so it is ignored. The cache dir of a reader keeps the blocks of a generation
++/// that was purged and has left the bucket: nothing takes the blocks of a file that no manifest names any more.
++/// `cargo test --release -p magpie-s3 --features magpiedb/test-next-format --lib -- --ignored the_cache_of_a_reader`
++#[test]
++#[ignore = "finding 2 of review/pack-gate9b.md: the cache of a reader keeps a purged text"]
++fn the_cache_of_a_reader_holds_no_purged_text_after_the_wait() {
++    if no_packs("the_cache_of_a_reader_holds_no_purged_text_after_the_wait") {
++        return;
++    }
++    let word = PLANTED[5];
++    let grace = Duration::from_secs(2);
++    let mut r = Rig::new(WriterOptions { lease: Duration::from_millis(600), gc_grace: grace, gc_interval: Duration::from_millis(100), ..quick() });
++    r.write(run("gone", 6, Some(word)));
++    r.write(run("stays", 6, None));
++    r.pack_written(&["gone", "stays"]);
++    r.uploaded();
++    let cache = r.dir.join("cache-of-the-reader");
++    let reader = Reader::open(&r.bucket, &cache, ReaderOptions::default()).unwrap();
++    let shown = reader.store().unwrap();
++    r.same(&shown, "the reader before the purge");
++    r.delete("gone");
++    r.purge();
++    r.uploaded();
++    wait("the cleanup of every object with the text", || {
++        let to = r.dump("look");
++        let left = found(&to, &[word]).0;
++        let _ = std::fs::remove_dir_all(to);
++        left.is_empty()
++    });
++    reader.refresh(&shown).unwrap();
++    r.same(&shown, "the reader after the purge");
++    // The bucket is clean, the reader shows the new state: its disk must not hold the text either.
++    let left = found(&cache, &[word]).0;
++    assert!(left.is_empty(), "the cache dir of the reader holds the purged text: {left:?}");
++}
+diff --git a/crates/server/tests/s3.rs b/crates/server/tests/s3.rs
+index 4e066b06..abb7225b 100644
+--- a/crates/server/tests/s3.rs
++++ b/crates/server/tests/s3.rs
+@@ -3995,6 +3995,8 @@ const TESTS: &[(&str, Test, Needs)] = &[
+     ("pack_a_purge_leaves_no_text_in_the_bucket", packs::a_purge_leaves_no_text_in_the_bucket, Needs::Packs),
+     ("pack_made_again_during_an_upload", packs::made_again_during_an_upload, Needs::Packs),
+     ("pack_a_catch_up_killed_at_each_step", packs::a_catch_up_killed_at_each_step, Needs::Packs),
++    ("pack_review_kills_disk", packs::review::kills_disk, Needs::Packs),
++    ("pack_review_kills_bucket", packs::review::kills_bucket, Needs::Packs),
+     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
+     ("upgrade_of_a_writer_and_its_readers", upgrade::of_a_writer_and_its_readers, Needs::OldBuild),
+     ("upgrade_and_the_copy_of_a_reader", upgrade::and_the_copy_of_a_reader, Needs::OldBuild),
+diff --git a/crates/server/tests/s3/packs.rs b/crates/server/tests/s3/packs.rs
+index 73e7d29b..f3ed3633 100644
+--- a/crates/server/tests/s3/packs.rs
++++ b/crates/server/tests/s3/packs.rs
+@@ -397,3 +397,7 @@ pub fn a_catch_up_killed_at_each_step(env: &Env) -> Res<Value> {
+     r.stop_copy();
+     Ok(json!({"steps": steps.len(), "oldState": old, "newState": new, "marked": marked}))
+ }
++
++/// The tests of the review of gate 9b (review/pack-gate9b.md).
++#[path = "review.rs"]
++pub mod review;
+diff --git a/crates/server/tests/s3/review.rs b/crates/server/tests/s3/review.rs
+new file mode 100644
+index 00000000..143715d3
+--- /dev/null
++++ b/crates/server/tests/s3/review.rs
+@@ -0,0 +1,163 @@
++//! Tests of the review of gate 9b (review/pack-gate9b.md), with real servers on MinIO. The test format. Made-up texts.
++//!
++//! A server that packs all the time gets random writes, deletes and scores from one thread and a purge every 300 ms from
++//! another. It is killed at a random moment. The next server starts on an empty folder (the disk is lost) or on the same
++//! folder. `S3_REVIEW_KILLS=<n>` (default 16).
++
++use super::*;
++
++fn kills(env: &Env, ack: &str) -> Res<Value> {
++    let p = format!("pack-review-{ack}");
++    let n: usize = std::env::var("S3_REVIEW_KILLS").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
++    let bucket = env.bucket(&p)?;
++    let mut flags = vec!["--s3-take-over", "--s3-upload-interval", "100ms", "--s3-lease", "4s", "--s3-gc-grace", "3s", "--s3-gc-interval", "500ms"];
++    if ack == "bucket" {
++        flags.extend(["--s3-ack", "bucket"]);
++    }
++    let word = PLANTED[3];
++    let secret_trace = 900_000;
++    let mut writes = Writes::new(131 + ack.len() as u64, 400);
++    let mut ops: Vec<Op> = Vec::new();
++    let mut rng = Rng(0xD1B5_4A32_D192_ED03 ^ ack.len() as u64);
++    // What the last kill left open: the accepted writes, the write with no answer, the record reported as uploaded, and
++    // "the disk is lost".
++    let mut open: Option<(Vec<Op>, Option<Op>, u64, bool)> = None;
++    let (mut lost_disks, mut same_disks, mut lost_writes, mut with_packs, mut purges, mut again) = (0, 0, 0usize, 0, 0u64, 0usize);
++    let mut dir = env.dir(&format!("{p}-0"));
++    for round in 0..=n {
++        let w = writer(env, env.endpoint.as_deref(), &format!("{p}-w{round}"), &p, &dir, &flags).map_err(|e| format!("ack {ack}, round {round}: the writer did not start: {e}"))?;
++        let at = w.storage()?["walSeq"].as_u64().ok_or("no walSeq")?;
++        if let Some((accepted, sent, reported, lost_disk)) = open.take() {
++            ensure!(at >= reported, "ack {ack}, round {round}: the dead writer reported record {reported} as uploaded, the new writer starts at {at}");
++            if lost_disk && ack == "disk" {
++                // What no manifest had is lost by the rule: the store is the writes up to the manifest.
++                ops.extend(accepted);
++                if at > records(&ops) {
++                    ops.extend(sent);
++                }
++                let s = writes_at(&ops, at).map_err(|e| format!("ack {ack}, round {round}: {e}"))?;
++                lost_writes += ops.len() - s;
++                ops.truncate(s);
++                check(&w, &state(&ops), usize::MAX, &format!("ack {ack}, round {round}: a new disk"))?;
++            } else {
++                // Every answered write is there: on the disk, or in the log of the bucket. The one with no answer may be.
++                ops.extend(accepted);
++                let with: Vec<Op> = ops.iter().cloned().chain(sent).collect();
++                let what = format!("ack {ack}, round {round}: {}", if lost_disk { "a new disk" } else { "the same disk" });
++                let mut both = (Ok(json!(null)), Ok(json!(null)));
++                let _ = wait_for("the server to show every answered write", 30, || {
++                    both = (check(&w, &state(&ops), usize::MAX, &what), check(&w, &state(&with), usize::MAX, &what));
++                    Ok(both.0.is_ok() || both.1.is_ok())
++                });
++                match both {
++                    (Ok(_), _) => {}
++                    (_, Ok(_)) => ops = with,
++                    (Err(a), Err(b)) => return Err(format!("{a}\n(with the write that had no answer: {b})")),
++                }
++            }
++        }
++        if round == 0 {
++            ops.push(w.write(Op::Put { trace: secret_trace, spans: (0..3).map(|i| (i, format!("said {word} again, step {i} {}", writes.rng.text(200)))).collect() })?);
++        }
++        let st = state(&ops);
++        if round == n {
++            // The end: the planted text is deleted and purged, and after the wait no object of the bucket holds it.
++            let mut ops2 = ops.clone();
++            if st.contains_key(&secret_trace) {
++                ops2.push(w.write(Op::Delete { trace: secret_trace, records: 0 })?);
++            }
++            w.post("/v1/purge", &json!({}))?;
++            w.uploaded(records(&ops2))?;
++            let purged = Instant::now();
++            let mut last = BTreeSet::new();
++            wait_for("the bucket to hold the purged text no more", 90, || {
++                last = look(&bucket, &env.dir(&format!("{p}-look")), word)?.0;
++                Ok(last.is_empty())
++            })
++            .map_err(|e| format!("ack {ack}: {e}: {:?} ({:?} after the purge)", last, purged.elapsed()))?;
++            check(&w, &state(&ops2), usize::MAX, &format!("ack {ack}: the last writer"))?;
++            bucket_is_whole(&bucket, true)?;
++            w.stop()?;
++            let (m, _) = bucket.newest().map_err(s)?.ok_or("no manifest")?;
++            let to = env.dir(&format!("{p}-restored"));
++            magpie_s3::restore(&bucket, &to, &m).map_err(s)?;
++            let rule = magpiedb::testing::pack_rule(&sync::read_only(&to).map_err(s)?).map_err(s)?;
++            let (left, looked) = found(&to, &[word]);
++            ensure!(left.is_empty() && looked.files > 0, "ack {ack}: the restored folder holds the purged text: {left:?}");
++            ensure!(with_packs > 0 && again > 0, "ack {ack}: {with_packs} rounds had packs in a manifest and {again} packs were made again: the test says nothing");
++            return Ok(json!({"kills": n, "newDisks": lost_disks, "sameDisks": same_disks, "writes": ops2.len(), "answeredWritesLostWithADisk": lost_writes, "roundsWithPacksInTheManifest": with_packs,
++                "purgesAnswered": purges, "packsMadeAgainSeenInTheBucket": again, "packsAtTheEnd": rule.packs, "packedSpansAtTheEnd": rule.packed}));
++        }
++        writes.reset(&st);
++        let acked: Arc<Mutex<(Vec<Op>, Option<Op>)>> = Arc::new(Mutex::new((Vec::new(), None)));
++        let stop = Arc::new(AtomicBool::new(false));
++        let sender = {
++            let (acked, stop, port) = (acked.clone(), stop.clone(), w.port);
++            let mut local = std::mem::replace(&mut writes, Writes::new(1, 1));
++            std::thread::spawn(move || {
++                while !stop.load(Relaxed) {
++                    let op = local.next();
++                    // The planted trace stays until the end.
++                    if matches!(&op, Op::Delete { trace, .. } if *trace == secret_trace) {
++                        local.live.insert(secret_trace, 3);
++                        continue;
++                    }
++                    acked.lock().unwrap().1 = Some(op.clone());
++                    if send(port, &op).is_err() {
++                        break;
++                    }
++                    let mut a = acked.lock().unwrap();
++                    a.0.push(op);
++                    a.1 = None;
++                }
++                local
++            })
++        };
++        let purger = {
++            let (stop, port) = (stop.clone(), w.port);
++            std::thread::spawn(move || {
++                let mut done = 0u64;
++                while !stop.load(Relaxed) {
++                    std::thread::sleep(Duration::from_millis(300));
++                    done += u64::from(http(port, "POST", "/v1/purge", Some(&json!({}))).is_ok_and(|(code, _)| code == 200));
++                }
++                done
++            })
++        };
++        let (life, at_least) = (Duration::from_millis((400 + rng.below(2600)) * scale()), 10 + rng.below(60) as usize);
++        let (born, mut reported) = (Instant::now(), records(&ops));
++        while (born.elapsed() < life || acked.lock().unwrap().0.len() < at_least) && born.elapsed() < Duration::from_secs(15 * scale()) {
++            if let Ok(s) = w.storage() {
++                reported = reported.max(s["walSeq"].as_u64().unwrap_or(0));
++            }
++            if let Ok(Some((m, _))) = bucket.newest() {
++                with_packs += usize::from(!packs_of(&m).is_empty() && born.elapsed() > life / 2 && with_packs <= round);
++            }
++            std::thread::sleep(Duration::from_millis(15));
++        }
++        again = again.max(bucket.list("seg").map_err(s)?.iter().filter(|o| o.key.contains("/packs/") && !o.key.contains("-0-")).count());
++        w.kill();
++        stop.store(true, Relaxed);
++        writes = sender.join().map_err(|_| "the sender thread panicked")?;
++        purges += purger.join().map_err(|_| "the purge thread panicked")?;
++        let (accepted, sent) = std::mem::take(&mut *acked.lock().unwrap());
++        let lost_disk = rng.below(3) > 0;
++        if lost_disk {
++            std::fs::remove_dir_all(&dir).map_err(s)?;
++            dir = env.dir(&format!("{p}-{}", round + 1));
++            lost_disks += 1;
++        } else {
++            same_disks += 1;
++        }
++        open = Some((accepted, sent, reported, lost_disk));
++    }
++    Err("no end".into())
++}
++
++pub fn kills_disk(env: &Env) -> Res<Value> {
++    kills(env, "disk")
++}
++
++pub fn kills_bucket(env: &Env) -> Res<Value> {
++    kills(env, "bucket")
++}
