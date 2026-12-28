@@ -96,7 +96,7 @@ The server checks at its start that no lifecycle rule can delete its log. That n
 
 ### Watch the bucket
 
-Watch `notUploadedForMs` in `GET /v1/storage`: how long the oldest commit that is not in the bucket has waited (`null`: nothing waits). `walSeq` is the last write in the bucket, `localWalSeq` the last one on the disk, and `lastError` says why. Every case: [What can be lost](/reference/server-s3#what-can-be-lost).
+Watch `notUploadedForMs` in `GET /v1/storage`: how long the oldest commit that is not in the bucket has waited (`null`: nothing waits). `walSeq` is the last write in the bucket, `localWalSeq` the last one on the disk, and `lastError` says why. With `--s3-ack bucket`, [watch `log.state` too](/reference/server-s3#watch-the-log-in-the-bucket). Every case: [What can be lost](/reference/server-s3#what-can-be-lost).
 
 ## Keep one writer
 

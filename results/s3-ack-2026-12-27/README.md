@@ -9,7 +9,7 @@
 - `planted.jsonl`: each planted bug of the new code, and the tests that failed with it. The lines with `"bug": ""` are the control with no bug. Made before the merge of 0.4.0.
 - `planted-again.jsonl`: the two bugs that the first run did not catch (`failure-is-silent`, `cleanup-by-the-newest-commit`), after their tests were made stronger.
 - `planted-before.jsonl`: the 18 planted bugs that were there before.
-- `planted-review.jsonl`: the three planted bugs of the starts that were repaired after a review.
+- `planted-review.jsonl`: the nine planted bugs of the repairs and of the new tests after a review.
 
 The kills and the requests ran on commit 5f1eb0af. Later commits did not change how a write is answered. In these crates they changed the reader, some log lines, and the starts that a review found. The S3 tests, with their shorter kill runs, passed again after them.
 

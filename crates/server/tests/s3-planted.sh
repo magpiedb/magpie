@@ -62,6 +62,8 @@ ack no-fence                "ack: a start makes no close fence" ack_
 ack wait-answers-at-once    "ack: a delete or a purge is answered before its manifest is in the bucket" ack_deletes
 ack failure-is-silent       "ack: a server that lost the store lives on" ack_servers
 ack cleanup-by-age          "ack: the cleanup deletes every log object but the newest, whatever a manifest holds" ack_
+ack failed-read-back-is-mine "ack: a log object whose read back failed counts as there" ack_a_read_back
+ack the-flag-needs-an-answer "ack: --s3-no-lifecycle-rule does not pass a service that never answers the question" ack_a_lifecycle
 ack log-in-the-old-format   "ack: the manifest does not say that the log is in use" ack_
 unit() { # name, what
   if [ -n "${ONLY:-}" ]; then
@@ -94,9 +96,13 @@ unit start-fence-before-manifest "start: the start fence does not wait for the m
 unit log-in-the-old-format      "start: the manifest does not say that the log is in use"
 unit restore-without-log        "restore: the records of the log are left out"
 unit cleanup-by-the-newest-commit "writer: the cleanup of the log goes by the newest commit, not by the kept manifests"
-unit empty-in-one-run           "start: the start that turns the option off looks at the first 4,000 objects of the log only"
+unit empty-in-one-run           "start: the start that turns the option off deletes only the first part of a long log"
 unit another-bucket-without-the-log "start: a folder of the option becomes a new store in another bucket, without the log"
 unit any-lifecycle-form         "lifecycle: rules in a form that is not known count as no rule"
+unit no-linger                  "sink: no pause between two log objects"
+unit cleanup-by-the-newest-manifest "writer: the cleanup of the log goes by the newest manifest, not by the oldest kept one"
+unit off-before-the-manifest    "start: the option is turned off before a manifest holds the log"
+unit second-claim-not-the-newest "start: the second claim is not checked to be the newest"
 unit wait-answers-at-once       "writer: a wait for a manifest does not wait"
 unit ""                         "control: the unit tests with no bug planted (must pass: exit 0)"
 run ""                    "control: the same build with no bug planted (must pass: exit 0)"

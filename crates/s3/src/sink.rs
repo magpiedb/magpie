@@ -207,7 +207,7 @@ impl LogSink for RowSink {
     /// One linger after the start of the last object: the engine waits until then before it takes the records that wait, so
     /// the ones that come meanwhile go in the same object.
     fn ready_at(&self) -> Option<Instant> {
-        self.lock().last_put.map(|at| at + self.linger)
+        self.lock().last_put.filter(|_| !plant("no-linger")).map(|at| at + self.linger)
     }
 
     fn keep(&self, _first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {

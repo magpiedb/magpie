@@ -12512,11 +12512,14 @@ The kills and the counts ran on commit 5f1eb0af. Later commits did not change ho
 
 **Planted bugs.** 23 bugs were put into the new code, one at a time, and a test fails for each (`planted.jsonl`). Two of them were found only after their tests were made stronger (`planted-again.jsonl`). The 18 that were there before are still caught (`planted-before.jsonl`).
 
-**After a review** three starts were repaired, each with a unit test and a planted bug that the test finds (`planted-review.jsonl`):
+**After a review** four starts were repaired, each with a test and a planted bug that the test finds (`planted-review.jsonl`):
 
 - The option turned off with a log of more than 4,000 objects: the start deleted only a part of them.
 - A folder of the option that starts with another bucket, one with no store: it is refused now. The first bucket can hold writes that the folder lacks.
-- Lifecycle rules in a form that is not the one of Amazon S3: they counted as "no rule". Now they count as not told.
+- Lifecycle rules in a form that is not the one of Amazon S3: they counted as "no rule". Now they count as not told. And `--s3-no-lifecycle-rule` now also passes a service that never answers the question.
+- The start that turns the option on makes two manifests. The second one is now checked to be the newest, as the first one is.
+
+Three rules had no test that fails without them: a read back that fails, one log object for each 250 ms, and a cleanup that goes by the oldest kept manifest. They have one now, and so has the wait of the start that turns the option off.
 
 **With the option off nothing changes.** The server sends the same requests and makes the same objects as 0.4.0: `ack_off_is_as_the_release_before` runs both.
 
@@ -12526,7 +12529,11 @@ The kills and the counts ran on commit 5f1eb0af. Later commits did not change ho
 - One log object is on its way at a time. The rate of writes for a slow bucket is not measured.
 - One PUT has 30 s at most. A log object is at most 8 MiB, or one record: a very slow line needs smaller batches.
 - A folder that lost the end of its log in a power cut, and that an older build or the library wrote to with no bucket after that, is not noticed.
-- When a person deletes the newest objects of the log, a start on an empty folder does not notice it: nothing comes after them.
+- When a person deletes the newest objects of the log, a start on an empty folder does not notice it: nothing comes after them. A manifest could name the highest log object that its writer knows. It does not today.
+- A log with a missing object stops every start, also the one of a folder that has every write itself. The way out is by hand (`docs-site/reference/server-s3.mdx`, "A damaged log").
+- The folder of a replaced server is refused when it holds writes after its last upload. A person gives an empty `--dir`.
+- Nothing bounds the log while log objects get into the bucket and manifests do not. The next start then reads all of it.
+- Each start that fails leaves a manifest and a fence of about 160 bytes. Fences stay for ever, and nothing counts them.
 - A writer that is killed while another start turns the option off can leave one log object behind. The next cleanup with the option on deletes it.
 - `/healthz` stays 200 while the bucket is away. `GET /v1/storage` shows the trouble.
 - A power cut of the bucket's service is the promise of that service, not of Magpie.

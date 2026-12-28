@@ -105,21 +105,59 @@ From the next release. With `--s3-ack bucket` a write is answered when it is in 
 
 | topic | behaviour |
 |---|---|
-| a write | Waits for one request to the bucket. The writes of 250 ms go together: at most about 4 log objects a second. |
+| a write | Waits for the bucket. The writes of 250 ms go together, in log objects of at most 8 MiB, or of one larger record. |
 | many clients | 256 writes run at one moment, 1024 wait. At most 16 of the running ones hold a body above 1 MiB. |
 | the bucket is slow or away | After 8 s a write gets `503` with `BUCKET_SLOW` (gRPC `UNAVAILABLE`). Queries go on. |
 | after a `503` | The write can still get into the bucket. Send it again with the same ids: a span with the same trace id and span id is stored once. |
 | a delete or a purge | Answered when an uploaded manifest holds it, so it can take one `--s3-upload-interval`. After 120 s: `503`, and the bucket has it later. |
 | a stop | Waits at most 10 s for a bucket that takes no writes, then ends with an error. None of those writes was answered. |
-| another writer took the store | The server ends with exit code 3. It answers no write after the new one started. |
+| another writer took the store | The server ends with [exit code 3](#after-exit-code-3). It answers no write after the new one started. |
 | turn it on | Stop the server, start it with the flag. The start uploads what only the disk has. |
-| turn it off | Start with `--s3-ack disk`. Every write of the log goes into the store and a manifest first. Then the log is emptied. |
-| the folder with no `--s3`, or with another empty bucket | Refused, also by `magpie-server import`: the first bucket can hold answered writes that the folder lacks. Start once with `--s3-ack disk` on the first bucket. |
+| turn it off | Start with `--s3-ack disk`. Every write of the log goes into the store and a manifest first. Then every log object with writes is deleted. |
+| the folder with no `--s3`, or with another empty bucket | Refused, also by `magpie-server import`: the first bucket can hold answered writes that the folder lacks. Start once with `--s3-ack disk` on the first bucket. Release 0.4.0 and the library do not know this rule. |
 | read-only servers | They show the newest manifest, as before. Update them before you turn the option on. |
 | release 0.4.0 or older | Refuses a bucket whose log is in use, and changes nothing in it. It works again after a start with `--s3-ack disk`. |
 | a lifecycle rule | One that can delete or move objects under `<prefix>/cluster/` stops the start. So do rules that the server cannot read. |
-| a damaged log | A hole or a changed object stops the start, with its number. The server never goes on with a gap. |
+| a damaged log | A hole or a changed object stops the start, with its number ([what to do](#a-damaged-log)). |
 | who may delete | Nobody but Magpie may delete objects under `<prefix>/cluster/`. When the newest ones are gone, nothing shows that they were there. |
+
+### Watch the log in the bucket
+
+Watch `log` in `GET /v1/storage`:
+
+| field | what it tells |
+|---|---|
+| `state` | `retrying`: the bucket takes no writes. Each write waits, and gets `503` after 8 s. |
+| `waitingMs` | How long the log object that is on its way has waited. |
+| `lastError` | Why. |
+
+`GET /healthz` does not ask the bucket. It answers `200` also while every write gets `503`, so set the alarm on `log.state`.
+
+### After exit code 3
+
+The server can answer no write any more. Its last line says why: another writer has the store, or the log is damaged.
+
+When another writer has the store, no answered write is only on the old machine. To make the old machine the writer again, stop the other server, move the old folder away and start with an empty `--dir`.
+
+A start on the old folder is refused when it holds writes after its last upload. So a service that starts again by itself is refused each time. With systemd, `RestartPreventExitStatus=3` stops that loop.
+
+### A damaged log
+
+The message names a log object. No writer starts on this prefix then, with the option on or off. Do these steps by hand:
+
+<Steps>
+  <Step title="Stop and copy">
+    Stop every server that writes to the prefix. Copy `<prefix>/cluster/wal/` to another place.
+  </Step>
+  <Step title="With the folder of the last writer">
+    That folder has the writes itself (after a power cut, the newest ones can be missing). Copy it, delete `s3-writer.json` in the copy, and start on the copy with a new prefix that has no store. Then stop here.
+  </Step>
+  <Step title="Without that folder">
+    Delete the named object and every log object with a higher number. Start again. If the message names another object, do this step again.
+  </Step>
+</Steps>
+
+After the last step the store has every write below the deleted objects. The writes in the deleted ones are only in your copy.
 
 ## The folder and the bucket: who wins
 
@@ -295,7 +333,7 @@ To see what a query costs, read the route before and after it (`results/s3-cold-
 | each read-only server | one LIST per `--s3-refresh`: 17,280 a day at 5 s. It asks only for manifests newer than the one it knows |
 | an idle writer | one manifest per half lease: 2,880 a day at 60 s |
 | a busy writer | at most 8,640 manifests a day at 10 s, plus one PUT per new file: about 50 files per upload with one small write a second |
-| a writer with `--s3-ack bucket` | also at most about 4 PUT a second while writes come, and none when they stop |
+| a writer with `--s3-ack bucket` | also about 4 PUT a second at most while writes come, one more for each 8 MiB that come faster, and none when they stop |
 | the cleanup | lists all three folders each run (with `--s3-ack bucket`: four), and reads each manifest it has not read |
 | a role of EC2, ECS or EKS | 1 PUT and 2 GET each time the role's keys are fetched (free; counted in `wire`) |
 
