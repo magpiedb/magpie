@@ -9,5 +9,6 @@
 pub mod check;
 pub mod format;
 pub mod read;
+pub mod search;
 pub mod util;
 pub mod write;

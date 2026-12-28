@@ -31,6 +31,8 @@ No store uses the module yet. The file format of a store is unchanged.
 - While rows come: the last 8 inputs, and the rests and outputs of the open run. A run is under 4 MiB.
 - Each finished run goes to the temporary file `runs`. A run in memory is about 80 bytes (`Run`).
 - `finish` makes passes over that file. A pass holds one run, one page, and `Shape::chunk` bytes (32 MiB) of entries.
+- It also holds the common keys and the different keys of one run. Both have a bound: `Shape::room` (`pack-join-fixes.md`).
+- `finish` refuses a path that has a file (`Fault::Io`, `AlreadyExists`). Make a new random name for each try.
 - A list is made from sorted files (`Sorter`): entries by key and run, merged with a heap.
 - One pass for each list: list 8 means 8 passes that read the words of all new text.
 
@@ -57,12 +59,15 @@ What the format leaves free is chosen as the trial chose it. The size numbers of
 
 ## The check
 
-- `check(path, tmp, id, generation, source)`: `source.row(n)` is asked once for each row, in order. `None` = no
+- `check(path, tmp, id, generation, rows, source)`: `source.row(n)` is asked once for each row, in order. `None` = no
   document names the row; it must be empty.
+- `rows` is the number of rows of the source. A pack with another number of rows is `Differs` (`pack-join-fixes.md`).
+- The check can say `Fault::Limit`: the pack is over the room of the check (`ROOM`). Treat it as any fault of the check.
 - `check_alone(path, tmp)`: no source. It tests the form, and lists, blocks and masks against the file's own texts.
 - `check_named(path, tmp, id, generation)`: the form alone. `Wrong` exactly when a reader refuses the file. Not for a publish.
 - `check` and `check_alone` stop at the first fault. So `Differs` does not say that the form is right (`pack-join.md`, F).
-- The check has its own reading of the file. It uses `format.rs`, `util.rs` and no line of `write.rs` or `read.rs`.
+- The check uses `format.rs`, `util.rs` and no line of `write.rs` or `read.rs`. Every rule of form is one function
+  of `format.rs`, and the reader calls the same function (`pack-join-fixes.md`, "One reading for both").
 - It tests every rule of form of section 3. A file that passes is one that no reader refuses.
 - A fault of form is `Fault::Wrong`. A file that is right in form and wrong in fact is `Fault::Differs`.
 
