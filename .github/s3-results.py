@@ -3,8 +3,8 @@
 
     .github/s3-results.py <normal.json> ... <upgrade.json>
 
-<normal.json> ...: S3_TEST_RESULT of `cargo test -p magpie-server` (the normal build; the tests of an upgrade print
-NOT RUN there), in one file or, when jobs share the tests, one for each job. <upgrade.json>, the last: S3_TEST_RESULT of the build with `magpiedb/test-next-format`, `--test s3 -- upgrade`.
+<normal.json> ...: S3_TEST_RESULT of `cargo test -p magpie-server` (the normal build; the tests of an upgrade and of packs
+print NOT RUN there), in one file or, when jobs share the tests, one for each job. <upgrade.json>, the last: S3_TEST_RESULT of the build with `magpiedb/test-next-format`, `--test s3 -- upgrade pack_`.
 The list of tests comes from `const TESTS` in crates/server/tests/s3.rs: a test that neither run passed is a failure,
 also a new one. The last line says OK or FAIL; the exit code is 0 or 1.
 """

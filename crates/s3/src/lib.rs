@@ -16,6 +16,7 @@
 //! seg/<writer id>/<file>            a segment file of the span index; seg/<writer id>/traces/<file> for the
 //!                                   traces index. Written once, never changed. Each writer writes only under
 //!                                   its own id, so no writer can overwrite an object of another one.
+//!                                   seg/<writer id>/packs/<file>: a pack (`packs`, the test format only).
 //! manifest/<20 digits>.json         one commit point (`Manifest`). Never changed. The highest number is current.
 //!                                   Made with `If-None-Match: *`: only one writer can make a number.
 //! cluster/wal/<20 digits>.log       only with `Ack::Bucket`: the log (`row.rs`). Numbered objects, made with
@@ -32,6 +33,9 @@
 
 mod copy;
 mod lifecycle;
+mod packs;
+#[cfg(test)]
+mod packs_tests;
 mod reader;
 pub mod redact;
 pub mod row;
@@ -136,6 +140,16 @@ pub mod testing {
         b.delete(&[under_prefix.to_string()])
     }
 
+    /// The bytes of an object. None: it is not there.
+    pub fn read(b: &crate::Bucket, under_prefix: &str) -> crate::Res<Option<Vec<u8>>> {
+        use object_store::ObjectStoreExt;
+        match b.small(async { b.s3().get(&b.key(under_prefix)).await?.bytes().await }) {
+            Ok(bytes) => Ok(Some(bytes.to_vec())),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(crate::redact::s3("GET seg", &e).into()),
+        }
+    }
+
     /// Deletes every object under the prefix of `b`: the cleanup of a test run on a bucket that was there
     /// before. Returns how many objects it deleted. Refuses a `Bucket` with no prefix, before any request:
     /// "everything under the prefix" would be every object of the bucket (a test run with `S3_TEST_PREFIX=/`
@@ -199,6 +213,8 @@ pub mod testing {
             /// A PUT of a key with this ending takes 200 ms, and a PUT that is refused waits until one of them has begun.
             pub slow: Mutex<Option<&'static str>>,
             pub slow_begun: AtomicBool,
+            /// While this is on, such a PUT does not end.
+            pub held: AtomicBool,
         }
 
         impl std::fmt::Debug for Faulty {
@@ -219,7 +235,7 @@ pub mod testing {
 
         impl Faulty {
             pub fn bucket() -> (Arc<Faulty>, Arc<crate::Bucket>) {
-                let s3 = Arc::new(Faulty { inner: Arc::new(InMemory::new()), creates: Mutex::default(), old_list: Mutex::default(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), gets: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false) });
+                let s3 = Arc::new(Faulty { inner: Arc::new(InMemory::new()), creates: Mutex::default(), old_list: Mutex::default(), refuse: Mutex::new(Box::new(|_| false)), puts: Mutex::default(), gets: Mutex::default(), lists: AtomicUsize::new(0), slow: Mutex::default(), slow_begun: AtomicBool::new(false), held: AtomicBool::new(false) });
                 let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
                 let bucket = crate::Bucket { s3: s3.clone(), aws: None, root: Path::default(), prefix_len: 0, url: "s3://in-memory".into(), rt: Some(rt), wire: Arc::default(), asks_the_machine: false };
                 (s3, Arc::new(bucket))
@@ -254,6 +270,9 @@ pub mod testing {
                 if slow.is_some_and(|end| key.as_ref().ends_with(end)) {
                     self.slow_begun.store(true, Relaxed);
                     tokio::time::sleep(Duration::from_millis(200)).await;
+                    while self.held.load(Relaxed) {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
                 }
                 let no = (self.refuse.lock().unwrap())(key.as_ref());
                 while no && slow.is_some() && !self.slow_begun.load(Relaxed) {
@@ -338,6 +357,10 @@ pub struct FileAt {
     /// The object key under the prefix: `seg/<writer id>/<file>`.
     pub key: String,
     pub size: u64,
+    /// A pack: how many bytes at its end an open reads (`packs::end_of`), so that a reader gets them with one request.
+    /// None: every other file. Left out then, so a manifest with no pack has the bytes it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u64>,
 }
 
 /// One commit point in the bucket: both `meta.json` at one commit, and where each file they name is.
@@ -437,9 +460,12 @@ impl Manifest {
 }
 
 /// Is this the name of a segment file of a store, as a manifest has it: 32 hex digits, a dot and an ending, for the traces
-/// index with `traces/` before it? No other name can be in a manifest of Magpie. A name is a path in the folder of a
+/// index with `traces/` before it, or the name of a pack (`packs::is_name`)? No other name can be in a manifest of Magpie. A name is a path in the folder of a
 /// download, so `../x` or `/etc/x` would write outside it for everybody who can write into the bucket.
 pub(crate) fn file_of_a_store(name: &str) -> bool {
+    if packs::is_name(name) {
+        return true;
+    }
     let name = name.strip_prefix("traces/").unwrap_or(name).as_bytes();
     let whole = name.len() > 33
         && name[32] == b'.'
@@ -964,7 +990,7 @@ mod tests {
 
     #[test]
     fn a_manifest_sent_again_is_the_same_publication_and_another_commit_is_not() {
-        let file = |key: &str| FileAt { key: key.into(), size: 7 };
+        let file = |key: &str| FileAt { key: key.into(), size: 7, end: None };
         let a = Manifest {
             format: MANIFEST_FORMAT.into(),
             n: 5,
@@ -992,7 +1018,7 @@ mod tests {
             Manifest { spans_meta: "{\"s\":2}".into(), ..a.clone() },
             Manifest { traces_meta: "{\"t\":2}".into(), ..a.clone() },
             Manifest { files: [("a.idx".to_string(), file("seg/w2/a.idx"))].into(), ..a.clone() },
-            Manifest { files: [("a.idx".to_string(), FileAt { key: "seg/w/a.idx".into(), size: 8 })].into(), ..a.clone() },
+            Manifest { files: [("a.idx".to_string(), FileAt { key: "seg/w/a.idx".into(), size: 8, end: None })].into(), ..a.clone() },
             Manifest { files: BTreeMap::new(), ..a.clone() },
             Manifest { lease_ms: 1, ..a.clone() },
             Manifest { gc_grace_ms: 1, ..a.clone() },

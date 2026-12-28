@@ -1,0 +1,212 @@
+{
+ "what": "planted bugs of gate 9b, each alone (results/pack-gate9b/plant.py)",
+ "commit": "78e66087601d64367dd514def0f70efffdbff9bc",
+ "caught": 24,
+ "of": 24,
+ "bugs": [
+  {
+   "bug": "a name in packs/ may hold a folder",
+   "file": "crates/s3/src/packs.rs",
+   "result": "caught",
+   "tests": [
+    "a_manifest_names_a_pack_by_its_exact_form_alone"
+   ]
+  },
+  {
+   "bug": "a number of a pack name may be written in another way",
+   "file": "crates/s3/src/packs.rs",
+   "result": "caught",
+   "tests": [
+    "a_manifest_names_a_pack_by_its_exact_form_alone"
+   ]
+  },
+  {
+   "bug": "the 16 digits of a pack name may be capitals",
+   "file": "crates/s3/src/packs.rs",
+   "result": "caught",
+   "tests": [
+    "a_manifest_names_a_pack_by_its_exact_form_alone"
+   ]
+  },
+  {
+   "bug": "a generation over 32 bits is a pack name",
+   "file": "crates/s3/src/packs.rs",
+   "result": "caught",
+   "tests": [
+    "a_manifest_names_a_pack_by_its_exact_form_alone"
+   ]
+  },
+  {
+   "bug": "a normal build takes the name of a pack",
+   "file": "crates/s3/src/packs.rs",
+   "result": "caught",
+   "tests": [
+    "a_manifest_names_a_pack_by_its_exact_form_alone"
+   ]
+  },
+  {
+   "bug": "the packs of a commit do not go up",
+   "file": "crates/s3/src/writer.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket",
+    "a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files",
+    "a_question_reads_a_pack_with_the_same_requests_in_every_run",
+    "a_reader_whose_pack_is_gone_takes_the_newest_manifest",
+    "packs_go_up_and_come_down_and_files_in_work_do_not",
+    "the_cleanup_takes_an_old_generation_after_the_wait"
+   ]
+  },
+  {
+   "bug": "every file of packs/ goes up",
+   "file": "crates/s3/src/writer.rs",
+   "result": "caught",
+   "tests": [
+    "packs_go_up_and_come_down_and_files_in_work_do_not"
+   ]
+  },
+  {
+   "bug": "the manifest does not say where the end of a pack begins",
+   "file": "crates/s3/src/writer.rs",
+   "result": "caught",
+   "tests": [
+    "a_question_reads_a_pack_with_the_same_requests_in_every_run",
+    "packs_go_up_and_come_down_and_files_in_work_do_not"
+   ]
+  },
+  {
+   "bug": "a pack counts as uploaded when an older generation of its id is",
+   "file": "crates/s3/src/writer.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket",
+    "a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files",
+    "a_reader_whose_pack_is_gone_takes_the_newest_manifest"
+   ]
+  },
+  {
+   "bug": "a pack in a folder is asked for its end as a segment file",
+   "file": "crates/s3/src/sync.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket"
+   ]
+  },
+  {
+   "bug": "a pack in a folder is taken by its size alone",
+   "file": "crates/s3/src/sync.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket"
+   ]
+  },
+  {
+   "bug": "`check_bytes` does not read a pack",
+   "file": "crates/s3/src/packs.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket"
+   ]
+  },
+  {
+   "bug": "the packs of the old state go before the switch",
+   "file": "crates/s3/src/sync.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket"
+   ]
+  },
+  {
+   "bug": "the old packs stay in a folder that caught up",
+   "file": "crates/s3/src/sync.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket"
+   ]
+  },
+  {
+   "bug": "what a stopped pack job left stays in the folder",
+   "file": "crates/s3/src/packs.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket"
+   ]
+  },
+  {
+   "bug": "a download does not make the folder of the packs",
+   "file": "crates/s3/src/sync.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket",
+    "a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files",
+    "packs_go_up_and_come_down_and_files_in_work_do_not",
+    "the_cleanup_takes_an_old_generation_after_the_wait"
+   ]
+  },
+  {
+   "bug": "Tantivy's list of files names the packs",
+   "file": "crates/s3/src/sync.rs",
+   "result": "caught",
+   "tests": [
+    "a_folder_with_packs_follows_the_bucket"
+   ]
+  },
+  {
+   "bug": "the reader does not know the end of a pack",
+   "file": "crates/s3/src/reader.rs",
+   "result": "caught",
+   "tests": [
+    "a_question_reads_a_pack_with_the_same_requests_in_every_run"
+   ]
+  },
+  {
+   "bug": "the open of a pack reads all of it",
+   "file": "crates/s3/src/reader.rs",
+   "result": "caught",
+   "tests": [
+    "a_question_reads_a_pack_with_the_same_requests_in_every_run"
+   ]
+  },
+  {
+   "bug": "a block of the end is kept under the number of another block",
+   "file": "crates/s3/src/reader.rs",
+   "result": "caught",
+   "tests": [
+    "a_question_reads_a_pack_with_the_same_requests_in_every_run"
+   ]
+  },
+  {
+   "bug": "the end of a pack is one part too short",
+   "file": "crates/s3/src/packs.rs",
+   "result": "caught",
+   "tests": [
+    "a_question_reads_a_pack_with_the_same_requests_in_every_run",
+    "the_end_of_a_pack_is_what_its_open_reads"
+   ]
+  },
+  {
+   "bug": "the cleanup never takes a pack",
+   "file": "crates/s3/src/writer.rs",
+   "result": "caught",
+   "tests": [
+    "the_cleanup_takes_an_old_generation_after_the_wait"
+   ]
+  },
+  {
+   "bug": "the cleanup keeps only the packs of the newest manifest",
+   "file": "crates/s3/src/writer.rs",
+   "result": "caught",
+   "tests": [
+    "the_cleanup_takes_an_old_generation_after_the_wait"
+   ]
+  },
+  {
+   "bug": "the packs go up after the manifest that names them",
+   "file": "crates/s3/src/writer.rs",
+   "result": "caught",
+   "tests": [
+    "a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files"
+   ]
+  }
+ ]
+}

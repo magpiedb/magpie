@@ -85,6 +85,75 @@ impl Named {
     }
 }
 
+// ---------- for the crates around this one (gate 9b, crates/s3/docs/agent-pack-bucket.md) ----------
+
+impl crate::CommitPoint {
+    /// The pack files that this commit names, relative to the folder of the span index (`packs/<name>`), next to
+    /// `CommitPoint::files`. Each name has the one form of section 4 (`Named::check`). Empty in every build but the
+    /// test format, which alone has packs.
+    #[doc(hidden)]
+    pub fn pack_files(&self) -> Result<Vec<PathBuf>> {
+        if !crate::testing::NEXT_FORMAT {
+            return Ok(Vec::new());
+        }
+        #[derive(Deserialize)]
+        struct Meta {
+            payload: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Payload {
+            #[serde(default)]
+            packs: Vec<Named>,
+        }
+        let bad = |e: serde_json::Error| wrong(format!("the packs of a commit cannot be read: {e}"));
+        let meta: Meta = serde_json::from_slice(&self.spans_meta).map_err(bad)?;
+        let Some(payload) = meta.payload else { return Ok(Vec::new()) };
+        let payload: Payload = serde_json::from_str(&payload).map_err(bad)?;
+        payload.packs.iter().map(|n| n.check().map(|()| n.path())).collect()
+    }
+}
+
+impl crate::Options {
+    /// For the tests of the server and of the S3 crate, which cannot see the features of this crate: the store packs
+    /// every span older than `after`, looks every `every`, with no quiet time, no least size and small frames.
+    /// The times and sizes are for the whole process. In every build but the test format nothing changes.
+    #[doc(hidden)]
+    pub fn packs_for_a_test(self, after: std::time::Duration, every: std::time::Duration) -> crate::Options {
+        #[cfg(feature = "test-next-format")]
+        {
+            crate::testing::PACK_PERIOD_MS.store(every.as_millis() as u64, Relaxed);
+            for (at, n) in crate::testing::PACK_THREAD.iter().zip([0, 1, 256 << 10, 1]) {
+                at.store(n, Relaxed);
+            }
+            crate::Options { pack_after: Some(after), ..self }
+        }
+        #[cfg(not(feature = "test-next-format"))]
+        {
+            let _ = (after, every);
+            self
+        }
+    }
+}
+
+impl crate::Store {
+    /// For the same tests: one pack job now, of these traces, with small frames (`testing::publish_packs`). Returns
+    /// the packs that the store names after it. An error in every build but the test format.
+    #[doc(hidden)]
+    pub fn pack_for_a_test(&self, traces: &[String]) -> Result<Vec<(u64, u32, String, u64)>> {
+        #[cfg(feature = "test-next-format")]
+        {
+            use crate::pack::write::{Shape, SHAPE};
+            crate::testing::publish_packs(self, traces, Some(Shape { frame: 2 << 10, cut: 6 << 10, page: 1 << 10, level: 3, ..SHAPE }))?;
+            Ok(crate::testing::packs(self))
+        }
+        #[cfg(not(feature = "test-next-format"))]
+        {
+            let _ = traces;
+            Err(wrong("this build makes no packs".to_string()))
+        }
+    }
+}
+
 /// A new file name for a pack: never used twice (memory maps are kept by name).
 #[cfg(feature = "test-next-format")]
 pub(crate) fn file_name(id: u64, generation: u32) -> String {

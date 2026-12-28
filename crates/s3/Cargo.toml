@@ -28,3 +28,5 @@ crc32fast = "1"
 [dev-dependencies]
 # The waits of a small request (src/wire.rs) are tested on a clock that does not wait.
 tokio = { version = "1", features = ["test-util"] }
+# Unpacks every object of a bucket to search it for a text that was purged (src/packs_tests.rs). In Cargo.lock already.
+zstd = "0.14"

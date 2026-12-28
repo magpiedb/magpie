@@ -45,6 +45,11 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 
 - The bucket holds the `.idx` and `.pos` files as the writer made them (packed); the uploader and `restore` copy bytes, as before. The reader unpacks them in the core (`Store::open_on` wraps `S3Dir` in `packed::Packed`): the sizes of the manifest are the lengths on disk, `FileHandle::len` of a packed file is its logical length. The open of a packed file reads its end only (one request; `prefetch_tails` makes them all at once); the first read of block 0 also reads the head.
 
+## Packs (ANU-157, only in the test format)
+
+- Before you change `packs.rs`, the names of a manifest, `sync` or `S3File`: `crates/s3/docs/agent-pack-bucket.md`.
+- `writer::names` is what goes up: the files that a commit names, never what stands in `packs/`.
+
 ## Requests of a cold text search (F220, D755)
 
 - `fast::open_lists` in the core reads the word lists that a search needs in a segment with one read. A new search that opens several names them in one call first, and only those it reads.

@@ -37,8 +37,8 @@ use object_store::ObjectStoreExt;
 use tokio::io::AsyncWriteExt;
 
 use crate::testing::step;
-use crate::writer::{read_note, write_note, Note, LOCK, PARALLEL, RESTORING};
-use crate::{plant, redact, wire, Bucket, FileAt, Manifest, Res};
+use crate::writer::{names, read_note, write_note, Note, LOCK, PARALLEL, RESTORING};
+use crate::{packs, plant, redact, wire, Bucket, FileAt, Manifest, Res};
 
 /// What `sync` does with writes of the folder that the bucket does not have: commits that were not uploaded, records of
 /// the write log, a store that never was in this bucket.
@@ -397,10 +397,10 @@ fn half_written(name: &str) -> bool {
 }
 
 /// Every file of the two index folders that this crate or Tantivy made: segment files (32 hex digits and a dot), and
-/// files that were being written. Names as in a manifest. Never a file that nobody here knows.
+/// files that were being written. In `packs/` also the packs, and what a pack job left there (a file or a folder). Names as in a manifest. Never a file that nobody here knows.
 fn ours(live: &Path) -> Res<Vec<String>> {
     let mut out = Vec::new();
-    for sub in ["", "traces/"] {
+    for sub in ["", "traces/", packs::DIR] {
         let list = match std::fs::read_dir(live.join(sub)) {
             Ok(list) => list,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -410,7 +410,8 @@ fn ours(live: &Path) -> Res<Vec<String>> {
             let e = e?;
             let name = e.file_name().to_string_lossy().into_owned();
             let segment = name.len() > 33 && name.as_bytes()[32] == b'.' && name.as_bytes()[..32].iter().all(u8::is_ascii_hexdigit);
-            if e.file_type()?.is_file() && (segment || half_written(&name)) {
+            let ours = if sub == packs::DIR { packs::is_ours(&name) || half_written(&name) } else { e.file_type()?.is_file() && (segment || half_written(&name)) };
+            if ours {
                 out.push(format!("{sub}{name}"));
             }
         }
@@ -424,7 +425,7 @@ impl Folder<'_> {
         let path = self.live.join(name);
         std::fs::metadata(&path).is_ok_and(|md| md.is_file() && md.len() == at.size)
             && (!name.ends_with(".del") || self.dels.get(name) == Some(&at.key))
-            && internals::file_ok(&path, self.read_all)
+            && if packs::is_name(name) { packs::file_ok(&path, self.read_all) } else { internals::file_ok(&path, self.read_all) }
     }
 
     /// Deletes the files of `ours` that `keep` does not name. Returns how many.
@@ -432,9 +433,11 @@ impl Folder<'_> {
         let mut n = 0;
         for name in ours(&self.live)? {
             if !keep(&name) {
-                match std::fs::remove_file(self.live.join(&name)) {
+                let path = self.live.join(&name);
+                // A pack job works in folders of its own.
+                match if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) } {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                    _ => n += u64::from(!half_written(name.strip_prefix("traces/").unwrap_or(&name))),
+                    _ => n += u64::from(!half_written(name.rsplit('/').next().unwrap_or(&name))),
                 }
             }
         }
@@ -454,6 +457,27 @@ impl Folder<'_> {
             }
         }
         (todo, done)
+    }
+
+    /// Makes the folders that the files of the manifest go to: `traces/`, and `packs/` when it names a pack.
+    fn make_folders(&self) -> Res<()> {
+        std::fs::create_dir_all(self.live.join("traces"))?;
+        if self.has_packs() {
+            std::fs::create_dir_all(self.live.join(packs::DIR))?;
+        }
+        Ok(())
+    }
+
+    fn has_packs(&self) -> bool {
+        self.m.files.keys().any(|n| packs::is_name(n))
+    }
+
+    /// The names of the packs are on the drive, before a `meta.json` names them.
+    fn flush_packs(&self) -> Res<()> {
+        if self.has_packs() {
+            flush_folder(&self.live.join(packs::DIR))?;
+        }
+        Ok(())
     }
 
     /// Both `meta.json` of the manifest, the one of the span index last: a folder with it is whole. With each the list
@@ -620,8 +644,9 @@ pub(crate) fn fill(bucket: &Bucket, dir: &Path, m: &Manifest, opts: &SyncOptions
         step("flush folder");
     }
     drop_log(&folder.live)?;
-    std::fs::create_dir_all(folder.live.join("traces"))?;
+    folder.make_folders()?;
     download(bucket, dir, &folder.live, &todo, opts, str::to_string)?;
+    folder.flush_packs()?;
     step("download files");
     folder.write_metas()?;
     deleted += folder.sweep(|n| m.files.contains_key(n))?;
@@ -659,7 +684,7 @@ fn switch(bucket: &Bucket, dir: &Path, m: &Manifest, note: Note, opts: &SyncOpti
     let (spans_meta, traces_meta) = (read("meta.json")?, read("traces/meta.json").unwrap_or_default());
     let same = spans_meta == m.spans_meta.as_bytes() && traces_meta == m.traces_meta.as_bytes();
     // The names that the old state uses. (A traces index with no `meta.json` uses none: the store does not open.)
-    let old: HashSet<String> = CommitPoint { wal_seq: 0, spans_meta, traces_meta }.files().map(|f| f.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    let old: HashSet<String> = names(&CommitPoint { wal_seq: 0, spans_meta, traces_meta }).map(|n| n.into_iter().collect()).unwrap_or_default();
     let dels = if note.url == bucket.url { note.dels.clone() } else { BTreeMap::new() };
     let folder = Folder { live, m, dels, read_all: opts.check_bytes };
     // What an earlier call left: files half written, and files that neither state names.
@@ -675,12 +700,13 @@ fn switch(bucket: &Bucket, dir: &Path, m: &Manifest, note: Note, opts: &SyncOpti
         return Ok(Synced { deleted_files: deleted, ..done });
     }
     room(dir, done.fetched_bytes, opts.min_free_bytes)?;
-    std::fs::create_dir_all(folder.live.join("traces"))?;
+    folder.make_folders()?;
     let waits = |name: &str| old.contains(name) && folder.live.join(name).exists();
     let waiting: Vec<&String> = todo.iter().map(|t| t.0).filter(|n| waits(n)).collect();
     let place = |name: &str| if waiting.iter().any(|w| *w == name) { format!("{name}{WAITS}") } else { name.to_string() };
     download(bucket, dir, &folder.live, &todo, opts, place)?;
     flush_folder(&folder.live.join("traces"))?;
+    folder.flush_packs()?;
     flush_folder(&folder.live)?;
     step("download files");
     internals::begin_switch(dir)?;
