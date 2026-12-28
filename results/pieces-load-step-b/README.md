@@ -1,7 +1,7 @@
 # The work of a load with pieces, part by part, and three changes (F226, 2026-12-28)
 
-The files `*.txt` are counts of instructions, with no times, on a laptop with other work on it. `run14/` and
-`run15/` are races on the same laptop when it was quiet.
+The files `*.txt` are counts of instructions, with no times, on a laptop with other work on it. `run14/`,
+`run15/` and `run16/` are races on the same laptop when it was quiet.
 
 | File | What it has |
 |---|---|
@@ -11,6 +11,7 @@ The files `*.txt` are counts of instructions, with no times, on a laptop with ot
 | `run15/` | the race of D758, 20:32 to 20:40, as `run14/`: `p0` is 4a95a859 (D757), `p1` is 6dfb6a1e (D758) |
 | `counts-d758.txt` | the parts of a load on five sets, before and after D758 |
 | `answers-d758.txt` | the answers, the segments and the bytes on disk with D758 |
+| `run16/` | the race of D759, 21:24 to 21:32, as `run14/`: `p0` is 6dfb6a1e (D758), `p1` is a51553d2 (D759) |
 | `counts-d759.txt` | the parts of a load on five sets, before and after D759 |
 | `answers-d759.txt` | the answers, the segments and the bytes on disk with D759 |
 | `hostile-d757.txt` | the cutter on 18 hostile and plain texts of 1 MB and 4 MB, before and after D757 |

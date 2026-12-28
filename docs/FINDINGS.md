@@ -13240,10 +13240,42 @@ Billions of instructions of a load with pieces:
 
 On `real-lmcache` a load with pieces now has about as many instructions as one without (148.1 and 149.7).
 
+**The race of D759** (`run16/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.71 (12.71 to 12.94) | 12.84 (12.79 to 12.86) | 1.01 | 1.21 |
+| `small` | 5.83 (5.74 to 5.88) | 5.73 (5.63 to 5.80) | 0.98 | 1.23 |
+| `real-wildchat` | 5.25 (5.08 to 5.38) | 5.13 (5.02 to 5.15) | 0.98 | 1.14 |
+| `real-swe-smith` | 4.63 (4.53 to 4.81) | 4.50 (4.43 to 4.62) | 0.97 | 1.19 |
+| `real-lmcache` | 3.04 (3.02 to 3.06) | 2.66 (2.64 to 2.73) | 0.87 | 1.14 |
+
+Only on `real-lmcache` the ranges do not meet. Its peak memory went from 665 to 595 MB (0.89). With pieces off the loads are equal (0.96 to 1.01).
+
+**OPEN: a small plus with pieces off.** The counts of D759 show 0.3 to 0.8% more instructions there, in the group builders, whose source did not change. The cause is not known. The race shows no loss of time.
+
 **The first form was worse on `small`.** The checksum got each small part of the JSON alone, and the record cost 13.1 billion there, not 9.0. Now the JSON of a span is made in memory first, then it has one checksum and one write.
 
 **The proof.** A rebuild reads its spans back from both files of the spool, and each field is equal. One changed byte of a text fails the commit. A full disk in the middle of a record fails the store. 12 planted bugs each fail a test.
 
 **Two of them passed at first.** No test read back two large writes from one file of the spool, so a wrong place in the file or a lost end of a buffer went unseen. The first gap was in `main` too. The new test has both cases now.
 
-**Limits.** Counts of one laptop, and one round for most sets (three for `real-lmcache`, and for `real-wildchat` before D758). The spool is only in a store with no write log (`Durability::None`): a load with a log has the JSON as before.
+### The three changes together
+
+A load with pieces against a load without, medians of 3 rounds each. "Before" is the engine of `main` at 2e87311e in `run14/`, "now" is a51553d2 in `run16/`:
+
+| Set | Before | Now | The three changes, each race multiplied |
+|---|---|---|---|
+| `heavy` | 1.21 | 1.21 | 1.03 |
+| `small` | 1.25 | 1.23 | 0.97 |
+| `real-wildchat` | 1.34 | 1.14 | 0.82 |
+| `real-swe-smith` | 1.24 | 1.19 | 0.96 |
+| `real-lmcache` | 1.34 | 1.14 | 0.84 |
+
+All five sets are under the line of 1.30 now.
+
+**`heavy` got no faster.** Each of the three races shows 1.01 there, and each time the ranges meet. It has 2.3% fewer instructions than before. Why the time did not follow is not known.
+
+**Limits of the races.** One Mac, 3 rounds for each. Each race is against the commit before it. There is no race of the three changes as one, so the last column is a product of three medians, not a measurement.
+
+**Limits of the counts.** One laptop, and one round for most sets (three for `real-lmcache`, and for `real-wildchat` before D758). The spool is only in a store with no write log (`Durability::None`): a load with a log has the JSON as before.
