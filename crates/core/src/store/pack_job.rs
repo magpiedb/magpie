@@ -31,6 +31,7 @@ use tantivy::{DocAddress, SegmentMeta};
 use super::publish::{step, Ask, Outcome, PackStatus, Published, Ready, Watch, Watched, QUIET, WRONG};
 use super::*;
 use crate::owners::{Owners, Texts, REBUILD_CACHE};
+use crate::pack::format::MAX_PACK_ROWS;
 use crate::pack::util::Fault;
 use crate::pack::write::{Over, Shape, SHAPE};
 use crate::pack::{check, write};
@@ -41,8 +42,13 @@ pub const CLOSE_AT: u64 = 64 << 20;
 pub const MIN_NEW: u64 = 16 << 20;
 /// The job looks at this many candidates at most in one run, the oldest first.
 const MAX_CANDIDATES: usize = 1 << 16;
-/// The memory that the segment of the facts may take before its end.
+/// And at this many of their documents (16 bytes each): some packs full of rows.
+const MAX_DOCUMENTS: usize = 4 * MAX_PACK_ROWS;
+/// The budget that the segment of the facts is made with: Tantivy takes the size of its first tables from it, and
+/// nothing asks it later. The bound is `MAX_FACTS`.
 const SEGMENT_HEAP: usize = 64 << 20;
+/// The pack is closed when the segment of the facts takes this much memory (`SegmentWriter::mem_usage`).
+const MAX_FACTS: usize = 256 << 20;
 
 /// What one job packs.
 #[derive(Clone, Debug)]
@@ -58,12 +64,17 @@ pub struct Plan {
     /// No pack is made with less new text than this, and a pack is closed at `close_at`.
     pub min_new: u64,
     pub close_at: u64,
+    /// The job looks at this many candidates at most, and at this many documents of them: the oldest traces.
+    pub max_traces: usize,
+    pub max_rows: usize,
+    /// A pack is closed when the segment of its facts takes this much memory.
+    pub heap: usize,
 }
 
 impl Plan {
     /// The plan of the product: the spans that started before `cutoff`.
     pub fn before(cutoff: i64) -> Plan {
-        Plan { cutoff, traces: None, shape: SHAPE, quiet: QUIET, min_new: MIN_NEW, close_at: CLOSE_AT }
+        Plan { cutoff, traces: None, shape: SHAPE, quiet: QUIET, min_new: MIN_NEW, close_at: CLOSE_AT, max_traces: MAX_CANDIDATES, max_rows: MAX_DOCUMENTS, heap: MAX_FACTS }
     }
 }
 
@@ -217,6 +228,7 @@ pub(crate) fn run(ctx: &Ctx, plan: &Plan, mut look: Option<Look<'_>>) -> Outcome
     let mut st = ctx.status.lock().unwrap();
     st.traces_over_limit += notes.over;
     st.traces_unread += notes.unread;
+    st.documents_read += notes.read;
     if let Some(e) = notes.error {
         st.last_error = Some(e);
     }
@@ -242,6 +254,8 @@ pub(crate) fn run(ctx: &Ctx, plan: &Plan, mut look: Option<Look<'_>>) -> Outcome
 struct Notes {
     over: u64,
     unread: u64,
+    /// Documents whose texts were read.
+    read: u64,
     error: Option<String>,
 }
 
@@ -317,6 +331,13 @@ fn candidates(ctx: &Ctx, s: &Searcher, plan: &Plan) -> Result<Vec<Candidate>> {
         }
     }
     Ok(out)
+}
+
+/// Flushes a folder: the names in it are on the disk.
+fn flush_folder(folder: &Path) -> Result<()> {
+    crate::dir::to_disk(&fs::File::open(folder)?)?;
+    testing::PACK_FLUSHED.with_borrow_mut(|log| log.iter_mut().for_each(|log| log.push(folder.to_path_buf())));
+    Ok(())
 }
 
 fn fault(e: Fault) -> Error {
@@ -553,7 +574,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
             return Ok(Outcome::Nothing("the candidates are those of the last job, which had too little text for a pack".into(), Published::default()));
         }
         at(11);
-        let ask = Ask { generation: s.generation().generation_id(), traces: cands.iter().map(|c| (c.num, c.id.clone())).collect(), quiet: plan.quiet };
+        let ask = Ask { generation: s.generation().generation_id(), traces: cands.iter().map(|c| (c.num, c.id.clone())).collect(), quiet: plan.quiet, later_reader: testing::PACK_LATER_READER.take() };
         match ctx.ask(|ack| Msg::PackWatch { ask, ack })? {
             Watched::Yes { watch, refused, id } => {
                 let refused: HashSet<u64> = refused.into_iter().collect();
@@ -616,6 +637,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
             let source_facts = facts.of(seg, a.doc_id, &d, false)?;
             // The WHOLE texts (6.2, step 1). A piece with no live owner is an error of this trace: it stays live,
             // and the job goes on with the others (6.2, step 2). Never a shorter row.
+            notes.read += 1;
             let whole = match texts.whole(seg, a.doc_id, d) {
                 Ok(whole) => whole,
                 Err(e) => {
@@ -713,9 +735,9 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
     *ctx.small.lock().unwrap() = None;
     // 3. The file, flushed; then the folder `packs/`, and the folder above it the first time (5.2).
     let made = writer.finish(&path, id, 0).map_err(fault)?;
-    crate::dir::to_disk(&fs::File::open(&folder)?)?;
+    flush_folder(&folder)?;
     if first {
-        crate::dir::to_disk(&fs::File::open(&ctx.dir)?)?;
+        flush_folder(&ctx.dir)?;
     }
     at(1);
     if made.rows as usize != rows.len() {

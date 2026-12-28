@@ -48,12 +48,16 @@ fn a_job_whose_check_fails_publishes_nothing() {
     }
     let plan = PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) };
     let folder = magpiedb::internals::live_folder(&p.dirs[0]).unwrap().join("packs");
+    // No file of a job is left in the folder of the span index either, with no commit between (F2 of the review).
+    let index = || std::fs::read_dir(folder.parent().unwrap()).unwrap().filter(|e| e.as_ref().unwrap().file_type().unwrap().is_file()).count();
+    let index_before = index();
     let files = || std::fs::read_dir(&folder).map_or(0, |d| d.count());
     let mut failed = 0;
     let nothing_changed = |p: &Pair, what: &str, failed: u64, says: &str| {
         let rule = p.same(what);
         assert_eq!((rule.packed, rule.packs), (0, 0), "{what}: something was published");
         assert_eq!(files(), 0, "{what}: a file of the job is left in packs/");
+        assert_eq!(index(), index_before, "{what}: a file of the job is left in the folder of the span index");
         let status = testing::pack_status(p.packed()).unwrap();
         assert_eq!((status.jobs_failed, status.jobs_done), (failed, 0), "{what}");
         assert!(status.last_error.as_ref().is_some_and(|e| e.contains(says)), "{what}: the status shows the error: {:?}", status.last_error);

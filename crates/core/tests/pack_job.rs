@@ -783,6 +783,8 @@ fn a_write_to_another_trace_does_not_cancel_and_is_committed_before_the_swap() {
 /// job packs the others.
 #[test]
 fn a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate() {
+    // (With no `pack_after` a store keeps no times of writes, but for a test.)
+    testing::PACK_WRITE_TIMES.set(Some(Duration::from_secs(3600)));
     let mut p = six("quiet", true);
     p.commit();
     // A write that waits: t1 has a span in no commit.
@@ -801,6 +803,7 @@ fn a_trace_with_a_write_that_waits_or_that_came_lately_is_no_candidate() {
     }
     // A new process saw no write: the trace is a candidate, also with the quiet time of the product.
     p.reopen();
+    testing::PACK_WRITE_TIMES.set(None);
     let made = done(testing::pack_now(p.packed(), &quiet, None).unwrap());
     assert_eq!((made.traces, made.rows), (vec!["t1".to_string()], 9));
     p.same("after the pack of the last trace");

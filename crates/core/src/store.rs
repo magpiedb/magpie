@@ -1524,6 +1524,25 @@ pub mod testing {
         let f = store.front.as_ref().expect("a store with a writer");
         std::array::from_fn(|i| f.pack_swaps[i].load(std::sync::atomic::Ordering::Relaxed))
     }
+    /// Two more counts of the writer for pack jobs: how often its groups of a load were settled (`Bulk::settle`),
+    /// read at the last publish; and the traces whose last write it keeps the time of (`Packer::recent`).
+    #[cfg(feature = "test-next-format")]
+    pub fn pack_writer_counts(store: &super::Store) -> [u64; 2] {
+        let f = store.front.as_ref().expect("a store with a writer");
+        std::array::from_fn(|i| f.pack_swaps[i + 2].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    #[cfg(feature = "test-next-format")]
+    thread_local! {
+        /// A store that this thread opens keeps the time of the last write of each trace for this long, also with no
+        /// `Options::pack_after`: for a test that asks `pack_now` for a quiet time. None: as the product (one hour,
+        /// and only with `pack_after`).
+        pub static PACK_WRITE_TIMES: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+        /// The next job of this thread finds a writer whose reader has a later snapshot than the one it shows.
+        pub static PACK_LATER_READER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// When Some: each folder that a job of this thread flushes. A stop of a test cannot show a flush that is
+        /// missing (`abort` leaves the cache of the system as it is).
+        pub static PACK_FLUSHED: std::cell::RefCell<Option<Vec<std::path::PathBuf>>> = const { std::cell::RefCell::new(None) };
+    }
     /// What the span index of the snapshot still holds of texts: [dead documents, bytes of their stored texts, live
     /// documents that are not packed, bytes of their stored texts, live packed documents]. It reads every stored
     /// document that is not a live packed one: for a count of a test.
@@ -5998,7 +6017,7 @@ struct Front {
     #[cfg(feature = "test-next-format")]
     pack_thread: Mutex<Option<JoinHandle<()>>>,
     #[cfg(feature = "test-next-format")]
-    pack_swaps: Arc<[AtomicU64; 2]>,
+    pack_swaps: Arc<[AtomicU64; 4]>,
     /// The last field: freed after everything above (`Store::stop` has joined the writer thread and the thread of
     /// the sink before).
     _lock: WriterLock,

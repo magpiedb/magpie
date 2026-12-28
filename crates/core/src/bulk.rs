@@ -426,6 +426,9 @@ pub(crate) struct Bulk {
     /// Every delete is a `Before`, also in a store that never made a group: the store can get a ready segment of a
     /// pack job (`add_ready`). Only a format with packs sets it.
     always: bool,
+    /// Calls of `settle` (`testing::pack_writer_counts`).
+    #[cfg(feature = "test-next-format")]
+    pub settled: u64,
 }
 
 /// What a store did with its groups (`testing::bulk_counts`): groups, their segments, documents taken out of a group by a
@@ -434,7 +437,7 @@ pub(crate) type Counts = Arc<[std::sync::atomic::AtomicU64; 6]>;
 
 impl Bulk {
     pub fn new(limits: Option<Limits>, index: &Index, ids: [Field; 2], counts: Counts) -> Bulk {
-        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts, always: false }
+        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts, always: false, #[cfg(feature = "test-next-format")] settled: 0 }
     }
 
     pub fn wrap_always(mut self, on: bool) -> Bulk {
@@ -636,6 +639,10 @@ impl Bulk {
 
     /// Waits until the index writer has every document and every delete that came before this call.
     pub fn settle(&mut self, w: &IndexWriter) -> Result<()> {
+        #[cfg(feature = "test-next-format")]
+        {
+            self.settled += 1;
+        }
         self.flush(w)?;
         self.pump(w, true)
     }

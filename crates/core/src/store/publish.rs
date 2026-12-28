@@ -85,6 +85,8 @@ pub struct PackStatus {
     pub jobs_failed: u64,
     /// Jobs that found nothing, or too little, to pack.
     pub jobs_nothing: u64,
+    /// Documents whose texts the jobs read: more than the rows, when a job read what it did not pack.
+    pub documents_read: u64,
     /// The last error: of a job that failed, or of a trace that could not be read.
     pub last_error: Option<String>,
     /// When the last pack was published (ms since 1970). None: none by this process.
@@ -176,6 +178,8 @@ pub(crate) struct Ask {
     pub traces: Vec<(u64, String)>,
     /// A trace with a write in this time is no candidate (5.1: one hour).
     pub quiet: Duration,
+    /// `testing::PACK_LATER_READER`.
+    pub later_reader: bool,
 }
 
 pub(crate) enum Watched {
@@ -207,7 +211,8 @@ pub(crate) struct Packer {
     /// Emptied of old entries at each ask.
     recent: HashMap<u64, Instant>,
     /// `testing::pack_swaps`: publishes, and commits that a publish made first because a write waited (5.4, step 1).
-    pub swaps: Arc<[AtomicU64; 2]>,
+    /// Then `testing::pack_writer_counts`: `Bulk::settled` at the last publish, and the length of `recent`.
+    pub swaps: Arc<[AtomicU64; 4]>,
 }
 
 /// The time of 5.1: this process saw no write to a candidate for this long.
@@ -224,6 +229,7 @@ impl Writer {
     /// A write or a replace of a span of this trace (`apply`), or a rebuild of one of its hours.
     pub(super) fn pack_touch(&mut self, num: u64, id: &str, what: &str) {
         self.packer.recent.insert(num, Instant::now());
+        self.packer.swaps[3].store(self.packer.recent.len() as u64, Relaxed);
         if let Some(w) = self.watch() {
             let hit = {
                 let set = w.set.lock().unwrap();
@@ -264,6 +270,9 @@ impl Writer {
     pub(super) fn pack_watch(&mut self, ask: Ask) -> Watched {
         if self.watch().is_some() {
             return Watched::Busy;
+        }
+        if ask.later_reader {
+            let _ = self.reader.reload(); // a test: a later snapshot that is not shown
         }
         // The job read the snapshot that the store shows now, and the reader of the writer has no later one: so the
         // snapshot holds every committed document, and what is not committed is in `pending`.
@@ -356,6 +365,7 @@ impl Writer {
         watch.done.store(true, Relaxed);
         self.packer.watch = None;
         self.packer.swaps[0].fetch_add(1, Relaxed);
+        self.packer.swaps[2].store(self.bulk.settled, Relaxed);
         step(9);
         out.pack = Some(named.id);
         out.file = named.file;
