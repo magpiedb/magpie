@@ -230,7 +230,7 @@ The time that a renewal can be late is half of the lease. With a lease of a few 
 | topic | behaviour |
 |---|---|
 | where | Any machine; no `--dir`. Any number of them. It starts only when the bucket has a manifest. |
-| cache | Blocks of `--cache-block-kb` in `--cache-dir`, at most `--cache-mb`. A cache folder works again after a restart, for the same bucket and block size. |
+| cache | Blocks of `--cache-block-kb` in `--cache-dir`, at most `--cache-mb`. A cache folder works again after a restart, for the same bucket and block size. From the next release, a block goes when the newest manifest does not name its file. |
 | freshness | Every `--s3-refresh` it moves to a newer manifest. Its answers are behind the writer by up to the upload interval plus this time. Each answer is from one commit. |
 | cursors | A list goes on from its cursor after a move to a newer manifest. |
 | a deleted file | A query that meets a file the writer deleted loads the newest manifest and runs once more. An export that meets one after its first chunk ends early. |

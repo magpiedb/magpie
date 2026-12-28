@@ -13597,3 +13597,31 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 - A read-only store in another process was not tested.
 
 **Run it.** `PURGE_LEAVES=520 cargo test --release -p magpiedb --test purge_leaves -- --nocapture`. For "before", the same test on main at e40d0230 (100 rounds).
+
+## F229. A read-only server on S3 kept purged files in its cache; now a block lives as long as its name
+
+**Status: REPRODUCED and REPAIRED** (counts; no times). Date: 2026-12-29. "Before" is main at 1a806ef0. A local MinIO on one Linux machine, a store of 60 made-up traces.
+
+**What was wrong.** A read-only server on S3 keeps blocks of bucket files in `--cache-dir`. A block left only when the cache was full (1 GiB by default). After a delete, a purge and the cleanup of the bucket, the bucket was clean, and the cache dir was not.
+
+| Run | Before | Now |
+|---|---|---|
+| Server test `a_reader_lets_go_of_purged_files` | fails 20 of 20 | passes 50 of 50 |
+
+**What the cache held.** 36 to 45 blocks of files that the newest manifest did not name, of both indexes. One `.fast` block of the traces index had the deleted word as plain bytes, in all 20 runs.
+
+**Since 0.1.0.** Read in the code of the tags v0.1.0 to v0.4.0: `reader.rs` deletes a block only when the cache is full. The old servers were not run.
+
+**The change (D764).** A block stays while the newest manifest names its file, or while a running query has the file open. The cache looks at its list at a start and when the server shows a newer manifest.
+
+**Tests.** The server test checks three servers: one that runs all the time, one that starts after the cleanup, and one that answers from a full copy. Seven unit tests in `crates/s3/src/reader.rs`. Eight planted bugs, each found.
+
+**Limits.**
+
+- A stopped server keeps its blocks until its next start. One that cannot reach the bucket keeps them until it can.
+- A long query keeps the blocks of its files until it ends.
+- The files are removed, not overwritten.
+- Two servers with one cache dir are not refused. One can delete blocks of the other, which then fetches them again (read, not run).
+- Not run on Amazon S3.
+
+**Run it.** With MinIO as in CI: `cargo test --release -p magpie-server --test s3 a_reader_lets_go_of_purged_files`.

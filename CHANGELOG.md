@@ -22,6 +22,7 @@ Before you turn it on: update every read-only server of that bucket. 0.4.0 and o
 - **A score with a key over 65,530 bytes is refused.** The key is its ids, name, source, author and eval id, with 3 or 6 bytes between them. Before, the same score written again was stored next to the first. A store that has one still opens.
 - **A writer on S3 keeps its store while its uploads are slow or fail.** From 0.1.0 to 0.4.0 its lease could end then, also with the default 60 s. A second server on the same bucket could take the store with no `--s3-take-over`, and the first one refused writes from then on. Update the writer; no flag changes: [F227](docs/FINDINGS.md).
 - **A purge now removes every file with deleted text before it returns.** Since 0.1.0, `purge_deleted` could return while such files were still in the store folder. They stayed until the next write was committed or a writer opened the store again; `close` did not remove them: [F228](docs/FINDINGS.md).
+- **A read-only server on S3 no longer keeps purged data in its cache.** From 0.1.0 to 0.4.0, blocks of deleted and purged traces stayed in `--cache-dir` until the cache was full. Now they go when the server moves to the newer manifest, or starts. Update every read-only server: [F229](docs/FINDINGS.md).
 
 ## 0.4.0 (2026-12-27)
 
