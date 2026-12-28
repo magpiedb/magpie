@@ -39,6 +39,8 @@ BUGS = [
      "kept.iter().position(|(id, _)| *id == open.named.id)", "kept.iter().position(|(id, _)| *id <= open.named.id)", CORE),
     ("a backup passes over a pack that was made again before its open", B,
      "            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Err(rel)),", "            Err(e) if e.kind() == io::ErrorKind::NotFound && rel.starts_with(crate::packs::DIR) => continue,\n            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Err(rel)),", COPIES),
+    ("an upgrade of a store with no live span expects the id of the next pack to be 0", U,
+     "    let (want, next): (&[Named], u64) = (&source.carried, source.next_pack);", "    let (want, next): (&[Named], u64) = if sums.spans == 0 { (&[], 0) } else { (&source.carried, source.next_pack) };", CORE),
     ("the uploader leaves the packs out of a manifest", W,
      "    Ok(cp.files()?.into_iter().map(", "    Ok(cp.files()?.into_iter().filter(|f| !f.starts_with(\"packs\")).map(", S3),
     ("a folder that follows the bucket deletes the packs of its old state before the switch", Y,

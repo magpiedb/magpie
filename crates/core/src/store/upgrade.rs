@@ -1357,8 +1357,8 @@ fn verify(gen: &Path, source: &Source, sums: &Sums, opts: &Options, progress: &U
     let what = gen.display().to_string();
     // The packs: the new generation names exactly the carried ones, as the source names them (the generation, the
     // file, the length, the checksum, the emptied rows), and the id of the next pack is the source's.
-    // (A new generation with no span has no commit of spans: it names nothing, and its open removes the files.)
-    let (want, next): (&[Named], u64) = if sums.spans == 0 { (&[], 0) } else { (&source.carried, source.next_pack) };
+    // (A source with no live span carries none, and the id of the next pack still goes over: D-pack-int4-3.)
+    let (want, next): (&[Named], u64) = (&source.carried, source.next_pack);
     if new.packs.named() != want || new.next_pack != next || new.unpack {
         return Err(refuse(format!(
             "{what}: the new generation does not name the packs that the upgrade carried: it names {:?} and the next id {}, and {:?} with {} were carried. The store is the source; nothing of it was changed",

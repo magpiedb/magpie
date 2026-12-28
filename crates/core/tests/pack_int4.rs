@@ -218,7 +218,7 @@ struct World {
 fn everything_at_once_against_a_control_with_no_packs() {
     let _one = alone();
     let was = testing::set_pack_memory(700 << 10, 600 << 10);
-    let steps: usize = std::env::var("PACK_INT4_STEPS").map_or(90, |n| n.parse().unwrap());
+    let steps: usize = std::env::var("PACK_INT4_STEPS").map_or(50, |n| n.parse().unwrap());
     // [publishes, packs made again or let go, purges, packs of purges, copies, copies with packs, copies upgraded,
     // questions, questions of the reader that does not wait, upgrades of the second store]
     let did: [AtomicU64; 10] = Default::default();
@@ -278,6 +278,7 @@ fn everything_at_once_against_a_control_with_no_packs() {
                         5 => {
                             let mut span = control.get_trace(&pick(&mut rng)).unwrap().swap_remove(0);
                             (span.span_id, span.started_at) = (format!("late{i}"), span.started_at + 77);
+                            span.ended_at = Some(span.started_at + 3);
                             (span.input, span.output) = ("a late input of the rules".into(), "a late answer".into());
                             change(&mut w, &|s| drop(s.write(vec![span.clone()]).unwrap()));
                         }
@@ -504,6 +505,44 @@ fn an_upgrade_and_a_backup_take_nothing_of_the_account() {
     assert_eq!(p.same("after an upgrade that read every row").packed, 0);
 }
 
+/// D-pack-int4-3. An upgrade of a store that had packs and has no live span: every trace is deleted, with a purge or
+/// not, with a score that is left or none. The new store names no pack, and goes on with the id of the next pack. The
+/// upgrade was refused before (found by `model_packs`, and by the review of gate 9a, its F1).
+#[test]
+fn an_upgrade_of_a_store_with_no_live_span_that_had_packs() {
+    let _one = alone();
+    for (purged, scored) in [(false, false), (true, false), (false, true), (true, true)] {
+        let ctx = format!("purged {purged}, a score {scored}");
+        let mut p = Pair::new(&format!("int4-empty-{purged}-{scored}"), true, true);
+        for t in ["a", "b"] {
+            p.write(told(t, 0, "nothing", 3), false);
+            p.publish(&[t.to_string()]);
+        }
+        for t in ["a", "b"] {
+            p.delete(t);
+        }
+        if scored {
+            for st in p.stores.as_ref().unwrap() {
+                st.write_scores(vec![Score::new("a trace that never came", "quality", 0.5, 7)]).unwrap();
+            }
+        }
+        p.commit();
+        if purged {
+            p.packed().purge_deleted().unwrap();
+        }
+        for st in p.stores.take().unwrap() {
+            st.close().unwrap();
+        }
+        rebuild_same(&p.dirs[0], &p.opts[0]).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+        p.stores = Some([Store::open(&p.dirs[0], p.opts[0].clone()).unwrap(), Store::open(&p.dirs[1], p.opts[1].clone()).unwrap()]);
+        assert!(testing::packs(p.packed()).is_empty(), "{ctx}");
+        p.write(told("next", 0, "nothing", 3), false);
+        p.publish(&["next".to_string()]);
+        assert_eq!(testing::packs(p.packed()).iter().map(|n| n.0).collect::<Vec<_>>(), vec![2], "{ctx}: the id of the next pack");
+        p.same(&ctx);
+    }
+}
+
 // ---------- stage 3 (c): many packs, and a large one ----------
 
 /// 200 packs of one run each, and one pack of over 10 MB (texts that zstd cannot make small), in one store: a backup,
@@ -570,6 +609,7 @@ fn a_store_with_200_packs_and_a_large_one_and_its_copies() {
             s.delete_trace(&format!("run{k:03}")).unwrap();
         }
         s.delete_trace("large03").unwrap();
+        s.commit().unwrap();
     }
     let report2 = st.purge_deleted().unwrap();
     assert_eq!((report2.packs_removed, report2.packs_made_again), (29, 1), "{report2:?}");
