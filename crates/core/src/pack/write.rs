@@ -5,7 +5,9 @@
 //! file: the frames (each one zstd frame with the start text as its dictionary), list 1 (words), lists 2 to 8 (keys
 //! of common words that follow each other, with the exact rows of the common keys: layout C), the popular blocks,
 //! the tables and the footer. A list is made from sorted files on the disk, so no pass holds more than one run, one
-//! page and `Shape::chunk` bytes of list entries.
+//! page and `Shape::chunk` bytes of list entries; of a longer list also the different keys of one run (`Once`), and
+//! the common keys of the lists before it. Both have a bound (`Shape::room`): over it a key is not marked as common,
+//! or the lists end. What that is in bytes, counted: `docs/pack-join-fixes.md`.
 //!
 //! What is free in the format is chosen here as the trial chose it (`pack-trial/src/write.rs`, `runs.rs`): the
 //! size numbers of that trial stand on these choices. `docs/agent-pack-write.md` says where they differ.

@@ -403,7 +403,19 @@ fn good() -> (Dir, Vec<Row>, File) {
 /// name back when they differ: one side takes the form and the other refuses it, a panic, an error that is not `Wrong`,
 /// or a check before a publish that passes a file that the reader refuses.
 fn sides(d: &Dir, name: &str, b: Vec<u8>, src: Option<&[Row]>) -> Option<String> {
+    sides_of(d, name, b, src, None)
+}
+/// `refused`: the file must be refused by both (Some(true)) or taken by both (Some(false)). The two have ONE function for
+/// each rule of form since the fixes, so they agree also when that function is wrong: "they say the same" is not enough
+/// for a file by hand. (A planted bug showed it: a sum of runs that wraps again was taken by both.)
+fn sides_of(d: &Dir, name: &str, b: Vec<u8>, src: Option<&[Row]>, refused: Option<bool>) -> Option<String> {
     let v = verdicts(d, &b);
+    if let Some(no) = refused {
+        if v.iter().any(|x| x.is_err() != no) {
+            println!("{name}\n    reader: {:?}\n    check_named: {:?}", v[0], v[1]);
+            return Some(format!("{name}: must be {} by both", if no { "refused" } else { "taken" }));
+        }
+    }
     let full = src.map(|s| full_check(d, s).map(|_| ()).map_err(|e| e.to_string()));
     println!("{name}\n    reader: {:?}\n    check_named: {:?}\n    check with the source: {full:?}", v[0], v[1]);
     let differ = v[0].is_ok() != v[1].is_ok() || v.iter().any(|x| x.as_ref().is_err_and(|m| m == "PANIC" || m.starts_with("ODD"))) || full.is_some_and(|x| x.is_ok() && v[0].is_err());
@@ -418,7 +430,8 @@ fn numbers(s: &[u8]) -> Vec<u64> { let (mut s, mut o) = (s, vec![]); while !s.is
 #[test]
 fn c1_runs_that_go_back_by_a_step_near_2_64() {
     let (d, src, f) = good();
-    assert!(sides(&d, "nothing changed", f.bytes(None), Some(&src)).is_none());
+    assert!(sides_of(&d, "nothing changed", f.bytes(None), Some(&src), Some(false)).is_none());
+    let wrong = |d: &Dir, name: &str, b: Vec<u8>, src: Option<&[Row]>| sides_of(d, name, b, src, Some(true));
     let mut bad = vec![];
     // A key of the list with two runs or more whose first two ENDS say "all rows": its first two runs change places.
     let back = |pages: &mut Vec<Pg>, words: bool, common_only: bool| -> bool {
@@ -445,13 +458,13 @@ fn c1_runs_that_go_back_by_a_step_near_2_64() {
     };
     let mut g = f.clone();
     assert!(back(&mut g.lists[0], true, false));
-    bad.extend(sides(&d, "a word names its two runs in the wrong order (a step near 2^64)", g.bytes(None), Some(&src)));
+    bad.extend(wrong(&d, "a word names its two runs in the wrong order (a step near 2^64)", g.bytes(None), Some(&src)));
     let mut g = f.clone();
     assert!(back(&mut g.lists[1], false, true));
-    bad.extend(sides(&d, "a common key of list 2 names its two runs in the wrong order", g.bytes(None), Some(&src)));
+    bad.extend(wrong(&d, "a common key of list 2 names its two runs in the wrong order", g.bytes(None), Some(&src)));
     let mut g = f.clone();
     assert!((1..g.lists.len()).any(|l| back(&mut g.lists[l], false, false)));
-    bad.extend(sides(&d, "a longer key names its two runs in the wrong order", g.bytes(None), Some(&src)));
+    bad.extend(wrong(&d, "a longer key names its two runs in the wrong order", g.bytes(None), Some(&src)));
     // A popular block: the block of the good file with two runs, the second one a step near 2^64 before the first.
     let mut g = f.clone();
     let b = g.blocks.clone().unwrap();
@@ -465,7 +478,7 @@ fn c1_runs_that_go_back_by_a_step_near_2_64() {
     for x in [2, s0.len() as u64, 2, 0] { vput(&mut one, x) }
     one.extend(&s0); one.extend([0, 0]);
     g.blocks = Some(one);
-    bad.extend(sides(&d, "a popular block names its two runs in the wrong order", g.bytes(None), None));
+    bad.extend(wrong(&d, "a popular block names its two runs in the wrong order", g.bytes(None), None));
     // The two numbers of a longer key, x and y: after a key with x and y over 0, a step of 2^64 - 1. A sum of 64 bits
     // reads it as one less. In a release the order of the keys refuses that; a debug build stopped at the sum.
     for (name, step) in [("x", [u64::MAX, 0]), ("y", [0, u64::MAX])] {
@@ -487,7 +500,7 @@ fn c1_runs_that_go_back_by_a_step_near_2_64() {
             }
         }
         assert!(done);
-        bad.extend(sides(&d, &format!("a longer key whose {name} takes a step of 2^64 - 1"), g.bytes(None), None));
+        bad.extend(wrong(&d, &format!("a longer key whose {name} takes a step of 2^64 - 1"), g.bytes(None), None));
     }
     println!("differ: {bad:#?}");
     assert!(bad.is_empty(), "{} files on which the sides differ: {bad:#?}", bad.len());
@@ -540,6 +553,57 @@ fn c3_a_key_that_is_in_no_run() {
     }
     println!("differ: {bad:#?}");
     assert!(bad.is_empty(), "{} files on which the sides differ: {bad:#?}", bad.len());
+}
+
+/// A key of list 3 whose two parts do not follow each other (3.7: x is the first two words, y the last two, so the
+/// second word of x is the first of y). Both sides must refuse it. The key is not common and in one run, so no other
+/// rule of form can refuse the file. A planted bug showed that no file by hand had this rule alone: before the fixes
+/// only a DIFFERENCE of the two sides showed it, and now they have one function for it.
+#[test]
+fn c5_a_key_whose_two_parts_do_not_follow_each_other() {
+    // One sentence in every trace and one word of its own: a list 3 with fewer keys than list 2, so it is kept.
+    let d = Dir::new();
+    let traces: Vec<Vec<Row>> = (0..6).map(|t| vec![Row { i: format!("the red fox runs to an old barn and sleeps in its hay for one night t{t}"), o: "ok".into(), at: t }]).collect();
+    let (src, _) = write(&d, &traces, Shape { frame: 100, page: 80, every: 2, depth: 4, level: 1, ..SHAPE }).unwrap();
+    let f = File::open(&std::fs::read(d.f()).unwrap());
+    assert!(f.lists.len() == 4, "lists 1 to 4");
+    // The keys of a longer list, with "common".
+    let keys = |pages: &[Pg]| -> Vec<((u64, u64), bool)> {
+        let mut out = vec![];
+        for p in pages {
+            let (mut names, mut key) = (p.names.as_slice(), (0u64, 0u64));
+            while !names.is_empty() {
+                let (dx, dy) = (vget(&mut names).unwrap(), vget(&mut names).unwrap());
+                key = (key.0 + dx, if dx == 0 { key.1 + dy } else { dy });
+                out.push((key, vget(&mut names).unwrap() & 1 == 1));
+            }
+        }
+        out
+    };
+    // The two parts of each common key of list 2, and the last key of list 3.
+    let parts: Vec<(u64, u64)> = keys(&f.lists[1]).into_iter().filter(|k| k.1).map(|k| k.0).collect();
+    let last = keys(&f.lists[2]).last().expect("list 3 has a key").0;
+    let n = parts.len() as u64;
+    let mut made = 0;
+    for follows in [true, false] {
+        // The first key after the last one of the list whose parts follow each other, or do not; no text has either.
+        let Some((x, y)) = (last.0..n).flat_map(|x| (if x == last.0 { last.1 + 1 } else { 0 }..n).map(move |y| (x, y))).find(|(x, y)| (parts[*x as usize].1 == parts[*y as usize].0) == follows) else { continue };
+        let mut g = f.clone();
+        let p = g.lists[2].last_mut().unwrap();
+        for v in [x - last.0, if x == last.0 { y - last.1 } else { y }, 2] { vput(&mut p.names, v) }
+        vput(&mut p.s[0], 0); // in run 0, and not common: RUNS alone
+        let b = g.bytes(None);
+        let v = verdicts(&d, &b);
+        println!("a key of list 3 at the end, its parts follow each other: {follows}\n    reader: {:?}\n    check_named: {:?}", v[0], v[1]);
+        // With parts that follow each other the form is right (the key is wrong in fact only: no text has it).
+        assert!(v.iter().all(|s| s.is_ok() == follows), "{v:?}");
+        if !follows { assert!(v.iter().all(|s| s.as_ref().is_err_and(|m| m.contains("do not follow each other"))), "{v:?}") }
+        assert!(matches!(full_check(&d, &src), Err(Fault::Differs(_)) | Err(Fault::Wrong(_))));
+        made += !follows as u32;
+    }
+    // The key whose parts follow each other is a control and is there only when the list has room after its last key.
+    assert_eq!(made, 1, "the file has no place for the key");
+    assert!(verdicts(&d, &f.bytes(None)).iter().all(|v| v.is_ok()), "the file with no change");
 }
 
 /// A popular block in no run: both sides take it (3.9 does not say; a block with no row costs nothing and says nothing).

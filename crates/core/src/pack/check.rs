@@ -14,7 +14,14 @@
 //! Step 6 of the design (the documents of the new segment) needs a store: it is not here.
 //!
 //! It also tests every rule of form that section 3 gives to a reader, so a file that passes is one that no reader
-//! refuses. It shares the numbers of `format.rs` with the writer, and nothing else: no line of `write.rs` is used.
+//! refuses. Every such rule is read by a function of `format.rs` that the reader calls too (`opened`, `unpack`,
+//! `Names`, `next_run`, `decode`, `key_parts`, `popular`, `parse`): the two had code of their own before, and said
+//! different things of three kinds of file (`docs/pack-join-fixes.md`). No line of `write.rs` or `read.rs` is used.
+//! One reading is still the check's own: the rows of a common longer key, run by run (`common_rows`).
+//!
+//! Memory: the check holds the common keys of the file, the entries of one run (or 4 MiB of them), one frame and the
+//! keys of one run. A file with more common keys or more keys in a run than the room of `format.rs` is refused with
+//! `Fault::Limit`; the writer of this build makes no such file.
 //!
 //! Step 3 holds little memory. For each (list, key, row) it adds up a hash of 128 bits, once from the lists and
 //! once from the texts, run by run. The rows of a longer key are told from the rows of its two parts, so the
@@ -259,9 +266,13 @@ impl Buckets {
                 files[starts.partition_point(|s| *s as u64 <= run) - 1].1.write_all(&one)?;
             }
             drop(r);
-            std::fs::remove_file(&self.files[b].0)?;
+            // The file that was split is closed before it is removed.
+            let old: Vec<(PathBuf, BufWriter<File>)> = self.files.splice(b..b + 1, files).collect();
             self.starts.splice(b..b + 1, starts);
-            self.files.splice(b..b + 1, files);
+            for (path, file) in old {
+                drop(file);
+                std::fs::remove_file(&path)?;
+            }
         }
     }
 }
