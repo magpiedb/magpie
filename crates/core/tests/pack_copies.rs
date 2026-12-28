@@ -242,6 +242,52 @@ fn a_purge_between_the_read_and_the_open_of_a_backup() {
     }
 }
 
+/// The same moment with a ROUND of packs made again in the place of the purge. A round changes `meta.json` of the
+/// span index and the pack file alone: every segment file of the commit that the backup read is still there, and
+/// only the pack file is gone at its open. The backup must read `meta.json` again for it too.
+#[test]
+fn a_pack_made_again_between_the_read_and_the_open_of_a_backup() {
+    let _one = alone();
+    for pieces in [true, false] {
+        let mut p = Pair::new(&format!("backup-round-{pieces}"), pieces, true);
+        traffic(&mut p, &mut Rng(43), "a", 8);
+        let live = p.model.traces();
+        p.publish(&live);
+        p.delete(&live[1]);
+        p.commit();
+        let old = testing::packs(p.packed());
+        let segments = |dir: &Path| -> Vec<String> { names(dir).into_iter().filter(|n| n.len() > 33 && n.as_bytes()[32] == b'.').collect() };
+        let segments_before = segments(&p.dirs[0]);
+        let to = p._dir.join("copy");
+        let ran = Arc::new(AtomicU64::new(0));
+        // (The hook is `'static`, and the store lives until the end of the test: the backup below is over long before.)
+        let st: &'static Store = unsafe { &*(p.packed() as *const Store) };
+        let flag = ran.clone();
+        testing::BACKUP_READ.with_borrow_mut(|b| {
+            *b = Some(Box::new(move || {
+                let again = testing::pack_again(st, PackWhich::EveryDead, Some(small_shape())).unwrap();
+                assert_eq!(again.again, vec![(0, 1)], "{again:?}");
+                flag.store(1, Relaxed);
+            }))
+        });
+        let report = magpiedb::backup(&p.dirs[0], &to).unwrap_or_else(|e| panic!("pieces {pieces}: the backup failed: {e}"));
+        assert_eq!(ran.load(Relaxed), 1, "the round ran inside the backup");
+        // The test needs this: no segment file went, so the pack file is the first one that is gone.
+        assert!(segments_before.iter().all(|f| p.dirs[0].join(f).exists()), "pieces {pieces}: a segment file of the commit went with the round");
+        assert!(!p.dirs[0].join("packs").join(&old[0].2).exists(), "the round removed the file of generation 0");
+        let new = testing::packs(p.packed());
+        assert_eq!(names(&to.join("packs")), vec![new[0].2.clone()], "pieces {pieces}: the copy has the file of generation 1");
+        assert_eq!(report.spans, p.packed().span_count());
+        let copy = Store::open(&to, p.opts[0].clone()).unwrap_or_else(|e| panic!("pieces {pieces}: the copy does not open: {e}"));
+        testing::pack_rule(&copy).unwrap();
+        assert_eq!(testing::packs(&copy), new);
+        same_reads(&format!("pieces {pieces}, the copy"), &reads(&copy, &p.model), &reads(p.control(), &p.model));
+        as_written(&format!("pieces {pieces}, the copy"), &copy, &p.model);
+        drop(copy);
+        p.same("after the backup");
+    }
+}
+
 #[test]
 fn an_upgrade_in_place_carries_the_packs() {
     let _one = alone();

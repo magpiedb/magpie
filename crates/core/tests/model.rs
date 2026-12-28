@@ -4923,12 +4923,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 assert!(matches!(ro.purge_deleted(), Err(Error::ReadOnly)));
                 assert!(matches!(ro.commit(), Err(Error::ReadOnly)));
                 ro.close().unwrap();
-                // (Not with packs: a commit point does not name the pack files yet, gate 9 of ANU-157.)
-                if cfg.packs {
-                    continue;
-                }
                 // What an uploader gets (docs/S3.md): the current commit point, its files copied in the hook (a
-                // merge may delete them right after), opens on two folders as exactly this commit.
+                // merge may delete them right after), opens on two folders as exactly this commit. With packs: the
+                // point names each pack file (gate 9a of ANU-157), and the copy reads every packed text.
                 let up = TempDir::new("point");
                 let (to, src) = (up.0.clone(), testing::live(&dir.0));
                 let copied = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
