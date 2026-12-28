@@ -8,3 +8,7 @@ Branch `claude/pack-fixes-9a`, from `claude/pack-gate9a` at `e71d4641`. The revi
 ## 1. MUST FIX: a store with packs and no live span
 
 In work: repaired, the counts come at the end.
+
+## 2. SHOULD: three copies of one span id
+
+In work: repaired, the counts come at the end.

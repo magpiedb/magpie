@@ -36,6 +36,7 @@ use super::{commit_seq, commit_seq_as, live_files, payload_packs, payload_seq_as
 use crate::packs::{self, Named};
 use crate::dir::IndexDir;
 use crate::export::{Entry, Export, Rows};
+use crate::one_span::OneSpan;
 use crate::ordered::{ordered, Out};
 use crate::packed::{Cache as PackedCache, Packed};
 use crate::query::{time_range, NumSet};
@@ -458,6 +459,15 @@ struct Source {
     previews: bool,
 }
 
+/// What the summary of a trace keeps of one of its two texts (`Source::summary_texts`).
+struct Kept {
+    /// The span that gave the text.
+    span_id: String,
+    text: Box<str>,
+    /// More than one live copy has that span id: the id does not say which copy gave the text.
+    copies: bool,
+}
+
 /// Which packs of a source an upgrade carries as files (docs/pack-design.md section 10), and "a live document
 /// names another one". A pack is carried when a live document names it and this build keeps its format.
 ///
@@ -541,10 +551,10 @@ impl Source {
         Ok(new)
     }
 
-    /// What the summary of a trace keeps of its input and of its output, and the span that gave each: (span id,
-    /// text). For the kept texts of a carried span (`part`). None: the source has no summary to trust for it (it
-    /// stopped between its two commits, or the trace has none).
-    fn summary_texts(&self, trace_id: &str) -> Result<Option<[Option<(String, Box<str>)>; 2]>> {
+    /// What the summary of a trace keeps of its input and of its output, and the span that gave each. For the kept
+    /// texts of a carried span (`part`). None: the source has no summary to trust for it (it stopped between its two
+    /// commits, or the trace has none).
+    fn summary_texts(&self, trace_id: &str) -> Result<Option<[Option<Kept>; 2]>> {
         if self.apart.is_some() {
             return Ok(None);
         }
@@ -553,7 +563,7 @@ impl Source {
         let Some(addr) = self.traces.search(&q, &DocSetCollector)?.into_iter().min() else { return Ok(None) };
         let d: TantivyDocument = self.traces.doc(addr)?;
         let mut root: Option<String> = None;
-        let mut out = [None, None];
+        let mut out: [Option<Kept>; 2] = [None, None];
         for (which, out) in out.iter_mut().enumerate() {
             let Some(text) = d.get_first(fs.tr_texts[which]).and_then(|v| v.as_str()) else { continue };
             let from = match d.get_first(fs.tr_from[which]).and_then(|v| v.as_str()) {
@@ -567,7 +577,8 @@ impl Source {
                     root.clone().unwrap_or_default()
                 }
             };
-            *out = Some((from, text.into()));
+            let copies = self.spans.search(&OneSpan::new([fs.trace_id, fs.span_id], trace_id, &from), &DocSetCollector)?.len() > 1;
+            *out = Some(Kept { span_id: from, text: text.into(), copies });
         }
         Ok(Some(out))
     }
@@ -732,7 +743,7 @@ impl Source {
         let (mut spans, mut scores) = (Vec::new(), Vec::new());
         // For the carried spans of this part: the kept texts of the summary of each trace, and the frames of the
         // previews that only a pack can give.
-        let mut summaries: std::collections::HashMap<String, Option<[Option<(String, Box<str>)>; 2]>> = std::collections::HashMap::new();
+        let mut summaries: std::collections::HashMap<String, Option<[Option<Kept>; 2]>> = std::collections::HashMap::new();
         let mut frames = packs::Frames::new(packs::CALL_FRAMES);
         for (entry, line) in rows {
             match entry {
@@ -749,17 +760,21 @@ impl Source {
                         if !summaries.contains_key(&span.trace_id) {
                             summaries.insert(span.trace_id.clone(), self.summary_texts(&span.trace_id)?);
                         }
-                        carried.kept = match &summaries[&span.trace_id] {
+                        // A preview of a span id with several live copies: the input can be of one copy and the output
+                        // of another, and copies with the same facts are chosen by the PAIR of their texts. So each
+                        // carried copy of that id needs its own two texts.
+                        let of = summaries[&span.trace_id].as_ref().filter(|of| !of.iter().flatten().any(|k| k.copies && k.span_id == span.span_id));
+                        carried.kept = match of {
                             // The summary of the source names the span of each preview and has its text. A span
                             // that gave none keeps none: the new summary takes the same span, by the same rule.
                             Some(of) => {
                                 let kept: [Box<str>; 2] = std::array::from_fn(|i| match &of[i] {
-                                    Some((id, text)) if carried.has[i] && *id == span.span_id => text.clone(),
+                                    Some(k) if carried.has[i] && k.span_id == span.span_id => k.text.clone(),
                                     _ => "".into(),
                                 });
                                 kept.iter().any(|t| !t.is_empty()).then_some(kept)
                             }
-                            // No summary to trust: the first characters of the row, from its pack.
+                            // No summary to trust, or several copies: the first characters of the row, from its pack.
                             None => {
                                 testing::UPGRADE_PACKS[4].fetch_add(1, Relaxed);
                                 Some(self.packs.texts(carried.pack, carried.row, Some(crate::trace::KEPT_PREVIEW_CHARS), &mut frames)?.map(String::into_boxed_str))

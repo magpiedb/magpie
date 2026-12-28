@@ -189,3 +189,58 @@ fn a_store_with_packs_that_stopped_between_two_commits_with_no_live_span_upgrade
     }
     assert!(bad.is_empty(), "{} refused upgrades: {bad:#?}", bad.len());
 }
+
+// ------------------------------------------------------------------------------- 2. several copies of one span id
+
+fn one(trace: &str, id: &str, [at, end]: [i64; 2], input: &str, output: &str) -> Span {
+    let mut s = Span::new(trace, id, "tool_call", at);
+    (s.ended_at, s.parent_span_id) = (Some(end), Some("p".into()));
+    (s.input, s.output) = (input.into(), output.into());
+    s
+}
+
+/// Three copies of one span id: the kept input is of the first copy, and the kept output is of a tie of two copies
+/// with the same facts. The kept texts of a carried copy must be a pair that one copy has. Every choice of the
+/// copies that are packed; each upgraded store reads as the control, with the previews.
+#[test]
+fn an_upgrade_with_three_copies_of_one_span_id() {
+    let _one = alone();
+    let (mut bad, mut read) = (Vec::new(), Vec::new());
+    for packed in 0..=3 {
+        for swap in [false, true] {
+            let ctx = format!("the first {packed} copies are packed, the texts of the tie are changed round {swap}");
+            let mut p = Pair::new("three", false, false);
+            let (a, b) = (("aa made up", "the answer of copy a"), ("bb made up", "the answer of copy b"));
+            let (second, third) = if swap { (b, a) } else { (a, b) };
+            let copies = [
+                one("t", "y", [100, 101], "zz the first copy", ""),
+                one("t", "y", [200, 300], second.0, second.1),
+                one("t", "y", [200, 300], third.0, third.1),
+            ];
+            // A trace next to it with one copy of each id: its kept texts still come from the summary, not a row.
+            p.write(vec![one("u", "y", [100, 200], "one copy", "its answer")], false);
+            for (i, c) in copies.into_iter().enumerate() {
+                if i == packed {
+                    p.publish(&if packed == 0 { vec!["u".to_string()] } else { vec!["t".to_string(), "u".to_string()] });
+                }
+                p.write(vec![c], false);
+            }
+            if packed == 3 {
+                p.publish(&["t".to_string(), "u".to_string()]);
+            }
+            p.commit();
+            p.same(&format!("{ctx}, before"));
+            if let Err(e) = closed(&mut p, |dir, opts| rebuild_same(dir, opts)) {
+                bad.push(format!("{ctx}: {e}"));
+                continue;
+            }
+            let rows = testing::UPGRADE_PACKS[4].load(Relaxed);
+            if rows != packed as u64 {
+                read.push(format!("{ctx}: {rows}"));
+            }
+            p.same(&format!("{ctx}, after"));
+        }
+    }
+    assert!(bad.is_empty(), "{} refused upgrades: {bad:#?}", bad.len());
+    assert!(read.is_empty(), "only the copies of an id with several copies are read from their rows: {read:#?}");
+}

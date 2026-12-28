@@ -95,9 +95,16 @@ a span that it writes, and a carried span comes with no text.
 - **The check.** With texts from the summaries, `verify` compares the two kept texts of every trace of the new
   generation with the source. Another text refuses the upgrade.
 
-**Why the span id is enough.** A copy of that id with another start gets the text too, and is not chosen: the
-rule takes the same copy as in the source. Copies with one start are chosen by their texts, and the least text is
-the one that the summary kept.
+**Where the span id is enough.** With one live copy of a span id, the id names the copy that gave the text. So no
+row is read.
+
+**Where it is not: several live copies of one id** (made with `write`). The kept input can be of one copy and the
+kept output of another. Copies with the same facts are chosen by the PAIR of their texts. So a text of another copy
+in the pair changes the choice, and `verify` refuses the upgrade.
+
+- **What the upgrade does:** when a preview is of a span id with more than one live copy, each carried copy of that id
+  gets the first characters of its own row, read from the pack.
+- **The cost:** one look in the span index for each preview of a trace with carried spans, and those rows. Not timed.
 
 ## A pack that is not carried
 
@@ -251,8 +258,8 @@ packed span. The upgrade applies it in the new folder.
 **The races, one run:** 45 copies of 3 stores, 21 different states. 31 copies had packed spans, 18 a pack of a
 later generation. The stores made 30 publishes and 12 purges; rounds and purges made or let go 17 packs.
 
-**No text is read:** `an_upgrade_in_place_carries_the_packs` and the stop test ask for 0 frames unpacked and 0
-previews from a row. The source between its two commits reads rows, and its test asks for more than 0.
+**No text is read:** the stop test asks for 0 frames unpacked. `an_upgrade_in_place_carries_the_packs` lets the
+upgrade read the copies of a span id that has several, and no other row. The source between its two commits reads rows, and its test asks for more than 0.
 
 ### Test counts, in each mode
 
