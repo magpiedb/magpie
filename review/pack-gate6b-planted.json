@@ -1,0 +1,137 @@
+{
+ "commit": "e8987153cac1a22ed3280d66252916182a0d745e",
+ "bugs": [
+  {
+   "bug": 1,
+   "name": "a condition on facts is asked of the first segment only",
+   "file": "crates/core/src/packs/ask.rs",
+   "builder": [
+    "every_caller_gives_the_answer_of_the_control",
+    "readers_count_the_same_while_spans_move_into_packs",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
+    "the_shared_query_examples_have_the_answers_of_the_control"
+   ],
+   "review": [
+    "a_store_with_packs_answers_as_the_control_after_any_step",
+    "packs_with_no_text_and_packs_with_no_live_row"
+   ]
+  },
+  {
+   "bug": 2,
+   "name": "the start of a row can come from a row of another pack",
+   "file": "crates/core/src/packs/ask.rs",
+   "builder": [
+    "every_caller_gives_the_answer_of_the_control",
+    "the_count_is_the_same_in_every_order_of_the_packs_and_with_1_to_8_threads"
+   ],
+   "review": [
+    "a_store_with_packs_answers_as_the_control_after_any_step"
+   ]
+  },
+  {
+   "bug": 3,
+   "name": "a seek of the live part can stop on a packed document",
+   "file": "crates/core/src/packs.rs",
+   "builder": [],
+   "review": []
+  },
+  {
+   "bug": 4,
+   "name": "the live part can begin on a packed document",
+   "file": "crates/core/src/packs.rs",
+   "builder": [
+    "a_delete_with_not_around_a_text",
+    "a_rebuild_of_an_hour_leaves_its_packed_spans",
+    "every_caller_gives_the_answer_of_the_control"
+   ],
+   "review": [
+    "a_store_with_packs_answers_as_the_control_after_any_step",
+    "a_text_at_an_edge_and_the_largest_text",
+    "one_trace_in_many_packs",
+    "packs_with_no_text_and_packs_with_no_live_row"
+   ]
+  },
+  {
+   "bug": 5,
+   "name": "of several packs that fail, the error is the one of the last",
+   "file": "crates/core/src/packs/ask.rs",
+   "builder": [],
+   "review": [
+    "a_store_goes_on_after_a_delete_that_a_damaged_pack_stopped"
+   ]
+  },
+  {
+   "bug": 6,
+   "name": "a refusal inside a condition on facts comes back as a damaged pack",
+   "file": "crates/core/src/packs/ask.rs",
+   "builder": [],
+   "review": []
+  },
+  {
+   "bug": 7,
+   "name": "two live documents that name one row are no error of a search",
+   "file": "crates/core/src/packs/ask.rs",
+   "builder": [],
+   "review": []
+  },
+  {
+   "bug": 8,
+   "name": "no limit on the threads of a search",
+   "file": "crates/core/src/packs/ask.rs",
+   "builder": [],
+   "review": []
+  },
+  {
+   "bug": 9,
+   "name": "the first door of a delete by a filter asks no pack",
+   "file": "crates/core/src/store/delete.rs",
+   "builder": [],
+   "review": [
+    "a_store_goes_on_after_a_delete_that_a_damaged_pack_stopped"
+   ]
+  },
+  {
+   "bug": 10,
+   "name": "the index part of the steps asks no pack",
+   "file": "crates/core/src/steps.rs",
+   "builder": [
+    "every_caller_gives_the_answer_of_the_control",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
+    "the_shared_query_examples_have_the_answers_of_the_control"
+   ],
+   "review": [
+    "a_store_with_packs_answers_as_the_control_after_any_step",
+    "one_trace_in_many_packs",
+    "packs_with_no_text_and_packs_with_no_live_row"
+   ]
+  },
+  {
+   "bug": 11,
+   "name": "the cost of a contract is of the live spans only",
+   "file": "crates/core/src/contracts.rs",
+   "builder": [],
+   "review": [
+    "a_store_with_packs_answers_as_the_control_after_any_step",
+    "packs_with_no_text_and_packs_with_no_live_row"
+   ]
+  },
+  {
+   "bug": 12,
+   "name": "a kept state forgets the first position that needs the very next word",
+   "file": "crates/core/src/pack/search.rs",
+   "builder": [
+    "control::larger_packs_of_the_shape_of_the_writer",
+    "control::the_engine_and_the_packs_give_one_count",
+    "every_caller_gives_the_answer_of_the_control",
+    "random_questions_have_the_count_of_the_control",
+    "the_counts_are_the_counts_of_the_engine",
+    "the_fast_paths_of_the_live_part_stay_right_next_to_packed_spans",
+    "the_packs_of_the_second_writer_have_the_count_of_their_texts"
+   ],
+   "review": [
+    "a_text_at_an_edge_and_the_largest_text"
+   ]
+  }
+ ]
+}

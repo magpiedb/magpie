@@ -599,21 +599,8 @@ fn one_trace_in_many_packs() {
 /// answers 0. The search of packs asks the condition on facts FIRST (`level` of pack/search.rs), so it can refuse.
 #[test]
 fn a_filter_that_the_control_answers_is_not_refused() {
-    let mut p = Two::new("limit", true);
-    let mut all = Vec::new();
-    for i in 0..20 {
-        let mut s = one(&format!("r{i:02}"), "a b".into());
-        s.error = Some((0..1000).map(|k| format!("q{:x}z ", i * 1000 + k)).collect());
-        all.push(s);
-    }
-    p.write(all, false);
-    p.commit();
-    let traces = p.traces();
-    testing::publish_packs(&p.st[0], &traces, None).unwrap();
+    let p = errors_of_many_words("limit");
     let mut other = Vec::new();
-    // Both refuse this one, with the same words: a refusal, not a damaged pack.
-    let all: Filter = read(json!({"text": {"words": "a"}, "errorText": {"contains": "z q"}}));
-    assert!(p.st.iter().all(|s| matches!(s.count(&all), Err(Error::InvalidQuery(_)))));
     for f in [
         json!({"text": {"words": "nowhere"}, "errorText": {"contains": "z q"}}),
         json!({"kind": "none", "text": {"words": "a"}, "errorText": {"contains": "z q"}}),
@@ -673,4 +660,29 @@ fn a_store_goes_on_after_a_delete_that_a_damaged_pack_stopped() {
     assert_eq!(st.count(&read(q)).unwrap(), 1);
     st.close().unwrap();
     Store::open(&path, opts(true)).unwrap().close().unwrap();
+}
+
+/// 20 packed spans with 20,000 different words in their errors, in one segment.
+fn errors_of_many_words(tag: &str) -> Two {
+    let mut p = Two::new(tag, true);
+    let mut all = Vec::new();
+    for i in 0..20 {
+        let mut s = one(&format!("r{i:02}"), "a b".into());
+        s.error = Some((0..1000).map(|k| format!("q{:x}z ", i * 1000 + k)).collect());
+        all.push(s);
+    }
+    p.write(all, false);
+    p.commit();
+    let traces = p.traces();
+    testing::publish_packs(&p.st[0], &traces, None).unwrap();
+    p
+}
+
+/// A filter that both stores refuse: with packs it is a refusal too (HTTP 400), never a damaged pack.
+#[test]
+fn a_refusal_of_a_condition_on_facts_stays_a_refusal() {
+    let p = errors_of_many_words("refusal");
+    // Both refuse this one, with the same words: a refusal, not a damaged pack.
+    let all: Filter = read(json!({"text": {"words": "a"}, "errorText": {"contains": "z q"}}));
+    assert!(p.st.iter().all(|s| matches!(s.count(&all), Err(Error::InvalidQuery(_)))));
 }

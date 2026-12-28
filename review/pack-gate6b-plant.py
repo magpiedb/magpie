@@ -1,6 +1,6 @@
 """The planted bugs of the REVIEW of gate 6b: 12 places that results/pack-gate6b/plant.py does not have.
 
-    python3 review/pack-gate6b-plant.py <scratch folder>
+    python3 review/pack-gate6b-plant.py <scratch folder> [the number of a bug ..]
 
 One bug at a time in a worktree of HEAD, with a target folder of its own. Two answers for each: do the tests of the
 builder fail (`builder`: the test files of the packs that open a store, the unit tests of the packs, and for a bug in
@@ -29,7 +29,7 @@ EXTRA={ # what a bug needs to compile
  "the index part of the steps asks no pack": [(A,"    pub(crate) fn has_packs(&self)","    pub(crate) fn spans(&self) -> Searcher {\n        self.0.spans.clone()\n    }\n\n    pub(crate) fn has_packs(&self)")],
 }
 # `pack_search` and `pack_search_review` open no store: only a bug in pack/search.rs can fail them.
-STORE=('pack_store_search','pack_store_search_l1','pack_docs')
+STORE=('pack_store_search','pack_store_search_l1','pack_docs','pack_rule')
 files_of=lambda path: [x for t in STORE+(('pack_search','pack_search_review') if path==S else ()) for x in ('--test',t)]
 def main():
     here=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); scratch=os.path.abspath(sys.argv[1]); wt=os.path.join(scratch,'wt')
@@ -49,6 +49,7 @@ def main():
     if base[0] or base[1]: sys.exit('the unchanged copy does not pass')
     rows=[]
     for n,(name,path,old,new) in enumerate(bugs,1):
+        if len(sys.argv)>2 and str(n) not in sys.argv[2:]: continue
         files={}
         for p,o,w in [(path,old,new)]+EXTRA.get(name,[]):
             full=os.path.join(wt,p); src=files.get(full) or open(full).read(); now=open(full).read(); files.setdefault(full,now)
@@ -58,5 +59,7 @@ def main():
         finally:
             for full,src in files.items(): open(full,'w').write(src)
         rows.append({'bug':n,'name':name,'file':path,'builder':b,'review':r}); print(json.dumps(rows[-1]),flush=True)
-    json.dump({'commit':head,'bugs':rows},open(os.path.join(here,'review','pack-gate6b-planted.json'),'w'),indent=1)
+    out=os.path.join(here,'review','pack-gate6b-planted.json')
+    if len(sys.argv)>2 and os.path.exists(out): rows+=[r for r in json.load(open(out))['bugs'] if r['bug'] not in {x['bug'] for x in rows}]
+    json.dump({'commit':head,'bugs':sorted(rows,key=lambda r:r['bug'])},open(out,'w'),indent=1)
 main()
