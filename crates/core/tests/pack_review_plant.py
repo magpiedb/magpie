@@ -28,7 +28,7 @@ BUGS = [
     ("a page may have another number of common keys than the table of the next page says", "format.rs",
      "if self.list.pages.get(self.page + 1).is_some_and(|n| n.commons != self.next_common) {", "if false {", "each_rule_of_the_format_has_a_file_that_breaks_it"),
     ("the two parts of a key of list 3 or more need not follow each other", "format.rs",
-     "if n > 2 && parts.get(key.0 as usize).map(|p| p.1) != parts.get(key.1 as usize).map(|p| p.0) {", "if false {", "the_check_finds_every_planted_bug"),
+     "if n > 2 && parts.get(key.0 as usize).map(|p| p.1) != parts.get(key.1 as usize).map(|p| p.0) {", "if false {", "c5_a_key_whose_two_parts_do_not_follow_each_other"),
     ("the popular blocks may have more runs than the pack (no limit before the loop)", "format.rs",
      'let in_runs = upto(&mut b, runs, "runs of a block")? as u64;', "let in_runs = vget(&mut b)?;", ""),
     ("a list of repeated things keeps its repeats (finding 4 again)", "util.rs",

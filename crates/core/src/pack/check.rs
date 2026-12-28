@@ -559,7 +559,7 @@ impl Check {
                 // The entries of the common keys of this run.
                 if !loaded.contains(&(run as u32)) {
                     // The entries before are freed first: two files are never in memory at once.
-                    entries = (vec![], vec![]);
+                    drop(std::mem::take(&mut entries));
                     (loaded, entries) = buckets.load(run as u32, self.runs() as u32)?;
                     next = 0;
                 }
