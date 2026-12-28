@@ -213,9 +213,14 @@ GATE 6B DONE fc8ffb80
 
 ### The base
 
-- The branch was made from `origin/claude/pack-search-fixes` at `23cbba9b` (its code commits).
-- `review/pack-search-fixes.md` was not on that branch 90 minutes after the start of this work, and not at the
-  last look. So the head as it was then is merged in: `7b2083c4`, a page and a plant script, no code.
+- The branch was made from `origin/claude/pack-search-fixes` at `23cbba9b`: its code commits.
+- 90 minutes after the start of this work `review/pack-search-fixes.md` was not on that branch. So its head of
+  then (`7b2083c4`: a page and a plant script) was merged in, and the work went on.
+- The page came later (`SEARCH FIXES DONE 1aaf65b8`). The head with it, `ce0e8c0a`, is merged in too.
+- **No library code came with the two merges:** one assertion of `tests/pack_search_review.rs`, pages, a script,
+  a result file. The test runs of this report were made before the second merge.
+- **After the second merge** two files ran again in the test format: `pack_search_review` (14 passed, 2
+  ignored) and `pack_store_search_l1` (2 passed). The four modes did not run again.
 
 ### The callers
 
@@ -351,6 +356,12 @@ The table "Decisions" above, D-pack-6b-1 to D-pack-6b-12. Two of them are agains
 - **Each segment is walked document by document** to find the packed documents of the answer. The entries of 8.5
   are not built.
 - **The recount of `why`** for a word of one text field (D-pack-6b-5).
+- **No bound for the sets of conditions on facts.** `review/pack-search-fixes.md` asks gate 6b for one
+  (D-pack-6a-fix-5). The glue keeps one more set for each such condition and each pack with a live row, for one
+  call. A filter with 1,000 conditions under one `or` and 200 full packs: about 13 GB (1,000 x 200 x 65,536
+  bytes; calculated, not run).
+- **Why it is left:** no public option makes a pack, and the memory account is gate 7. The other way, `look` with
+  the caller's `Rows`, is a change of `search.rs`.
 - **A pack with an old tokenizer number** (3.12): no way that uses no list. Gate 8.
 - **The refusal that differs** (D-pack-6b-9) is not tested.
 - **The kind of the error** of a damaged pack in a search is `Error::Index`, not `Error::Io` (D-pack-6b-12).
@@ -375,8 +386,9 @@ The table "Decisions" above, D-pack-6b-1 to D-pack-6b-12. Two of them are agains
   on another snapshot is an error.
 - **Threads and order** have test hooks for the process: `testing::pack_search_order`. Use them for "the same
   page in every order".
-- **A condition on facts** is answered by one pass of today's query over the span index, for all packs. With
-  the memory account it must be counted: one bit for each row of each pack with a live row.
+- **A condition on facts** is answered by one pass of today's query over the span index, for all packs
+  (`Asking::got`). It holds one bit for each row of each pack with a live row, for each condition: bound it
+  first (above, and D-pack-6a-fix-5).
 - **Two places cut a filter into conditions on facts:** `level` of `pack/search.rs` and `Store::pack_facts`. A
   difference is an error of the search ("the store did not build"), never a wrong answer.
 - **`why`:** an exact recount needs "the part is in the output of the row". `search.rs` reads the output of a
