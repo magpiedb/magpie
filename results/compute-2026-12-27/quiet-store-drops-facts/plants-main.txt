@@ -1,0 +1,27 @@
+Main at c8d06710, 2026-12-28, on one laptop: python3 results/compute-2026-12-27/plants.py quiet-store-drops-facts
+CAUGHT: before: only the tables go: a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing
+      a quiet store holds no facts of its spans: 8908527 bytes, then 8921295
+CAUGHT: before: only the tables go: a_store_that_rested_answers_like_one_that_did_not
+      a quiet store still caches 4 traces and rows
+CAUGHT: a trace keeps a part of its facts: a_store_that_rested_answers_like_one_that_did_not
+      pieces true, commit 1: other answers after a quiet time
+CAUGHT: the timer does not start again after a commit by hand: a_commit_long_after_the_last_write_does_not_keep_the_memory
+      after a commit by hand: a quiet store still holds (0, 256) bytes
+CAUGHT: the rest forgets the next trace number too: model_rest
+      assertion `left == right` failed: drop_before(1699998158485) reported DropReport { cutoff: 1699995600000, spans_dropped: 8, traces_dro
+CAUGHT: the rest forgets what the rows of the saved sums held: model_rest
+      called `Result::unwrap()` on an `Err` value: Io(Custom { kind: Other, error: "saved sums of RowKey { hour: 472222, kind: \"agent_run\"
+CAUGHT: the rest forgets the summary of the last commit, and the facts stay: model_rest
+      seed 10002 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 6, big_traces: true, cut: true, json: false, rebuild: false, refuse_
+CAUGHT: the rest forgets the writes that are in no commit: model_rest
+      seed 10003 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 6, big_traces: true, cut: false, json: false, rebuild: false, refuse
+CAUGHT: the facts of a trace come back from the index only up to 255 spans: a_big_trace_that_gets_a_span_after_a_rest_is_exact
+      pieces true, a span before the first one: other answers after a rest
+CAUGHT: the rest tells the write log that every write is in a commit: a_kill_right_after_a_rest_loses_no_accepted_write
+      waiting, pieces true: the open after the kill gives other answers
+PASSES with no plant: a_store_with_little_traffic_holds_little_for_pieces_and_a_quiet_one_nothing
+PASSES with no plant: a_store_that_rested_answers_like_one_that_did_not
+PASSES with no plant: a_commit_long_after_the_last_write_does_not_keep_the_memory
+PASSES with no plant: model_rest
+PASSES with no plant: a_big_trace_that_gets_a_span_after_a_rest_is_exact
+PASSES with no plant: a_kill_right_after_a_rest_loses_no_accepted_write
