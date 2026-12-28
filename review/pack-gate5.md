@@ -82,6 +82,10 @@ document that is not packed and is before the cutoff, of the WHOLE store. The li
 A store of 500 million spans that turns `pack_after` on: 8 GB and more in the first job, and each minute again.
 The stated bound (design 5.2: 512 MiB) has no part for it. Not measured: no machine here holds such a store.
 
+The second part with no bound: `SEGMENT_HEAP` (`:46`, `:587`). A bare `SegmentWriter` does not end itself at its
+budget; only the worker of `IndexWriter` asks `mem_usage` (`crates/tantivy/src/indexer/index_writer.rs:194`). The
+job never asks. The facts of up to 524,288 rows stay in memory until `finalize`.
+
 ### F5. SHOULD: the job asks for free disk once, and then writes without a look
 
 `crates/core/src/store/pack_job.rs:538` (the one question), `:633` (the spill gets every WHOLE text). D-pack-5-19
@@ -102,11 +106,32 @@ is a detail of Tantivy, as the trap of 5.4. No test can see it: the stops are `a
 
 ## Checked, no fault found
 
+Read in the code:
+
 - A delete, a drop and a purge commit by themselves; a delete of one trace is in `pending`. So `pack_watch` sees
   each change that no commit holds (`store.rs:3359`, `delete.rs:406`, `store.rs:3995`).
 - Each commit of the span index names the packs (`store.rs:4118`, `:4375`, `publish.rs:338`).
 - The door: the test format is schema 15, a normal build is 14 (`span.rs:842`). A normal build refuses the folder.
 - With the feature off: `Bulk::always` is false (`Fields::pk` is None), all other new code is behind the feature.
+
+Run, each against a control store with the same writes and no pack (probes of the patch file, all pass):
+
+| probe | what | result |
+|---|---|---|
+| `review_a_stop_between_the_two_commits_after_a_publish` | publish, then `abort` between the two commits of a commit (late span, replaced packed span, deleted packed trace), of a `delete_traces`, of a `drop_before` | every span once, same reads, the next job and a reopen too |
+| `review_small_pages_over_a_store_with_packed_and_live_traces` | 5 rounds of traffic and 10 jobs; pages of 1, 3, 5 spans and 1, 2, 5 traces over the whole store, both orders, counts | same as the control |
+| `review_a_full_disk_in_the_job` | a volume of 6 MiB (tmpfs) with 160 KiB free, 12 jobs | each job fails with "No space left on device", `packs/` is empty, every span reads as written, a write and its commit pass |
+
+Output of the full-disk probe (it shows F2 too: free space falls with each failed job, and the commit gives it back):
+
+```
+job 0: Failed("io: No space left on device (os error 28)"); free 163840; packs/: []; health Ok
+job 11: Failed("io: No space left on device (os error 28)"); free 143360; packs/: []; health Ok
+jobs true: a small write and its commit after that: Ok(()); free 98304; health Ok
+```
+
+Not tested here: a loss of power (every stop is `abort`), a load with groups next to a job, the retention timer
+next to the thread of the jobs (the race test has no drop; `model_packs` has drops for a part of its seeds).
 
 ## Planted bugs
 

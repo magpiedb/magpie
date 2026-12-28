@@ -2,7 +2,7 @@ diff --git a/crates/core/tests/pack_gate5_review.rs b/crates/core/tests/pack_gat
 new file mode 100644
 --- /dev/null
 +++ b/crates/core/tests/pack_gate5_review.rs
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,376 @@
 +//! Review of gate 5: probes. Not part of the product tests.
 +#![cfg(feature = "test-next-format")]
 +#![allow(dead_code)]
@@ -132,4 +132,250 @@ new file mode 100644
 +        last = now;
 +    }
 +    assert_eq!(last.0, before.0, "{} files before, {} after", before.0, last.0);
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// Stops of the process AFTER a publish: between the two commits of the next commit, of a delete and of a drop.
++// ---------------------------------------------------------------------------------------------------------------
++
++fn crash_opts() -> Options {
++    Options { durability: Durability::Os, ..options(true) }
++}
++
++fn crash_base() -> Vec<Vec<Span>> {
++    let mut rng = Rng(77);
++    (0..6).map(|t| run(&mut rng, &format!("t{t}"), 8, t as i64 * HOUR / 2)).collect()
++}
++
++/// The writes after the publish of all six traces: a late span of t2, a replaced packed span of t3, a delete of t1.
++fn crash_late() -> (Span, Span) {
++    let base = crash_base();
++    let mut late = base[2][3].clone();
++    late.span_id = "t2-late".into();
++    late.output = "a late output".into();
++    let mut replaced = base[3][4].clone();
++    replaced.output = "the new output of a packed span".into();
++    (late, replaced)
++}
++
++#[test]
++fn review_crash_child() {
++    let Ok(dir) = std::env::var("MAGPIE_REVIEW_DIR") else { return };
++    let kind = std::env::var("MAGPIE_REVIEW_KIND").unwrap();
++    testing::CUT_ALL.set(true);
++    let st = Store::open(&dir, crash_opts()).unwrap();
++    for spans in crash_base() {
++        st.write(spans).unwrap();
++        st.commit().unwrap();
++    }
++    let plan = PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) };
++    match testing::pack_now(&st, &plan, None).unwrap() {
++        PackOutcome::Done(m) => assert_eq!(m.rows, 48),
++        o => panic!("{o:?}"),
++    }
++    let (late, replaced) = crash_late();
++    match kind.as_str() {
++        "commit" => {
++            st.write(vec![late]).unwrap();
++            st.upsert(vec![replaced]).unwrap();
++            st.delete_trace("t1").unwrap();
++            testing::ABORT_BETWEEN_COMMITS.store(true, Relaxed);
++            let _ = st.commit();
++        }
++        "delete" => {
++            testing::ABORT_IN_DELETE.store(true, Relaxed);
++            let _ = st.delete_traces(&DeleteTraces::TraceIds(vec!["t1".into(), "t4".into()]));
++        }
++        "drop" => {
++            testing::ABORT_IN_DROP.store(true, Relaxed);
++            let _ = st.drop_before(HOUR);
++        }
++        _ => unreachable!(),
++    }
++    println!("the child did not stop");
++}
++
++#[test]
++fn review_a_stop_between_the_two_commits_after_a_publish() {
++    for kind in ["commit", "delete", "drop"] {
++        let dir = Dir::new(&format!("review-crash-{kind}"));
++        testing::CUT_ALL.set(true);
++        let control = Store::open(dir.join("control"), crash_opts()).unwrap();
++        let mut model = Model::default();
++        for spans in crash_base() {
++            control.write(spans.clone()).unwrap();
++            for s in spans {
++                model.spans.insert((s.trace_id.clone(), s.span_id.clone()), vec![s]);
++            }
++        }
++        control.commit().unwrap();
++        let (late, replaced) = crash_late();
++        match kind {
++            "commit" => {
++                control.write(vec![late.clone()]).unwrap();
++                control.upsert(vec![replaced.clone()]).unwrap();
++                control.delete_trace("t1").unwrap();
++                model.spans.insert((late.trace_id.clone(), late.span_id.clone()), vec![late]);
++                model.spans.insert((replaced.trace_id.clone(), replaced.span_id.clone()), vec![replaced]);
++                model.spans.retain(|k, _| k.0 != "t1");
++            }
++            "delete" => {
++                control.delete_traces(&DeleteTraces::TraceIds(vec!["t1".into(), "t4".into()])).unwrap();
++                model.spans.retain(|k, _| k.0 != "t1" && k.0 != "t4");
++            }
++            _ => {
++                control.drop_before(HOUR).unwrap();
++                for copies in model.spans.values_mut() {
++                    copies.retain(|c| c.started_at >= HOUR);
++                }
++                model.spans.retain(|_, c| !c.is_empty());
++            }
++        }
++        control.commit().unwrap();
++        let store = dir.join("stopped");
++        let out = std::process::Command::new(std::env::current_exe().unwrap())
++            .args(["review_crash_child", "--exact", "--test-threads=1", "--nocapture"])
++            .env("MAGPIE_REVIEW_DIR", &store)
++            .env("MAGPIE_REVIEW_KIND", kind)
++            .output()
++            .unwrap();
++        assert!(!out.status.success(), "{kind}: the child did not stop: {} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
++        let st = Store::open(&store, crash_opts()).unwrap_or_else(|e| panic!("{kind}: the store does not open: {e}"));
++        let rule = testing::pack_rule(&st).unwrap_or_else(|e| panic!("{kind}: {e}"));
++        let spans = model.spans.values().map(Vec::len).sum::<usize>() as u64;
++        println!("{kind}: after the open: {rule:?}; the model has {spans} spans; count {}", st.count(&Filter::default()).unwrap());
++        assert_eq!(st.count(&Filter::default()).unwrap(), spans, "{kind}: every span once");
++        same_reads(kind, &reads(&st, &model), &reads(&control, &model));
++        as_written(kind, &st, &model);
++        // The store goes on: a job, a reopen.
++        let plan = PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) };
++        let next = testing::pack_now(&st, &plan, None).unwrap();
++        assert!(!matches!(next, PackOutcome::Failed(_)), "{kind}: {next:?}");
++        same_reads(&format!("{kind}, after the next job"), &reads(&st, &model), &reads(&control, &model));
++        st.close().unwrap();
++        let st = Store::open(&store, crash_opts()).unwrap();
++        testing::pack_rule(&st).unwrap();
++        same_reads(&format!("{kind}, after a reopen"), &reads(&st, &model), &reads(&control, &model));
++    }
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// Small pages over the whole store (a list that stops early), sums and counts, after publishes that leave a mix of
++// packed and live traces in many segments.
++// ---------------------------------------------------------------------------------------------------------------
++
++fn pages(st: &Store) -> Vec<(String, String)> {
++    let mut out = Vec::new();
++    for sort in [Sort::Oldest, Sort::Newest] {
++        for (name, filter) in [("all", Filter::default()), ("model", Filter { kind: Some("model_generation".into()), ..Default::default() }), ("from", Filter { from: Some(HOUR), to: Some(3 * HOUR), ..Default::default() })] {
++            for limit in [1, 3, 5] {
++                let (mut cursor, mut page) = (None, 0);
++                loop {
++                    let list = st.search_query(&SearchQuery { filter: filter.clone(), sort, limit, cursor: cursor.take(), preview_chars: Some(20) }).unwrap();
++                    out.push((format!("search {name} {sort:?} limit {limit} page {page}"), format!("{:?}", list.spans)));
++                    match list.next_cursor {
++                        Some(c) => (cursor, page) = (Some(c), page + 1),
++                        None => break,
++                    }
++                }
++            }
++            out.push((format!("count {name}"), st.count(&filter).unwrap().to_string()));
++        }
++        for limit in [1, 2, 5] {
++            let (mut cursor, mut page) = (None, 0);
++            loop {
++                let list = st.find_traces(&TraceQuery { limit, sort, cursor: cursor.take(), ..Default::default() }).unwrap();
++                let next = list.next_cursor.clone();
++                out.push((format!("find_traces {sort:?} limit {limit} page {page}"), format!("{list:?}")));
++                match next {
++                    Some(c) => (cursor, page) = (Some(c), page + 1),
++                    None => break,
++                }
++            }
++        }
++    }
++    out
++}
++
++#[test]
++fn review_small_pages_over_a_store_with_packed_and_live_traces() {
++    let mut p = Pair::new("review-pages", true, true);
++    let mut rng = Rng(5);
++    let base = PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) };
++    for round in 0..5 {
++        traffic(&mut p, &mut rng, &format!("r{round}"), 8);
++        p.commit();
++        same_reads(&format!("round {round}, before the job"), &pages(p.packed()), &pages(p.control()));
++        // The older half, then one more pack of one trace.
++        for plan in [PackPlan { cutoff: 2 * HOUR, ..base.clone() }, PackPlan { close_at: 1, ..base.clone() }] {
++            let out = testing::pack_now(p.packed(), &plan, None).unwrap();
++            assert!(!matches!(out, PackOutcome::Failed(_) | PackOutcome::Cancelled(_)), "{out:?}");
++            let rule = p.same(&format!("round {round}"));
++            println!("round {round}: {rule:?}");
++            same_reads(&format!("round {round}, after a job"), &pages(p.packed()), &pages(p.control()));
++        }
++    }
++    p.reopen();
++    same_reads("after a reopen", &pages(p.packed()), &pages(p.control()));
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++// A full disk in the job. Needs a small volume: `mount -t tmpfs -o size=6m tmpfs <folder>` and
++// MAGPIE_REVIEW_SMALL=<folder>. Without the variable the test does nothing.
++// ---------------------------------------------------------------------------------------------------------------
++
++fn free_of(dir: &std::path::Path) -> u64 {
++    let out = std::process::Command::new("df").args(["--output=avail", "-B1"]).arg(dir).output().unwrap();
++    String::from_utf8_lossy(&out.stdout).lines().last().unwrap().trim().parse().unwrap()
++}
++
++#[test]
++fn review_a_full_disk_in_the_job() {
++    let Ok(small) = std::env::var("MAGPIE_REVIEW_SMALL") else { return };
++    let small = PathBuf::from(small);
++    for with_jobs in [false, true] {
++        let dir = small.join(format!("store-{with_jobs}"));
++        let _ = std::fs::remove_dir_all(&dir);
++        let _ = std::fs::remove_file(small.join("filler"));
++        testing::CUT_ALL.set(false);
++        let opts = Options { min_free_bytes: Some(0), durability: Durability::Os, ..options(false) };
++        let st = Store::open(&dir, opts.clone()).unwrap();
++        let mut rng = Rng(77);
++        let mut all = Vec::new();
++        for t in 0..6 {
++            let spans = run(&mut rng, &format!("t{t}"), 8, t as i64 * HOUR / 2);
++            st.write(spans.clone()).unwrap();
++            st.commit().unwrap();
++            all.extend(spans);
++        }
++        // Fill the volume: 160 KiB stay free.
++        let free = free_of(&small);
++        std::fs::write(small.join("filler"), vec![7u8; (free - (160 << 10)) as usize]).unwrap();
++        println!("jobs {with_jobs}: free after the filler: {}", free_of(&small));
++        let plan = PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) };
++        if with_jobs {
++            for i in 0..12 {
++                let out = testing::pack_now(&st, &plan, None).unwrap();
++                let packs: Vec<String> = std::fs::read_dir(magpiedb::internals::live_folder(&dir).unwrap().join("packs")).map_or(Vec::new(), |d| d.map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect());
++                let short = format!("{out:?}");
++                println!("job {i}: {}; free {}; packs/: {packs:?}; health {:?}", &short[..short.len().min(160)], free_of(&small), st.health());
++                if matches!(out, PackOutcome::Done(_)) {
++                    break;
++                }
++            }
++        }
++        // The store is whole: every span reads as written.
++        for s in &all {
++            let got = st.get_span(&s.trace_id, &s.span_id).unwrap().unwrap();
++            assert_eq!((got.input, got.output), (s.input.clone(), s.output.clone()), "jobs {with_jobs}: span {}", s.span_id);
++        }
++        // And usable: one small write and its commit, as in the store with no job.
++        let mut one = all[3].clone();
++        one.trace_id = "new".into();
++        one.span_id = "new-s0".into();
++        let wrote = st.write(vec![one]).and_then(|_| st.commit().map(|_| ()));
++        println!("jobs {with_jobs}: a small write and its commit after that: {wrote:?}; free {}; health {:?}", free_of(&small), st.health());
++        drop(st);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
 +}
