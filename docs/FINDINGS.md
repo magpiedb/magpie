@@ -13404,9 +13404,13 @@ Only on `real-lmcache` the ranges do not meet. Its peak memory went from 665 to 
 
 **The cause.** For each character that is not ASCII the tokenizer asked the standard library: is this a letter? That library keeps its letters as a list of distances and adds them up. For the first Russian letter that is 30 numbers, for Hindi 102 and for Thai 344 (`library/core/src/unicode/unicode_data.rs` of Rust 1.99.1).
 
-**The change.** The tokenizer has its own table: two bits for each character, 53 KB in all, made by the compiler from ranges in the source. One question reads one byte.
+**The change.** The tokenizer has its own table: two bits for each character, 64 KB in all, made by the compiler from ranges in the source. One question reads one byte.
 
 **A second reason.** The words of a text are a part of the file format. Until now they followed the Unicode version of the compiler. The table is the same with every compiler.
+
+**Which letters.** Those of Unicode 18, as Rust 1.101.0 has them. Every release up to 0.4.0 was built with Rust 1.100.1 or 1.101.0, and the two agree on every character (`unicode-versions.txt`). So the words of every published build stay as they are.
+
+**How that was found.** The first table was made on a Mac with Rust 1.99.1, which has Unicode 17. Its test failed on GitHub, which has 1.101.0: 12,833 characters are letters in Unicode 18 and not in 17. None went away.
 
 Billions of instructions of a load:
 
@@ -13430,7 +13434,9 @@ Billions of instructions of a load:
 
 A load of Thai with pieces cost two times one without. Now the two are equal.
 
-**What stays the same.** A test compares the table with the rule of before for every character of Unicode. The answers of the five sets are right, the segments are the same, and the bytes on disk are at most 278 bytes outside the range of three runs of `main` (`answers-d760.txt`). 13 planted bugs each fail a test.
+**The new table costs the same.** The counts above and the races below are with the first table. With the letters of Unicode 18 a load of `real-wildchat` has 0.4% less instructions, and one of Thai 0.5% less, medians of 3 (`table-18.txt`).
+
+**What stays the same.** A test compares the table with the rule of before for every character of Unicode, where the compiler has the Unicode version of the table. GitHub does that today. On every compiler a hash guards the table. The answers of the five sets are right, the segments are the same, and the bytes on disk are at most 376 bytes outside the range of three runs of `main` (`answers-d760.txt`). 13 planted bugs each fail a test.
 
 **Hostile texts** (`hostile-d760.txt`). The texts that D757 made expensive are cheap now. ASCII texts with long words or only signs still cost more than before D757, and the Thai text with 90 zero width spaces. Instructions for each byte, to find the places of the cuts:
 
@@ -13443,7 +13449,30 @@ A load of Thai with pieces cost two times one without. Now the two are equal.
 | One word, or signs only | 4 | 41 | 37 to 41 |
 | Plain words | 6 | 3 | 3 |
 
-**Limits.** No time was measured yet. The made-up sets are for a count: no real Thai or Hindi was loaded. To make a letter lower case the tokenizer still asks the standard library, so that part follows the compiler.
+**The race of D760** (`run17/`): 3 rounds, the two builds in turns, a quiet laptop on AC power. Seconds of a load with pieces, median and range:
+
+| Set | Before | Now | Now / before | Now / pieces off |
+|---|---|---|---|---|
+| `heavy` | 12.61 (12.55 to 12.78) | 12.93 (12.52 to 13.24) | 1.03 | 1.24 |
+| `small` | 5.67 (5.65 to 5.81) | 5.64 (5.64 to 5.65) | 0.99 | 1.23 |
+| `real-wildchat` | 5.15 (4.99 to 5.16) | 4.88 (4.78 to 4.95) | 0.95 | 1.11 |
+| `real-swe-smith` | 4.51 (4.40 to 4.52) | 4.42 (4.36 to 4.47) | 0.98 | 1.19 |
+| `real-lmcache` | 2.72 (2.68 to 2.81) | 2.68 (2.62 to 2.68) | 0.98 | 1.17 |
+
+Only on `real-wildchat` the ranges do not meet. A second race of `heavy` alone (`run18/`, 4 rounds) gives 0.99 there. With pieces off the loads are 0.97 to 1.01 of before. The peak memory of `real-wildchat` with pieces went from 2,081 to 2,224 MB; pieces off has 2,134 to 2,157.
+
+**The second step of `heavy`** writes 11,921 spans again. With pieces it took 1.11 times as long in the first race and 1.06 times in the second. The ranges meet. The count shows no more work with D760: 265.4 billion instructions, before 266.7 (`second-step-d760.txt`).
+
+**The slow rounds come by chance, before D760 too.** Each round of 7.18 seconds or more has one mark in the counters, and no faster round has it: 7 of 23, three of them without D760. Such a run has the same commits and the same merges.
+
+**What a slow run does.** A stack sampler caught one, with other work on the laptop. Its merge threads were 57% of their time in the system call that writes a file, 4% in a normal run. So the disk was busy. That this is also the cause in the races is likely, not proven.
+
+**Limits.**
+
+- The made-up sets are for a count: no real Thai or Hindi was loaded.
+- Only a build that somebody made with a Rust before 1.100 had other words, for the 12,833 characters. Its store can miss a word with one of them now. 11,328 are one block, U+3D000 to U+3FC3F. The rest are rare too, among them 3 Armenian and 2 Hebrew ones. No repair (ANU-81).
+- Lower case still comes from the standard library. For 20 characters a Rust before 1.100 gives another answer than the releases: U+A7DD, U+A7E2, U+AB6C, U+AB6D and 16 from U+1DF40 to U+1DF7E (ANU-81).
+- To find the places of the cuts, one long ASCII word or a text of signs costs 37 to 41 instructions a byte, 4 before D757. Thai with 90 zero width spaces costs 55, 26 before D757 (ANU-81).
 
 ### The peak memory is the groups at work
 

@@ -182,7 +182,7 @@ enum Kind {
 /// The kind of each character, two bits for each (D760). The compiler makes it from `LETTERS`, `MARKS` and `PAIRS`. The
 /// standard library adds up 344 numbers to say that U+0E01 (Thai) is a letter (Rust 1.99.1); this table reads one byte.
 /// Nothing after its end has a word.
-static KINDS: [u8; 0x34000 / 4] = {
+static KINDS: [u8; 0x40000 / 4] = {
     const fn set(kinds: &mut [u8], (mut c, last): (u32, u32), kind: Kind) {
         while c <= last {
             let (at, bit) = (c as usize / 4, c % 4 * 2);
@@ -195,7 +195,7 @@ static KINDS: [u8; 0x34000 / 4] = {
             }
         }
     }
-    let (mut kinds, mut i) = ([Kind::Sign as u8; 0x34000 / 4], 0);
+    let (mut kinds, mut i) = ([Kind::Sign as u8; 0x40000 / 4], 0);
     while i < MARKS.len() {
         set(&mut kinds, MARKS[i], Kind::Mark);
         i += 1;
@@ -769,7 +769,10 @@ impl TokenStream for WordTokenStream<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
+    use crate::letters::UNICODE;
 
     fn words(text: &str) -> Vec<(usize, String)> {
         let mut a = analyzer();
@@ -797,12 +800,21 @@ mod tests {
         }
     }
 
-    /// The table of the kinds gives for every character what the rule with the standard library gives.
+    /// The table of the kinds: a hash of it, on every compiler. And where the standard library has the same Unicode version,
+    /// every character has the kind that the rule with the standard library gives.
     #[test]
     fn the_table_is_the_rule() {
-        let what_to_do = "The words of a text are in the files of every store. If a new Rust brought a new Unicode version: keep the table as \
-                          it is, so that old stores stay right, and decide a step of the file format in docs/PLAN.md. Never make the \
-                          table again without that decision (crates/core/docs/agent-queries.md, D760).";
+        let what_to_do = "The words of a text are in the files of every store. Keep the table as it is, so that old stores stay right. \
+                          Another table is a step of the file format: a decision in docs/PLAN.md (crates/core/docs/agent-queries.md, D760).";
+        let hash = ('\0'..=char::MAX).fold(0xcbf2_9ce4_8422_2325_u64, |h, c| (h ^ kind(c) as u64).wrapping_mul(0x100_0000_01b3)); // FNV-1a
+        assert_eq!(hash, HASH, "{what_to_do}");
+        // (not `eprintln!`: the test runner hides that when a test passes)
+        let (its, ours, same) = (char::UNICODE_VERSION, UNICODE, char::UNICODE_VERSION == UNICODE);
+        let said = if same { "compared with the standard library" } else { "NOT compared with the standard library" };
+        writeln!(std::io::stderr(), "the_table_is_the_rule: {said}: this Rust has Unicode {its:?}, the table {ours:?}").unwrap();
+        if !same {
+            return;
+        }
         for c in '\0'..=char::MAX {
             let want = match () {
                 _ if is_pair(c) => Kind::Pair,
@@ -814,6 +826,8 @@ mod tests {
             assert_eq!(is_edge(c), is_cjk(c) || !(c.is_alphanumeric() || is_mark(c) || is_pair(c) || c == ZWSP), "U+{:04X}", c as u32);
         }
     }
+
+    const HASH: u64 = 0x07af_1057_ee17_3c56;
 
     /// The word rules as they were written first, one character after the other. The words are in the files of every
     /// store: a change of them changes the file format.
