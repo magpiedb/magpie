@@ -32,3 +32,7 @@ read-only open takes `pack_scan_bytes`, and tests for the planted bugs that noth
 
 Findings 2 to 5 of the review of gate 8: a purge sweeps `packs/`, a round goes on after a pack that fails, the
 thread has its test and its own count, the cutoff of a drop has its test.
+
+## E. Done
+
+`crates/server/openapi.json` names the five pack fields of `PurgeReport`, as optional properties.

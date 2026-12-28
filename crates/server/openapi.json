@@ -8575,6 +8575,31 @@
             "type": "integer",
             "minimum": 0,
             "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none."
+          },
+          "packsMadeAgain": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Packs that the purge made again from their live rows. Only in a build with the test format of the tight pack."
+          },
+          "packsRemoved": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Packs with no live row that the purge removed. Only in a build with the test format."
+          },
+          "packRowsEmptied": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Rows that the new pack files hold empty. Only in a build with the test format."
+          },
+          "packBytesBefore": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes of the files of those packs before the purge. Only in a build with the test format."
+          },
+          "packBytesAfter": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes of the files of those packs after the purge. Only in a build with the test format."
           }
         }
       },
