@@ -471,13 +471,12 @@ fn step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments() {
     only_named_files("after the purge", &p);
 }
 
-/// Step 12, THE STATE OF TODAY, not the rule of the design: the search of packs is not in the store (gate 6b). A text
-/// condition finds the live spans only, so inside `not` a packed span with the word counts as "has it not": a wrong
-/// count, known, with the option off. A condition on the facts of a span finds packed and live spans, inside `not`
-/// too. This test holds that state, so that the builder of gate 6b sees it change; then it must say: each kind of
-/// text condition, inside `not` too, gives the count of the control.
+/// Step 12: a text condition reads the packed spans too (gate 6b, `src/packs/ask.rs`). Each kind of text condition,
+/// inside `not` too, gives the count of the control. (Gate 5 alone held the state before: a text condition found the
+/// live spans only. The join with gate 6b changed this test, as its first form asked.) A condition on the facts of
+/// a span finds packed and live spans, inside `not` too.
 #[test]
-fn step_12_a_text_condition_does_not_read_a_packed_span_yet() {
+fn step_12_a_text_condition_reads_a_packed_span() {
     let mut p = six("step12", true);
     done(pack(&p, &plan_of(&["t0", "t1", "t2"])));
     let mut late = span_of(&p, "t1", 5);
@@ -499,8 +498,8 @@ fn step_12_a_text_condition_does_not_read_a_packed_span_yet() {
             let (with, without) = (p.control().count(&has).unwrap(), p.control().count(&not).unwrap());
             assert_eq!(with + without, all.len() as u64);
             let live_with = p.control().search_query(&SearchQuery { filter: has.clone(), limit: 1000, ..Default::default() }).unwrap().spans.iter().filter(|g| all.iter().any(|s| s.span_id == g.span_id && is_live(s))).count() as u64;
-            assert_eq!(p.packed().count(&has).unwrap(), live_with, "{text:?}: a text condition finds the live spans, and no packed span yet");
-            assert_eq!(p.packed().count(&not).unwrap(), all.len() as u64 - live_with, "{text:?}: inside `not`, a packed span counts as a span with no such text (gate 6b changes this)");
+            assert_eq!(p.packed().count(&has).unwrap(), with, "{text:?}: a text condition finds the packed spans and the live ones");
+            assert_eq!(p.packed().count(&not).unwrap(), without, "{text:?}: inside `not`, a packed span with the text is left out");
             asked += u64::from(with > live_with);
         }
     }

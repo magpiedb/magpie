@@ -181,7 +181,7 @@ three reads of the texts (now one, and a temporary file); the missing clean-up.
 | 9 | `step_09_a_publish_rebuilds_no_hour` | the count of rebuilds over a publish is 0 |
 | 10 | `step_10_a_delete_and_a_drop_take_packed_and_live_documents`, `model_packs` | |
 | 11 | `step_11_a_purge_removes_the_copies_that_a_swap_left_in_the_segments` | only the part of gate 5: the dead rows stay in the pack (gate 8) |
-| 12 | `step_12_a_text_condition_does_not_read_a_packed_span_yet` | NOT the rule of the design: it holds the wrong count of today (gate 6b) |
+| 12 | `step_12_a_text_condition_reads_a_packed_span` | the counts of the control, inside `not` too. Changed in the join with gate 6b (`review/pack-int2.md`); before, it held the wrong count of gate 5 alone |
 | 13 | `step_13_a_late_span_that_changes_which_span_gives_the_preview` | |
 | 14 | `step_14_a_stop_after_the_swap_with_late_spans_in_the_log` | a copy of the folder, then an open |
 | 15 | `step_15_pieces_off_and_on_between_two_opens` | |
@@ -395,8 +395,8 @@ Four places where the design page says something else, or could say more:
 
 **Gate 6b and gate 7 (search).**
 
-- `step_12_a_text_condition_does_not_read_a_packed_span_yet` and `a_text_condition_reads_no_packed_span_yet`
-  (gate 3) hold the wrong counts of today. Change both with your first step.
+- DONE in the join (`review/pack-int2.md`): `step_12_..` is now `step_12_a_text_condition_reads_a_packed_span`
+  and holds the counts of the control. Gate 6b had changed the test of gate 3 already.
 - In `tests/model.rs`: remove `asks_text` from `run_case` and from `apply_delete`, and the skip of
   `check_cut_needles`. Then every text query and every delete by a filter of the model runs on packs.
 - The thread of the jobs publishes while a search runs. The race test has no text query: add them there.
