@@ -5744,7 +5744,7 @@ fn model_seen() {
 const SEEN_FLOORS: [u64; 5] = [150, 100, 20, 60, 20];
 
 /// Stores that get quiet between their commits and let go of all that they cache of their traces (`Writer::rest`,
-/// D-quiet-1), with pieces (even seeds) and without. The next commit plans with what the index says: every answer must
+/// D756), with pieces (even seeds) and without. The next commit plans with what the index says: every answer must
 /// still be the reference's.
 #[test]
 fn model_rest() {

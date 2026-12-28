@@ -4480,7 +4480,7 @@ impl Writer {
 
     /// No write came for so many minutes: what the store remembers of its texts goes when other stores need the room, and
     /// after `REST_MINUTES` in any case, then with all that is cached of the traces: their tables (D680), their facts
-    /// and the rows of the saved sums (D-quiet-1). A store that is open and has no traffic holds nothing of the spans it got; the
+    /// and the rows of the saved sums (D756). A store that is open and has no traffic holds nothing of the spans it got; the
     /// next commit reads what it needs of a trace from the index, as after an open. With a write that is in no commit
     /// yet only the tables go. False: it has nothing more.
     fn rest(&mut self, minutes: u32) -> bool {

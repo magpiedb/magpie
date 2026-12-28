@@ -1153,7 +1153,7 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 
 | id | decision |
 |---|---|
-| D-quiet-1 | BUILT. Goes further than D680. After 15 minutes with no write a store also lets go of the facts of the spans of its traces and of the rows of the saved sums. For every store, with pieces and without. Only when each write is in a commit: the next commit needs the facts of the writes that wait, so with those only the tables go, as in D680. |
+| D756 | BUILT. Goes further than D680. After 15 minutes with no write a store also lets go of the facts of the spans of its traces and of the rows of the saved sums. For every store, with pieces and without. Only when each write is in a commit: the next commit needs the facts of the writes that wait, so with those only the tables go, as in D680. |
 
 **What comes back, and when.** The next commit that changes an old trace reads the facts of that trace from the index, once, as after an open. It does the same for a row of the saved sums. No answer changes, and no format.
 
