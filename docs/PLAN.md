@@ -1033,7 +1033,7 @@ The plan of D655 had two ideas. One is built (D679). The other, "a store that th
 
 So the loads are a part of the work of the writes in any order of the traffic, with nothing to set and no second state to find the way out of. A trace whose table was not read back has its texts written whole, as a store without pieces does.
 
-**Quiet stores (D680).** After 15 minutes with no write a store gives back what it remembers of the texts, and what it caches of its traces (tables, facts of the spans, rows of the saved sums; also a store with no pieces). When more than half of the 64 MiB is in use, the first part goes after one minute. Then the first copy of a text is whole once more, as after an open.
+**Quiet stores (D680).** After 15 minutes with no write a store gives back what it remembers of the texts, and the tables of its traces. When more than half of the 64 MiB is in use, the first part goes after one minute. Then the first copy of a text is whole once more, as after an open.
 
 Not chosen:
 - A setting: an operator with 100 tenants does not know which of them will write.
@@ -1146,3 +1146,13 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D722 | BUILT. An owner is looked for in the segment of its reader first, and in another one only while a piece is not found. On S3 each segment that is looked at costs requests. |
 | D723 | BUILT, in our Tantivy. The head of a word list is read when it is asked for, and a column is looked up once by its name. Both cost each read of a store something, with pieces on and off. |
 | D724 | OPEN, a proposal. Blocks of 1 MiB in the S3 reader (now 256 KiB) ask for about half as many requests for a result page, and for 1.2 to 1.6 times the bytes. One trace gets the same number of requests and 4 times the bytes (F205). Not measured on Amazon S3, so the default stays. A new default also needs a rule for a cache folder of the old size: `Reader::open` refuses it today. |
+
+## A quiet store lets go of the facts of its traces (2026-12-28)
+
+| id | decision |
+|---|---|
+| D-quiet-1 | BUILT. Goes further than D680. After 15 minutes with no write a store also lets go of the facts of the spans of its traces and of the rows of the saved sums. For every store, with pieces and without. Only when each write is in a commit: the next commit needs the facts of the writes that wait, so with those only the tables go, as in D680. |
+
+**What comes back, and when.** The next commit that changes an old trace reads the facts of that trace from the index, once, as after an open. It does the same for a row of the saved sums. No answer changes, and no format.
+
+**The memory goes back to the system.** A store that held 10,000 spans or more then asks the allocator to give its free memory back (`give_back`, as after a load). Without that the allocator of Linux (glibc) keeps it.
