@@ -433,6 +433,8 @@ struct Seen {
     copies: Option<(PathBuf, Vec<String>)>,
     /// The write with this name fails, and every later one, or only this one (`once`).
     fail_from: Option<String>,
+    /// The bytes of each read of a `.term` file.
+    term_reads: Vec<std::ops::Range<usize>>,
     once: bool,
     failing: bool,
 }
@@ -495,9 +497,26 @@ impl Watched {
     }
 }
 
+#[derive(Debug)]
+struct WatchedTerms(Arc<dyn FileHandle>, Arc<Mutex<Seen>>);
+
+impl tantivy::HasLen for WatchedTerms {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl FileHandle for WatchedTerms {
+    fn read_bytes(&self, range: std::ops::Range<usize>) -> io::Result<tantivy::directory::OwnedBytes> {
+        self.1.lock().unwrap().term_reads.push(range.clone());
+        self.0.read_bytes(range)
+    }
+}
+
 impl Directory for Watched {
     fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
-        self.inner.get_file_handle(path)
+        let file = self.inner.get_file_handle(path)?;
+        Ok(if path.extension().is_some_and(|e| e == "term") { Arc::new(WatchedTerms(file, self.seen.clone())) } else { file })
     }
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {
         self.inner.delete(path)
@@ -807,4 +826,110 @@ fn a_worker_that_fails_says_why_in_every_order() {
         };
         assert!(error.to_string().contains("no room (test)"), "{first}: {error}");
     }
+}
+
+/// `n` words that no other field has.
+fn words_of(field: Field, n: u64) -> String {
+    let word = |n: u64| format!("w{:x}", (n + field.field_id() as u64 * 10_000).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    (0..n).map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// Everything of the list of a field: each word with its entry, and each document of it with the count and the positions.
+fn list_of(seg: &tantivy::SegmentReader, field: Field) -> Vec<(Vec<u8>, tantivy::postings::TermInfo, Vec<(u32, u32, Vec<u32>)>)> {
+    let list = seg.inverted_index(field).unwrap();
+    let (mut out, mut stream) = (Vec::new(), list.terms().stream().unwrap());
+    while stream.advance() {
+        let mut found = list.read_postings_from_terminfo(stream.value(), IndexRecordOption::WithFreqsAndPositions).unwrap();
+        let mut docs = Vec::new();
+        while found.doc() != TERMINATED {
+            let mut at = Vec::new();
+            found.positions(&mut at);
+            docs.push((found.doc(), found.term_freq(), at));
+            found.advance();
+        }
+        out.push((stream.key().to_vec(), stream.value().clone(), docs));
+    }
+    out
+}
+
+/// `open_inverted_indexes`: dictionaries that are neighbours are read with one read, one behind a large gap is left
+/// alone, and each has the words and the lists that it has when it is opened by itself.
+#[test]
+fn neighbour_dictionaries_are_read_with_one_read() {
+    use tantivy::schema::{TextFieldIndexing, TextOptions, TEXT};
+    let root = tempfile::tempdir().unwrap();
+    let mut schema = tantivy::schema::Schema::builder();
+    // `b` keeps only the documents of a word: the lists of `a` and `b` are read in two ways.
+    let basic = TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer("default").set_index_option(IndexRecordOption::Basic));
+    // In the order of the file. `tiny` is a gap of less than 5%, `big` is not.
+    let fields = [("a", TEXT), ("tiny", TEXT), ("b", basic), ("big", TEXT), ("c", TEXT)].map(|(name, how)| schema.add_text_field(name, how));
+    let unused = schema.add_text_field("unused", TEXT);
+    let [a, tiny, b, big, c] = fields;
+    let folder = Watched::new(root.path());
+    let index = Index::create(folder.clone(), schema.build(), tantivy::IndexSettings { docstore_compression: tantivy::store::Compressor::None, ..Default::default() }).unwrap();
+    let mut writer = one_writer(&index);
+    let mut doc = tantivy::TantivyDocument::default();
+    for (field, words) in [(a, 2000), (tiny, 3), (b, 1500), (big, 3000), (c, 1000)] {
+        doc.add_text(field, words_of(field, words));
+    }
+    writer.add_document(doc).unwrap();
+    // A word in more documents than a block of a list has (128), with another count in each.
+    for n in 1..=300 {
+        writer.add_document(tantivy::doc!(a => "often ".repeat(1 + n % 3), b => "often ".repeat(1 + n % 3))).unwrap();
+    }
+    writer.commit().unwrap();
+    let take = || std::mem::take(&mut folder.seen.lock().unwrap().term_reads);
+    // Each by itself: one read for each.
+    let alone = index.reader().unwrap().searcher();
+    take();
+    let want = fields.map(|f| list_of(alone.segment_reader(0), f));
+    assert_eq!(want.each_ref().map(Vec::len), [2001, 3, 1501, 3000, 1000]);
+    let often = |list: &Vec<(Vec<u8>, _, Vec<(u32, u32, Vec<u32>)>)>| list.iter().find(|w| w.0 == b"often").unwrap().2.clone();
+    assert_eq!((often(&want[0]).len(), often(&want[0])[1].clone()), (300, (2, 3, vec![0, 1, 2])));
+    assert_eq!((often(&want[2]).len(), often(&want[2])[1].clone()), (300, (2, 1, vec![])));
+    let one_by_one = take();
+    assert_eq!(one_by_one.len(), 5, "{one_by_one:?}");
+    // Together, in any order, with a field that has no word and one named twice.
+    let together = index.reader().unwrap().searcher();
+    let seg = together.segment_reader(0);
+    take();
+    seg.open_inverted_indexes(&[c, unused, b, a, b]).unwrap();
+    assert_eq!(take(), [one_by_one[0].start..one_by_one[2].end], "a and b with one read, c not yet");
+    assert!([list_of(seg, a), list_of(seg, b)] == [want[0].clone(), want[2].clone()], "a list that was opened with its neighbour is another one");
+    assert!(take().is_empty());
+    seg.open_inverted_indexes(&[a, b, c]).unwrap();
+    assert!(take().is_empty(), "a and b are open, and c has no neighbour to be read with");
+    assert!(list_of(seg, c) == want[4]);
+    assert_eq!(take(), [one_by_one[4].clone()]);
+    assert!([list_of(seg, tiny), list_of(seg, big)] == [want[1].clone(), want[3].clone()]);
+    assert!(list_of(seg, unused).is_empty());
+}
+
+/// The bytes between the dictionaries of one read are counted together: two gaps that are each under 5% of them, and over
+/// it in sum, end the read before the second one.
+#[test]
+fn many_small_gaps_do_not_add_up_in_one_read() {
+    let root = tempfile::tempdir().unwrap();
+    let mut schema = tantivy::schema::Schema::builder();
+    let fields = ["a", "gap1", "b", "gap2", "c"].map(|name| schema.add_text_field(name, tantivy::schema::TEXT));
+    let folder = Watched::new(root.path());
+    let index = Index::create(folder.clone(), schema.build(), tantivy::IndexSettings { docstore_compression: tantivy::store::Compressor::None, ..Default::default() }).unwrap();
+    let mut writer = one_writer(&index);
+    let mut doc = tantivy::TantivyDocument::default();
+    for (field, words) in fields.into_iter().zip([2000, 150, 2000, 200, 2000]) {
+        doc.add_text(field, words_of(field, words));
+    }
+    writer.add_document(doc).unwrap();
+    writer.commit().unwrap();
+    let take = || std::mem::take(&mut folder.seen.lock().unwrap().term_reads);
+    let alone = index.reader().unwrap().searcher();
+    take();
+    fields.iter().for_each(|f| assert!(!list_of(alone.segment_reader(0), *f).is_empty()));
+    let at = take();
+    let [a, gap1, b, gap2, c] = [0, 1, 2, 3, 4].map(|i| at[i].len());
+    assert!(gap1 * 20 < a + b && gap2 * 20 < a + b + c && (gap1 + gap2) * 20 > a + b + c, "the sizes of this test: {at:?}");
+    let together = index.reader().unwrap().searcher();
+    take();
+    together.segment_reader(0).open_inverted_indexes(&[fields[0], fields[2], fields[4]]).unwrap();
+    assert_eq!(take(), [at[0].start..at[2].end]);
 }

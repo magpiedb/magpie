@@ -1353,8 +1353,8 @@ pub mod testing {
         /// A store with pieces that this thread opens cuts every text of 256 bytes or more, by its content alone, and not
         /// only those that repeat (`seen.rs`): for a test of what comes after the cut.
         pub static CUT_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// `write` and `upsert` of this thread take a trace id or a span id over `span::MAX_ID` bytes, as the builds before
-        /// the rule did: for a test of a store that has such ids.
+        /// `write` and `upsert` of this thread take a trace id or a span id over `span::MAX_ID` bytes, and `write_scores` a
+        /// score with such a key, as the builds before the rule did: for a test of a store that has them.
         pub static OLD_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A store that this thread opens pushes the tables of its cached traces out after every so many batches, as one
         /// with no room does (`Writer::evict_for_room`, D677). 0: never. `PUSHED_OUT` counts the tables.
@@ -7064,13 +7064,18 @@ impl Store {
     }
 
     /// Adds scores. A score replaces the stored score with the same target (trace, span or session), name, source,
-    /// author and eval id. A batch with one invalid score is refused whole (`Score`: the rules of the types).
+    /// author and eval id. A batch with one invalid score is refused whole (`Score`: the rules of the types). These parts
+    /// have at most 65,530 bytes together, and 3 bytes between them count too, or 6 when the score has a session, an author
+    /// or an eval id: the index cannot hold a longer key.
     pub fn write_scores(&self, scores: impl IntoIterator<Item = Score>) -> Result<usize> {
         if self.front.is_none() {
             return Err(Error::ReadOnly);
         }
         // Normalized before the log record is made: the record then holds what the index holds (and no NaN).
         let mut scores: Vec<Score> = scores.into_iter().map(Score::normalized).collect::<Result<_>>()?;
+        if !testing::OLD_IDS.get() {
+            scores.iter().try_for_each(Score::check_key)?;
+        }
         // Masked before the log record too (`Options::mask`): the label and the comment.
         let masked = self.mask.as_ref().map(|m| {
             let mut tally = m.tally();
