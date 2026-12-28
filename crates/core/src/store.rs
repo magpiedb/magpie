@@ -5565,7 +5565,8 @@ impl CommitPoint {
     /// here (`<id>-<generation>-<16 hex digits>.pack`): it comes from a file of the store, and a copy joins it onto
     /// a folder. Empty in a build with no packs.
     pub fn packs(&self) -> Result<Vec<(u64, u32, String)>> {
-        let named = named_packs(&self.spans_meta, "the commit")?;
+        // A payload that is not the payload of a store names no pack: the files are those of Tantivy, as before.
+        let Ok(named) = named_packs(&self.spans_meta, "the commit") else { return Ok(Vec::new()) };
         named.iter().try_for_each(|n| n.check())?;
         Ok(named.into_iter().map(|n| (n.id, n.generation, n.file)).collect())
     }

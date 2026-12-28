@@ -851,6 +851,11 @@ impl Source {
     }
 }
 
+/// `packs/` in the store folder is a part of the old copy of a store in the root layout: it holds the texts of the
+/// packed spans, and a finalize and a purge must remove it. Only a build with packs has the folder; a build with
+/// none passes over a folder of that name, as before.
+const OLD_PACKS: bool = cfg!(feature = "test-next-format");
+
 /// The old copy of a store with a live generation: what `undo` goes back to and `finalize` removes (B10). The
 /// files of the store folder itself (a store that was in the root layout), and every generation folder below the
 /// live one.
@@ -876,7 +881,7 @@ impl OldCopy {
                 if g < live_gen {
                     old.gens.push(e.path());
                 }
-            } else if is_dir && [TRACES_DIR, "wal", wal::SPOOL_DIR, packs::DIR].contains(&name.as_str()) {
+            } else if is_dir && [TRACES_DIR, "wal", wal::SPOOL_DIR, packs::DIR].contains(&name.as_str()) && (name != packs::DIR || OLD_PACKS) {
                 old.root.push(e.path());
             } else if !is_dir && store_file(&name) {
                 old.root.push(e.path());

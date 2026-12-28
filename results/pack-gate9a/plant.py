@@ -30,7 +30,7 @@ bugs=[
  ("the copy of a pack lacks its last byte, and its length is not asked", U, "            std::io::copy(&mut File::open(&a)?, &mut out)?;\n            flushed(&out, &b)?;\n            testing::UPGRADE_PACKS[1].fetch_add(1, Relaxed);\n        }\n        let len = fs::metadata(&b)?.len();", "            std::io::copy(&mut std::io::Read::take(File::open(&a)?, n.len - 1), &mut out)?;\n            flushed(&out, &b)?;\n            testing::UPGRADE_PACKS[1].fetch_add(1, Relaxed);\n        }\n        let len = n.len;"),
  ("a pack with no live row is carried", U, "    for n in named.into_iter().filter(|n| live.contains(&n.id) && kept(n.id)) {", "    for n in named.into_iter().filter(|n| kept(n.id)) {"),
  ("the upgrade carries no pack: every row becomes a live span", U, "    let not = if new { 0 } else { testing::UPGRADE_UNPACK.load(Relaxed) };", "    let not = if new { 0 } else { u64::MAX };"),
- ("the old copy of a store does not include its packs", U, "[TRACES_DIR, \"wal\", wal::SPOOL_DIR, packs::DIR].contains(&name.as_str())", "[TRACES_DIR, \"wal\", wal::SPOOL_DIR].contains(&name.as_str())"),
+ ("the old copy of a store does not include its packs", U, "const OLD_PACKS: bool = cfg!(feature = \"test-next-format\");", "const OLD_PACKS: bool = false;"),
  # the upgrade in place: the commit of the new store
  ("the emptied rows of a pack do not go over", U, "(source.carried.clone(), next))?,", "(source.carried.iter().cloned().map(|mut n| { n.emptied = 0; n }).collect(), next))?,"),
  ("the emptied rows do not go over, and the upgrade does not compare the packs", U, "    if new.packs.named() != want || new.next_pack != next || new.unpack {", "    if { let _ = (want, next); new.unpack } {"),
