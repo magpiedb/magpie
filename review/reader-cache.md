@@ -61,7 +61,7 @@ Bug 7 first passed every test. The check that finds it came after that, in `7ff2
 ## Text for docs/FINDINGS.md
 
 > **F??? A reader on S3 kept purged files in its cache.** After a delete, a purge and the cleanup of the bucket, the cache dir of a read-only server held 36 to 45 blocks of files that no manifest named, one with the deleted word as plain bytes (20 of 20 runs).
->
+
 > With the repair: none, in 50 of 50 runs, for a server that runs, one that starts again and one with a full copy. Limits: a local MinIO, a store of 60 made-up traces; no time was measured.
 
 ## Text for docs/PLAN.md
