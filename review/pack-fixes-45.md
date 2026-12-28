@@ -92,7 +92,6 @@ R3 show that they can fail.
 
 - A trace over a limit is asked again only when the COUNT of its documents changes. A large span that is replaced by
   a small one does not change it, so the trace stays live. It is the class of F1. A limit line, no code.
-- `docs/agents/check-split.py` says FAIL on `claude/pack-int2` too. No instruction file changed here.
 
 ## Tests
 
@@ -118,9 +117,12 @@ One cloud machine, 4 CPUs, as root. Counts, no times. `cargo check --workspace -
 - **The feature off.** By reading the diff: every changed line of the engine is behind the feature. The comparison of
   the written bytes (`results/pack-gate3/bytes.sh`) was not run again.
 
+## The merge at the end
+
+`origin/claude/pack-int2` is merged again at `2c94bb2b` (its stage 2 is done), with no conflict. It brings pages only since
+`b9e128e4`, no code: the runs above are of the code of this branch. 1,222 tests there in the test format, 21 more here.
+
 ## Not done
 
-- **No new merge.** `origin/claude/pack-int2` was still at `b9e128e4` at the end: its stage 2 had not come. That commit
-  holds a merge of `main` already.
 - No timed run, no real data set, no Mac, no loss of power, no server tests, no `bench/magpie/run.sh`.
 - The time of a job on a large store: it goes over the columns up to four times, before it was two.
