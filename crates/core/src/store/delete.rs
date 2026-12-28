@@ -505,7 +505,7 @@ impl Writer {
         if at.seq == of + 1 {
             self.applied_seq = at.seq;
         } else if let Some(tx) = tx.as_ref() {
-            let _ = tx.send(Msg::Op { at, bytes: 0, op: Prepared::Nothing });
+            let _ = tx.send(Msg::Op { at, bytes: 0, op: Prepared::Nothing, ahead: false });
         }
         // (No queue: the store is closing. The record stays in the log, and the next open applies it: it changes
         // nothing.)

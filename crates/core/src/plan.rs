@@ -504,6 +504,8 @@ pub(crate) fn finish_all(budget: &Budget, threads: usize, mut rests: Vec<Rest>) 
             Ok(()) => budget.count(WORDS_LATER, 1),
             Err(_) => {
                 budget.count(WORDS_WITH_NO_ROOM, 1);
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| eprintln!("magpiedb: a load made the words of a text of {} bytes with memory that its limit does not count. No data is wrong or lost. Please report this line.", cut.text.len()));
                 rest_of(&mut BatchWords::new(Budget::unmetered()), cut, plan).expect("an account with no limit");
             }
         }

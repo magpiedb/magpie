@@ -579,8 +579,12 @@ fn by_hand(seed: u64) -> Case {
             }
         }
     }
-    store.commit().unwrap();
+    store.close().unwrap();
     testing::BY_HAND.with_borrow_mut(|m| m.clear());
+    // The close waits for the merges, so the scans of a seed read the same segments in every run. Before, a merge that ended
+    // after the last commit was not seen, and no scan had so many blocks in one segment that the pool let one go.
+    let store = open(&dir, false, block);
+    assert!(store.segment_count() < 8, "seed {seed}: {} segments, a merge is not done", store.segment_count());
     Case { _dir: dir, store, block, written: false, texts }
 }
 

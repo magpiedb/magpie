@@ -1,0 +1,21 @@
+Each line: the run, the commit it ran on, the sum of its "test result" lines. MinIO RELEASE.2025-10-15T17-29-55Z on localhost.
+
+cargo clippy -p magpie-s3 -p magpie-server --all-targets | 1b4ad406 | exit 0
+cargo test --release -p magpie-s3 -p magpie-s3-fault | 1b4ad406 | 78 passed, 0 failed, 0 ignored
+cargo test --release -p magpie-server --test s3 (S3_TESTS=require, older server 0.4.0) | 1b4ad406 | 93 passed, 0 failed, 0 ignored; 9 upgrade tests are in the next line
+the same with --features magpiedb/test-next-format -- upgrade (old server 0.4.0) | 1b4ad406 | 9 passed, 0 failed, 0 ignored
+the same (old server: this build) | 5f1eb0af | 9 passed, 0 failed, 0 ignored
+cargo test --release -p magpie-server (its S3 tests skipped: they are above) | 1b4ad406 | 548 passed, 0 failed, 3 ignored
+cargo test --release -p magpiedb (this change has no file there) | 5f1eb0af | 1045 passed, 0 failed, 49 ignored
+ack_lost_disks_lose_no_answered_write, ack_the_same_kills_with_the_option_off_lose_writes (150 and 30 kills, seed 212) | 5f1eb0af | 2 passed, 0 failed, 0 ignored
+ack_requests_per_second | 5f1eb0af | 1 passed, 0 failed, 0 ignored
+ack_an_older_server_is_refused with the server 0.3.0 | 5f1eb0af | 1 passed, 0 failed, 0 ignored
+two_takeovers_at_once_* (2 tests), 40 times | f4470e27 | 80 passed, 0 failed
+random_schedules, ROW_SCHEDULES=4000 ROW_SEED=11 | f4470e27 | 4000 schedules, 47931 answered records, 1095 schedules where more than one writer answered; 1 passed, 0 failed, 0 ignored
+random_schedules, ROW_SCHEDULES=4000 ROW_SEED=12 | f4470e27 | 4000 schedules, 47973 answered records, 1125 schedules where more than one writer answered; 1 passed, 0 failed, 0 ignored
+random_schedules, ROW_SCHEDULES=4000 ROW_SEED=13 | f4470e27 | 4000 schedules, 48168 answered records, 1136 schedules where more than one writer answered; 1 passed, 0 failed, 0 ignored
+
+Runs with a failure, before the ones above:
+
+S3 suite | 5f1eb0af | 92 passed, 1 failed: two_takeovers_at_once_with_the_check_before_the_claim. MinIO answered 400 IncompleteBody to the first request of a start. Not seen again in the 40 runs and the later suites; the cause is not known.
+S3 suite | ac8dde36 | 92 passed, 1 failed: ack_a_start_killed_at_each_step, "more than 200 steps". The test counted the files of a store that grew with it. Corrected in 72c428af.

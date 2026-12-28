@@ -272,6 +272,9 @@ pub(crate) struct Seen {
     order: AtomicU32,
     /// `testing::CUT_ALL` of the thread that made it.
     all: bool,
+    /// `testing::cuts_aside`.
+    pub aside: AtomicU32,
+    pub ahead: AtomicU32,
 }
 
 impl Default for Seen {
@@ -290,7 +293,7 @@ impl Seen {
     fn of(all: Arc<All>) -> Seen {
         let keys = RandomState::new();
         let shards = std::array::from_fn(|_| Mutex::new(Shard { new: Map::new(&all.account), old: Map::new(&all.account) }));
-        Seen { all_stores: all, holds: AtomicBool::new(false), hasher: Arc::default(), quick: Quick::new(&keys), keys, shards, sorts: Sorts([const { [const { AtomicU32::new(0) }; 2] }; 256]), writes: AtomicU32::new(0), order: AtomicU32::new(0), all: crate::store::testing::CUT_ALL.get() }
+        Seen { all_stores: all, holds: AtomicBool::new(false), hasher: Arc::default(), quick: Quick::new(&keys), keys, shards, sorts: Sorts([const { [const { AtomicU32::new(0) }; 2] }; 256]), writes: AtomicU32::new(0), order: AtomicU32::new(0), all: crate::store::testing::CUT_ALL.get(), aside: AtomicU32::new(0), ahead: AtomicU32::new(0) }
     }
 }
 

@@ -168,6 +168,9 @@ fn pull(prefix: &str, cache: &Path, local: &Path) -> Res<Value> {
     restore(&b, cache, &m)?;
     let download_ms = ms(t0);
     let t = Instant::now();
+    if m.log_in_use() {
+        Store::open(cache, Options::default())?.close()?; // the first open for writing applies the records of the log
+    }
     let store = Store::open(cache, read_only())?;
     let open_ms = ms(t);
     let (got, times) = store_answers(&store)?;

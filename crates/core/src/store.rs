@@ -13,7 +13,7 @@ use std::collections::{hash_map, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::{Relaxed, SeqCst}};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -40,7 +40,7 @@ use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Of, Want};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
 use crate::mask::{Mask, MaskCounts, MaskPolicy};
-use crate::seen::{Seen, SEEN_BYTES};
+use crate::seen::{Marks, Seen, SEEN_BYTES};
 use crate::session::{self, Part};
 use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
@@ -50,6 +50,7 @@ use crate::bulk::Bulk;
 use crate::one_span::{OneSpan, DELETE_BYTES};
 use crate::{switch, tokenizer, Error, Result, Score, Span};
 
+mod ahead;
 mod delete;
 mod known;
 #[cfg(feature = "test-next-format")]
@@ -77,6 +78,9 @@ pub enum Compression {
 pub enum Durability {
     /// No write log. A crash loses what was written after the last commit. The fastest; for bulk loads that can
     /// be run again.
+    ///
+    /// A write is stored when a later `commit` or `close` has returned `Ok`. An error of the disk can come there, after
+    /// `write` returned. A store that is dropped tells no error, so call one of the two before the source of a load goes.
     None,
     /// The write is in the log, in the operating system's memory. It survives a crash of the process, not a
     /// crash of the machine.
@@ -441,11 +445,9 @@ struct PendingTrace {
     /// The dirty hours of the trace (docs/DESIGN-PIECES.md 3.7; an hour is `started_at.div_euclid(HOUR_MS)`): the
     /// commit deletes every document of the trace and hour and writes each again, whole (`Writer::rebuild`). From
     /// its mark on, a write to the hour is not given to the index: the rebuild adds it. Several marks of one hour
-    /// are one entry and one rebuild. The value: the place (file, first byte: `Ref`) of the span whose write made
-    /// the mark; a pending span of the hour with a lower place was given to the index before the mark. A
-    /// `delete_trace` makes a new `PendingTrace`, so its marks go. Change 3a-2 has no hard case yet: only the test
-    /// hook `testing::DIRTY` makes a mark.
-    dirty: std::collections::BTreeMap<i64, (u64, u64)>,
+    /// are one entry and one rebuild. The value: the pending spans of the hour that the index had been given before
+    /// the mark (`mark`), a count for the tests. A `delete_trace` makes a new `PendingTrace`, so its marks go.
+    dirty: std::collections::BTreeMap<i64, usize>,
     /// The tables of the trace when it shares (docs/DESIGN-PIECES.md 3.4): from the first write of this commit on,
     /// moved here from the cache (`Facts::tables`), and back at the commit. None: the trace is PLAIN for its new
     /// writes (it was not in the cache, or the store makes no pieces).
@@ -458,6 +460,11 @@ struct PendingTrace {
     /// may be sent again whole (`Writer::apply`). A guess: no answer hangs on it.
     stored: u64,
     writes: u64,
+}
+
+/// Marks the hour in `PendingTrace::dirty`, before the span whose write makes the mark is one of `facts`.
+fn mark(dirty: &mut std::collections::BTreeMap<i64, usize>, facts: &Facts, hour: i64) {
+    dirty.entry(hour).or_insert_with(|| facts.iter().filter(|x| x.started_at.div_euclid(HOUR_MS) == hour).count());
 }
 
 /// A trace with at least this many spans gets an index of its span ids and a running summary (`Big`). A smaller
@@ -1351,6 +1358,10 @@ pub mod testing {
         /// A store that this thread opens reads its trace ids for the filter of `Writer::number` in a thread of their
         /// own above this many ids (known.rs). 0: always.
         pub static KNOWN_INLINE_IDS: std::cell::Cell<u64> = const { std::cell::Cell::new(super::known::INLINE_IDS) };
+        /// The thread next to the caller of a load (store/ahead.rs), when a write of this thread starts it: this write of
+        /// its own fails (1: the first; 0: none), it panics at its first one (`PANIC_AHEAD`), or it waits half a second
+        /// before each (`SLOW_AHEAD`).
+        pub static FAIL_AHEAD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// The writer thread of a store that this thread opens panics at its first write.
         pub static PANIC_IN_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A store that this thread opens with a log sink waits for `LogSink::ready_at` by this clock, not by the
@@ -1414,6 +1425,16 @@ pub mod testing {
         /// (copies, `write` twice): one for each write of it, in order. A layout is taken out when its span is
         /// written. ONLY in a build with the test feature `test-pieces-by-hand`.
         pub static BY_HAND: std::cell::RefCell<std::collections::HashMap<(String, String), std::collections::VecDeque<[Option<HandText>; 2]>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    pub const PANIC_AHEAD: u32 = u32::MAX;
+    /// See `FAIL_AHEAD`.
+    pub const SLOW_AHEAD: u32 = u32::MAX - 1;
+    /// The next writes of this thread have a layout of `BY_HAND`: this thread makes their documents.
+    pub(crate) fn lays_out_by_hand() -> bool {
+        #[cfg(any(test, feature = "test-pieces-by-hand"))]
+        return BY_HAND.with_borrow(|m| !m.is_empty());
+        #[cfg(not(any(test, feature = "test-pieces-by-hand")))]
+        false
     }
     /// The layout of a span that a test gave (`BY_HAND`), taken out. Read for every span of a write in a build with
     /// the feature, so that the build keeps its mark.
@@ -1934,7 +1955,8 @@ pub mod testing {
     }
     /// Reads every pending span of the store back by its reference, on the writer thread: the spans that are
     /// accepted and not committed, without those that a later `upsert` or `delete_trace` of the same commit took
-    /// away, in the order of the queue. A span that cannot be read back fails the store, as it will fail the
+    /// away, in the order of their places: the order of the queue, but a load with no log has a second file, for the
+    /// writes that ahead.rs makes. A span that cannot be read back fails the store, as it will fail the
     /// commit that needs it (the rebuild of change 3a-2): damaged bytes in the write log leave the mark
     /// `wal/DAMAGED`, a read call that fails two times leaves none. An error too: the store keeps no references
     /// (it has no pieces and makes none, and `READ_BACK` is off).
@@ -1960,7 +1982,7 @@ pub mod testing {
         "documents written by a rebuild: the copy of a committed document",
         // Each one was read back from the write log or the spool by its reference.
         "documents written by a rebuild: a pending span, read back by its reference",
-        "documents given to the index and then deleted by a rebuild",
+        "pending documents of a dirty hour that the index had been given before the mark",
         "writes to a dirty hour that were not given to the index",
         // 5.1: the live documents of the trace, in the segments that hold the hour, whose columns a rebuild read.
         "column visits",
@@ -2076,6 +2098,11 @@ pub mod testing {
     /// that waited at once (1: none waited for another one).
     pub fn words_made(store: &super::Store) -> [u64; 5] {
         store.accounts.as_ref().map_or([0; 5], |b| std::array::from_fn(|i| b.w().notes()[crate::plan::budget::WORDS_NOW + i]))
+    }
+    /// The writes of a load whose texts were cut next to their log record (`record_next_to_cuts`), and those that the thread
+    /// next to the caller made (ahead.rs).
+    pub fn cuts_aside(store: &super::Store) -> [u32; 2] {
+        store.seen.as_ref().map_or([0; 2], |s| [&s.aside, &s.ahead].map(|n| n.load(std::sync::atomic::Ordering::Relaxed)))
     }
     /// Gate 6 (the ledger of the window, rule G6-BUDGET; the design of gate 6, 2.6 (a) and (c)): the three byte
     /// budgets of one store as JSON, read when it is called. W and its two sublimits (`words`, `reload`; null for a
@@ -2613,6 +2640,9 @@ struct WaitingDoc {
 const WORD_THREADS: usize = 4;
 /// With less text than this a thread costs more than it brings.
 const WORD_THREADS_FROM: usize = 256 << 10;
+/// In a load the texts of a write of this many bytes are cut on a thread of their own (`record_next_to_cuts`), and a thread
+/// next to the caller does all that work (ahead.rs).
+const CUT_ASIDE: usize = 512 << 10;
 
 /// A write, ready for the index: validated, documents built.
 enum Prepared {
@@ -2645,7 +2675,10 @@ pub(crate) struct Batch {
 
 enum Msg {
     /// `at`: the number of the record, and where it is in the write log or the spool.
-    Op { at: Appended, bytes: usize, op: Prepared },
+    /// `ahead`: it came through the thread next to the caller (`Shared::ahead`).
+    Op { at: Appended, bytes: usize, op: Prepared, ahead: bool },
+    /// A write of a load, for the thread `magpie-ahead`, which makes an `Op` of it (ahead.rs).
+    Later(ahead::Later),
     /// `testing::read_back`.
     ReadBack(mpsc::SyncSender<Result<Vec<Span>>>),
     /// `Store::drop_before`, or the retention timer (no answer). `cutoff` is a whole hour.
@@ -2680,6 +2713,9 @@ enum Msg {
 struct Shared {
     /// Bytes of spans and scores accepted but not yet indexed.
     queued: Mutex<usize>,
+    /// Of those, the writes that go through the thread next to the caller of a load (ahead.rs `queue_limit`). Changed with
+    /// the lock of `queued` only.
+    ahead: std::sync::atomic::AtomicUsize,
     space: Condvar,
     /// The first error of the writer thread. After it, every write and commit fails with this text.
     failed: Mutex<Option<String>>,
@@ -2704,21 +2740,54 @@ struct Shared {
     bulk: crate::bulk::Counts,
     /// The groups of a bulk load are on (`Store::loading`).
     loading: AtomicBool,
+    /// The writes that the thread next to the caller of a load has and has not made yet, and the bytes that it still writes
+    /// to the spool for them: the disk does not show those yet (ahead.rs `Held`).
+    later: std::sync::atomic::AtomicUsize,
+    unspooled: std::sync::atomic::AtomicU64,
     /// `testing::joining`.
     joining: AtomicBool,
     /// `testing::cached`.
     cached: std::sync::atomic::AtomicU64,
 }
 
+impl Shared {
+    /// A write counts `to` bytes in the queue now, not `from` (0: it has left), and who waits for room looks again.
+    fn recount(&self, from: usize, to: usize, ahead: bool) {
+        let mut queued = self.queued.lock().unwrap();
+        *queued = *queued + to - from;
+        if ahead {
+            self.ahead.store(self.ahead.load(Relaxed) + to - from, Relaxed);
+        }
+        drop(queued);
+        self.space.notify_all();
+    }
+}
+
+/// If a thread of the store ends by a panic, a caller that waits for room in the queue would wait for ever: nobody
+/// else takes spans out of it. This says that the store failed and wakes the callers. (Found with a planted bug
+/// that made `Facts::take` panic: a model test then hung in `Store::submit`. ANU-64.)
+struct Panicked(Arc<Shared>, &'static str);
+
+impl Drop for Panicked {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| self.1.into());
+            // With the lock of the callers' wait, so that none misses the call between its look and its wait.
+            let _queued = self.0.queued.lock().unwrap_or_else(|e| e.into_inner());
+            self.0.space.notify_all();
+        }
+    }
+}
+
 use crate::space::{COMMIT_ROOM, MERGE_ROOM};
 
 /// The room that a store still needs on its volume for what it has taken (space.rs): for the commit of the accepted
 /// writes that no commit holds yet (those in the queue to the writer thread, and those that it has handed to the
-/// index since the last commit), and for the merges that run.
+/// index since the last commit), for their records that are not in the spool yet, and for the merges that run.
 fn pending(shared: &Shared) -> u64 {
     let merging: u64 = shared.merging.iter().map(|m| m.load(Relaxed)).sum();
     let waiting = (*shared.queued.lock().unwrap() as u64).saturating_add(shared.indexed.load(Relaxed));
-    waiting.saturating_mul(COMMIT_ROOM).saturating_add(merging)
+    waiting.saturating_mul(COMMIT_ROOM).saturating_add(merging).saturating_add(shared.unspooled.load(Relaxed))
 }
 
 /// The look of a merge rule at the room on the disk (merge.rs `Room`), for the span index (`which` 0) or the traces
@@ -3081,7 +3150,6 @@ impl Writer {
                     self.uncommitted_held += held;
                     let forced = self.forced();
                     let hour = fact.started_at.div_euclid(HOUR_MS);
-                    let place = fact.at.as_deref().map_or((0, 0), |r| (r.file, r.at));
                     // 3.5, step 1: do the numbers run out? Decided first, before anything of the span is kept: from
                     // then on the option acts as off, and the counter in the commit is `MAX_PIECE`.
                     let cut_pieces: u64 = cuts.iter().flatten().map(|c| c.pieces.len() as u64).sum();
@@ -3149,7 +3217,7 @@ impl Writer {
                     };
                     if load {
                         self.room_for_more(&mut waiting)?;
-                        self.load(&trace_id, cut_text, place);
+                        self.load(&trace_id, cut_text);
                     }
                     // 3.7: the old versions of an `upsert`, BEFORE the new text is planned. A text of the one old
                     // version that may keep its part (3.6: `old`, a candidate) is not lost here: its trial comes
@@ -3250,7 +3318,7 @@ impl Writer {
                         for old_hour in dirty_hours {
                             self.planned[16].fetch_add(1, Relaxed);
                             testing::PIECES_DONE[16].fetch_add(1, Relaxed);
-                            p.dirty.entry(old_hour).or_insert(place);
+                            mark(&mut p.dirty, &p.facts, old_hour);
                             if let Some(t) = &mut p.tables {
                                 t.make_plain(old_hour);
                             }
@@ -3262,7 +3330,7 @@ impl Writer {
                     let p = self.pending.get_mut(&trace_id).expect("numbered above");
                     // The test hook of the dirty mark (change 3a-2): it marks the hour of the span that is written.
                     if forced && !p.dirty.contains_key(&hour) {
-                        p.dirty.insert(hour, place);
+                        mark(&mut p.dirty, &p.facts, hour);
                         if let Some(t) = &mut p.tables {
                             t.make_plain(hour);
                         }
@@ -3315,7 +3383,7 @@ impl Writer {
                                 }
                                 self.planned[16].fetch_add(1, Relaxed);
                                 testing::PIECES_DONE[16].fetch_add(1, Relaxed);
-                                p.dirty.entry(old_hour).or_insert(place);
+                                mark(&mut p.dirty, &p.facts, old_hour);
                                 tables.make_plain(old_hour);
                             }
                         }
@@ -3608,7 +3676,7 @@ impl Writer {
         Ok(span)
     }
 
-    /// The reference of every pending span, in the order of the queue (the order of the log), with the trace id,
+    /// The reference of every pending span, in the order of the places (`testing::read_back`), with the trace id,
     /// the span id and the start of the fact that holds it.
     fn pending_refs(&self) -> Result<Vec<(Ref, String, String, i64)>> {
         let mut refs = Vec::new();
@@ -3689,8 +3757,8 @@ impl Writer {
     /// D): its facts with their piece parts known go into the cache (they take the place of a cached entry with no
     /// tables) and its tables into the pending trace, and the projected bytes are charged to `uncommitted_bytes`.
     /// Refused (a limit, a doubt, an error of a read): nothing changes, and the trace does not share in this commit
-    /// (whole texts, row 2). `place`: where the span of the write is in the log.
-    fn load(&mut self, trace_id: &str, cut_text: u64, place: (u64, u64)) {
+    /// (whole texts, row 2).
+    fn load(&mut self, trace_id: &str, cut_text: u64) {
         let Some(hasher) = self.hasher.clone() else { return };
         // Gate 6 (D-g6l-1, D350): the load reserves what it needs, as it needs it, in the reload sublimit of W. No
         // room there or in W: refused (whole texts, row 2), and the count says it was for room.
@@ -3722,7 +3790,7 @@ impl Writer {
                         let hour = x.started_at.div_euclid(HOUR_MS);
                         let parts = x.pieces.as_deref().expect("a load knows the piece part of each fact");
                         if !parts.iter().all(|&(first, count)| tables.lose(hour, first, count)) {
-                            p.dirty.entry(hour).or_insert(place);
+                            mark(&mut p.dirty, &p.facts, hour);
                             tables.make_plain(hour);
                             hard += 1;
                         }
@@ -3783,7 +3851,8 @@ impl Writer {
         }
         for (id, hour) in hard {
             // Every pending span of the hour came before this mark.
-            self.pending.get_mut(&id).expect("a trace of the list above").dirty.entry(hour).or_insert((u64::MAX, u64::MAX));
+            let p = self.pending.get_mut(&id).expect("a trace of the list above");
+            mark(&mut p.dirty, &p.facts, hour);
         }
         Ok(())
     }
@@ -3927,7 +3996,7 @@ impl Writer {
             #[cfg(feature = "test-next-format")]
             self.pack_touch(self.pending[&trace_id].num, &trace_id, "a rebuild of an hour of");
             let p = &self.pending[&trace_id];
-            let (num, mark) = (p.num, p.dirty[&hour]);
+            let (num, given) = (p.num, p.dirty[&hour]);
             let (mut committed, mut visits): (Vec<(usize, DocId)>, usize) = (Vec::new(), 0);
             if !p.reset {
                 for (ord, seg) in searcher.segment_readers().iter().enumerate() {
@@ -3956,15 +4025,15 @@ impl Writer {
                     }
                 }
             }
+            // In the order of the queue, which the facts keep. (Not that of the places: a load with no log has two files.)
             let mut pending: Vec<Ref> = Vec::new();
             for x in p.facts.iter().filter(|x| x.started_at.div_euclid(HOUR_MS) == hour) {
                 let at = x.at.as_deref().ok_or_else(|| refuse(format!("a rebuild needs the pending span {:?} of trace {trace_id:?} again, and it has no reference into the write log or the spool", x.span_id)))?;
                 pending.push(*at);
             }
-            pending.sort_unstable_by_key(|r| (r.file, r.at)); // the order of the queue
             self.count_rebuild(1, 1);
             self.count_rebuild(10, self.replaying as usize);
-            self.count_rebuild(4, pending.iter().filter(|r| (r.file, r.at) < mark).count());
+            self.count_rebuild(4, given);
             self.count_rebuild(6, visits);
 
             let mut gone: Vec<Box<dyn Query>> = vec![Box::new(TermQuery::new(Term::from_field_text(fs.trace_id, &trace_id), IndexRecordOption::Basic))];
@@ -4766,21 +4835,7 @@ impl Writer {
             shared.failed.lock().unwrap().get_or_insert_with(|| e.to_string());
         };
         let failed = |shared: &Shared| shared.failed.lock().unwrap().clone().map(|m| refuse(format!("the store's writer failed earlier: {m}")));
-        // If this thread ends by a panic, a caller that waits for room in the queue would wait for ever: nobody
-        // else takes spans out of it. Say that the writer failed and wake the callers. (Found with a planted bug
-        // that made `Facts::take` panic: a model test then hung in `Store::submit`. ANU-64.)
-        struct Panicked(Arc<Shared>);
-        impl Drop for Panicked {
-            fn drop(&mut self) {
-                if std::thread::panicking() {
-                    self.0.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| "the writer thread panicked".into());
-                    // With the lock of the callers' wait, so that none misses the call between its look and its wait.
-                    let _queued = self.0.queued.lock().unwrap_or_else(|e| e.into_inner());
-                    self.0.space.notify_all();
-                }
-            }
-        }
-        let _panicked = Panicked(shared.clone());
+        let _panicked = Panicked(shared.clone(), "the writer thread panicked");
         let mut deadline: Option<Instant> = None;
         // The retention timer: when the store opens, then every `RETENTION_PERIOD_MS`.
         let mut next_drop: Option<Instant> = self.opts.retention.map(|_| Instant::now());
@@ -4825,7 +4880,7 @@ impl Writer {
                 },
             };
             match msg {
-                Some(Msg::Op { at, bytes, op }) => {
+                Some(Msg::Op { at, bytes, op, ahead }) => {
                     calm = None; // a commit comes after this write, and it asks the merge rule
                     if shared.failed.lock().unwrap().is_none() {
                         let (part, used) = (Instant::now(), testing::usage(true));
@@ -4843,8 +4898,7 @@ impl Writer {
                     }
                     // Before the bytes leave the queue: the sum of the two (`Front::pending`) never dips.
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed);
-                    *shared.queued.lock().unwrap() -= bytes;
-                    shared.space.notify_all();
+                    shared.recount(bytes, 0, ahead);
                     self.last_op = Instant::now();
                     rest = Some(self.last_op + minute());
                     self.since.get_or_insert(self.last_op);
@@ -4895,6 +4949,7 @@ impl Writer {
                     rest = self.rest(quiet).then(|| Instant::now() + minute());
                 }
                 None => {}
+                Some(Msg::Later(_)) => unreachable!("the thread magpie-ahead makes an Op of it"),
                 Some(Msg::Drop { seq, cutoff, ack }) => {
                     let res = match failed(&shared) {
                         Some(e) => Err(e),
@@ -5929,7 +5984,7 @@ pub struct Store {
     /// `Options::mask`, compiled: for `write`, `upsert` and `write_scores`.
     mask: Option<Mask>,
     /// `Options::pieces` (ANU-72 change 3b-2): which texts are cut, and where (`seen.rs`), with the hasher of
-    /// the pieces (keys in memory only, D92). That is done on the caller's thread, and the writer thread plans them.
+    /// the pieces (keys in memory only, D92). That is done before the writer thread, which plans them.
     seen: Option<Arc<Seen>>,
     /// The store keeps a reference for each pending span (docs/DESIGN-PIECES.md 3.2, 3.8): it has pieces or makes
     /// them, or `testing::READ_BACK` is on. Its log records come with the place of each span, and with
@@ -6048,6 +6103,10 @@ struct Front {
     tx: Queue,
     shared: Arc<Shared>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// The thread next to the caller of a load, from its first large write on (ahead.rs). `tx` then leads to it.
+    ahead: Mutex<Option<JoinHandle<()>>>,
+    /// The calls of `Store::add` that run now.
+    adding: std::sync::atomic::AtomicUsize,
     durability: Durability,
     max_queued_bytes: usize,
     /// The reserve of free space of this store (`Options::min_free_bytes`).
@@ -6087,8 +6146,8 @@ impl Drop for SinkRoom<'_> {
     }
 }
 
-/// The callers' end of the queue to the writer thread. The thread ends when this is empty and the queue is too, so
-/// the thread itself holds only this, never a sender of its own.
+/// The callers' end of the queue to the writer thread, or to the thread before it (ahead.rs). The thread ends when this is
+/// empty and the queue is too, so the thread itself holds only this, never a sender of its own.
 type Queue = Arc<Mutex<Option<mpsc::Sender<Msg>>>>;
 
 impl Front {
@@ -6333,8 +6392,10 @@ pub(crate) fn merge_threads(opts: &Options) -> (usize, usize) {
 /// The threads that one open writer store holds for as long as it is open, with these options: its writer thread,
 /// and for each of its two indexes the indexing workers (`indexing_threads`; 1 for the traces index), a segment
 /// updater and the merge threads (`merge_threads`). Not in it: the search pool, which all stores of the process
-/// share (`search_threads`), and the threads that live only while a segment is written or a commit runs. With a log
-/// sink (`Options::log_sink`) one more: the thread that calls the sink.
+/// share (`search_threads`), the threads that live only while a segment is written or a commit runs, and those that a load
+/// with pieces starts for one write (`WORD_THREADS` less one for the words, and one for the cuts). With a log
+/// sink (`Options::log_sink`) one more: the thread that calls the sink. A store with pieces has one more from its first load
+/// on, until it closes: `magpie-ahead` (store/ahead.rs).
 /// `crates/server/tests/threads.rs` measures it.
 pub(crate) fn store_threads(opts: &Options) -> usize {
     let (merges, trace_merges) = merge_threads(opts);
@@ -6778,7 +6839,10 @@ impl Store {
                     continue; // the record of a drop or a delete that `repair` finished
                 }
                 let op = match op {
-                    Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace, seen.as_deref(), places, check)?.1,
+                    Op::Spans { replace, spans } => {
+                        let marks = seen.as_ref().map(|s| s.cut(&spans)).unwrap_or_default();
+                        prepare_spans(&fields, spans, replace, marks, places, check)?.1
+                    }
                     Op::Scores(scores) => {
                         let bytes = scores.iter().map(score_bytes).sum();
                         Prepared::Scores(scores.into_iter().map(|s| fields.score_to_doc(s)).collect::<Result<_>>()?, bytes)
@@ -6898,6 +6962,8 @@ impl Store {
                 tx,
                 shared,
                 thread: Mutex::new(Some(thread)),
+                ahead: Mutex::new(None),
+                adding: Default::default(),
                 durability: opts.durability,
                 max_queued_bytes: opts.max_queued_bytes,
                 space,
@@ -7062,7 +7128,6 @@ impl Store {
         Ok(())
     }
 
-    /// Puts one write in the log and in the queue to the writer thread.
     /// The log record of a write, or None when the log is off. Made outside every lock: it is the slow part.
     /// With no log: only the spans of a store that keeps references get a record, for the spool.
     fn record(&self, op: &OpRef<'_>) -> Result<Option<Record>> {
@@ -7073,15 +7138,34 @@ impl Store {
         Ok(Some(Wal::encode(op, self.refs)?))
     }
 
-    fn submit(&self, bytes: usize, record: Option<Record>, op: Prepared) -> Result<()> {
+    /// The log record of a write, and how its texts are cut (none in a store that makes no pieces).
+    fn record_and_marks(&self, replace: bool, spans: &[Span]) -> Result<(Option<Record>, Cuts)> {
+        let op = OpRef::Spans { replace, spans };
+        let Some(seen) = &self.seen else { return Ok((self.record(&op)?, Cuts::new())) };
+        if !self.loading() || text_bytes(spans) < CUT_ASIDE {
+            return Ok((self.record(&op)?, seen.cut(spans)));
+        }
+        let (record, marks) = record_next_to_cuts(seen, spans, || self.record(&op));
+        Ok((record?, marks))
+    }
+
+    /// Puts one write in the log and in the queue to the writer thread. `msg`: with the number of the write.
+    fn submit(&self, bytes: usize, record: Option<Record>, msg: impl FnOnce(Appended) -> Msg) -> Result<()> {
+        self.submit_under(None, bytes, record, msg)
+    }
+
+    /// `submit`. `window`: for a write that goes through the thread next to the caller, how much such writes may have in the
+    /// queue (ahead.rs `queue_limit`). Other work does not count there: it could keep the write out for as long as it comes.
+    fn submit_under(&self, window: Option<usize>, bytes: usize, record: Option<Record>, msg: impl FnOnce(Appended) -> Msg) -> Result<()> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         if let Some(m) = f.shared.failed.lock().unwrap().clone() {
             return Err(refuse(format!("the store's writer failed earlier: {m}")));
         }
         // Wait for room first, with no lock held. A write larger than the whole limit goes in alone.
         {
+            let full = |has: usize, limit: usize| has > 0 && has + bytes > limit;
             let mut queued = f.shared.queued.lock().unwrap();
-            while *queued > 0 && *queued + bytes > f.max_queued_bytes {
+            while full(*queued, f.max_queued_bytes) || window.is_some_and(|w| full(f.shared.ahead.load(Relaxed), w)) {
                 // The writer thread makes the room. If it ended by a panic, no room comes (`Writer::run`).
                 if let Some(m) = f.shared.failed.lock().unwrap().clone() {
                     return Err(refuse(format!("the store's writer failed earlier: {m}")));
@@ -7089,6 +7173,9 @@ impl Store {
                 queued = f.shared.space.wait(queued).unwrap();
             }
             *queued += bytes;
+            if window.is_some() {
+                f.shared.ahead.fetch_add(bytes, Relaxed);
+            }
         }
         testing::hold_here(2);
         let sent = (|| {
@@ -7098,7 +7185,7 @@ impl Store {
             let wait = record.is_some() && wal.sync();
             let at = f.append(&mut wal, record)?;
             let tx = f.tx.lock().unwrap();
-            tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?.send(Msg::Op { at, bytes, op }).map_err(|_| refuse("the store's writer has stopped".into()))?;
+            tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?.send(msg(at)).map_err(|_| refuse("the store's writer has stopped".into()))?;
             Ok((wait.then(|| wal.flusher.clone()), at.seq))
         })();
         match sent {
@@ -7112,8 +7199,7 @@ impl Store {
                 f.kept(seq)
             }
             Err(e) => {
-                *f.shared.queued.lock().unwrap() -= bytes;
-                f.shared.space.notify_all();
+                f.shared.recount(bytes, 0, window.is_some());
                 Err(e)
             }
         }
@@ -7224,15 +7310,71 @@ impl Store {
     }
 
     fn add(&self, spans: impl IntoIterator<Item = Span>, replace: bool) -> Result<usize> {
-        match self.prepare(spans.into_iter().collect(), replace)? {
-            Some(batch) => self.put(batch),
-            None => Ok(0),
+        let spans = spans.into_iter().collect();
+        let _adding = self.front.as_ref().map(|f| {
+            f.adding.fetch_add(1, Relaxed);
+            Adding(&f.adding)
+        });
+        let Some((spans, masked)) = self.checked(spans)? else { return Ok(0) };
+        if let Some(f) = self.ahead(&spans) {
+            return self.add_ahead(f, spans, masked, replace);
         }
+        self.put(self.prepare_checked(spans, masked, replace)?)
+    }
+
+    /// The thread next to the caller of a load, when it takes this write (ahead.rs): a large one of a load with pieces, or any
+    /// one behind a write that the thread still has, and no other call writes now. It starts here.
+    fn ahead(&self, spans: &[Span]) -> Option<&Front> {
+        let (f, seen) = (self.front.as_ref()?, self.seen.as_ref()?);
+        let behind = f.shared.later.load(SeqCst) > 0;
+        let large = self.loading() && text_bytes(spans) >= CUT_ASIDE;
+        // (Calls that overlap have no order: each one makes its documents itself, and waits for nobody.)
+        if !(large || behind) || f.adding.load(Relaxed) > 1 || testing::lays_out_by_hand() {
+            return None;
+        }
+        let mut thread = f.ahead.lock().unwrap();
+        if thread.is_none() {
+            let mut tx = f.tx.lock().unwrap();
+            let to = tx.clone()?;
+            let (sender, rx) = mpsc::channel();
+            let ahead = ahead::Ahead { fields: self.fields, seen: seen.clone(), refs: self.refs, keep: self.keep, wal: f.wal.clone(), shared: f.shared.clone(), fail: testing::FAIL_AHEAD.get() };
+            // (No thread left in the system: the caller does the work, as before.)
+            *thread = Some(std::thread::Builder::new().name("magpie-ahead".into()).spawn(move || ahead.run(rx, to)).ok()?);
+            // What was sent before is in the queue of the writer thread; from here on everything goes through the new one.
+            *tx = Some(sender);
+        }
+        Some(f)
+    }
+
+    /// The part of a write that its caller waits for, when `Ahead` does the rest: every check that can refuse it, the reserve,
+    /// and with a log its record.
+    fn add_ahead(&self, f: &Front, spans: Vec<Span>, masked: Option<Vec<u64>>, replace: bool) -> Result<usize> {
+        spans.iter().try_for_each(Span::rules)?;
+        let mut record = match f.durability {
+            Durability::None => None,
+            _ => self.record(&OpRef::Spans { replace, spans: &spans })?,
+        };
+        let places = record.as_mut().map(|r| std::mem::take(&mut r.spans));
+        let (n, bytes) = (spans.len(), spans.iter().map(queued_bytes).sum::<usize>() + ahead::cuts_room(&spans));
+        let spool = if record.is_none() { Wal::record_bytes(replace, &spans)? } else { 0 };
+        self.room(record.as_ref().map_or(spool, |r| r.bytes.len()).max(bytes))?;
+        let held = ahead::Held::new(&f.shared, spool as u64);
+        self.submit_under(Some(ahead::queue_limit(f.max_queued_bytes, bytes)), bytes, record, |at| Msg::Later(ahead::Later { at, bytes, replace, spans, places, held }))?;
+        if let (Some(m), Some(tally)) = (&self.mask, masked) {
+            m.count(&tally);
+        }
+        Ok(n)
     }
 
     /// The first half of a write: all that needs no order (checks, cost, masking, the log record, the documents).
     /// Any thread may do it, side by side with others (`internals::prepare_upsert`). None: no spans.
-    pub(crate) fn prepare(&self, mut spans: Vec<Span>, replace: bool) -> Result<Option<Batch>> {
+    pub(crate) fn prepare(&self, spans: Vec<Span>, replace: bool) -> Result<Option<Batch>> {
+        self.checked(spans)?.map(|(spans, masked)| self.prepare_checked(spans, masked, replace)).transpose()
+    }
+
+    /// The spans of a write as the store takes them (checks, cost, masking), and what was masked. None: no spans.
+    #[allow(clippy::type_complexity)]
+    fn checked(&self, mut spans: Vec<Span>) -> Result<Option<(Vec<Span>, Option<Vec<u64>>)>> {
         // The depth rule, for every way a span comes in, before the log record: a record of the log puts levels
         // of its own around a span, and a span that the log cannot read back stops the next open (span.rs).
         // It is the FIRST thing, before every other reason to return (a read-only store, a store that has
@@ -7260,15 +7402,16 @@ impl Store {
             spans.iter_mut().for_each(|s| m.span(s, &mut tally));
             tally
         });
+        Ok((!spans.is_empty()).then_some((spans, masked)))
+    }
+
+    fn prepare_checked(&self, spans: Vec<Span>, masked: Option<Vec<u64>>, replace: bool) -> Result<Batch> {
         let n = spans.len();
-        if n == 0 {
-            return Ok(None);
-        }
         // The log record is made from the spans before they are turned into documents (which uses them up).
-        let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;
+        let (mut record, marks) = self.record_and_marks(replace, &spans)?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
-        let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.seen.as_deref(), places, self.keep)?;
-        Ok(Some(Batch { spans: n, bytes, record, op, masked }))
+        let (bytes, op) = prepare_spans(&self.fields, spans, replace, marks, places, self.keep)?;
+        Ok(Batch { spans: n, bytes, record, op, masked })
     }
 
     /// The second half: the log and the queue to the writer thread. The calls of it are the order of the writes.
@@ -7278,7 +7421,7 @@ impl Store {
         // of the write is never less than its record in the write log: the count of a span has its input, its
         // output and its error, and its record has its attributes and its events too.
         self.room(bytes.max(record.as_ref().map_or(0, |r| r.bytes.len())))?;
-        self.submit(bytes, record, op)?;
+        self.submit(bytes, record, |at| Msg::Op { at, bytes, op, ahead: false })?;
         // Counted when the write is accepted: a batch that was refused masked nothing in the store.
         if let (Some(m), Some(tally)) = (&self.mask, masked) {
             m.count(&tally);
@@ -7311,9 +7454,9 @@ impl Store {
         if n == 0 {
             return Ok(None);
         }
-        let mut record = self.record(&OpRef::Spans { replace: false, spans: &spans })?;
+        let (mut record, marks) = self.record_and_marks(false, &spans)?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
-        let (bytes, op) = prepare_spans_how(&self.fields, spans, false, self.seen.as_deref(), places, self.keep, false)?;
+        let (bytes, op) = prepare_spans_how(&self.fields, spans, false, marks, places, self.keep, false)?;
         Ok(Some(Batch { spans: n, bytes, record, op, masked: None }))
     }
 
@@ -7371,7 +7514,7 @@ impl Store {
             // in the log, and what is accepted counts in the queue and in the index until its commit.
             let bytes = scores.iter().map(score_bytes).sum::<usize>().max(record.as_ref().map_or(0, |r| r.bytes.len()));
             self.room(bytes)?;
-            self.submit(bytes, record, Prepared::Scores(docs, bytes))?;
+            self.submit(bytes, record, |at| Msg::Op { at, bytes, op: Prepared::Scores(docs, bytes), ahead: false })?;
         }
         if let Some((m, tally)) = masked {
             m.count(&tally);
@@ -7384,7 +7527,7 @@ impl Store {
     /// privacy (many traces, a user, a session, an answer that says what went, the bytes off the disk), use
     /// `delete_traces` and `purge_deleted`.
     pub fn delete_trace(&self, trace_id: &str) -> Result<()> {
-        self.submit(0, self.record(&OpRef::DeleteTrace(trace_id))?, Prepared::DeleteTrace(trace_id.to_string()))
+        self.submit(0, self.record(&OpRef::DeleteTrace(trace_id))?, |at| Msg::Op { at, bytes: 0, op: Prepared::DeleteTrace(trace_id.to_string()), ahead: false })
     }
 
     /// Retention: removes every span that started before `cutoff_ms`, rounded DOWN to a whole hour (the saved sums
@@ -7465,8 +7608,10 @@ impl Store {
         #[cfg(feature = "test-next-format")]
         f.pack.end();
         f.tx.lock().unwrap().take(); // the thread sees the queue close, commits what is left, and ends
-        if let Some(t) = f.thread.lock().unwrap().take() {
-            let _ = t.join();
+        for thread in [&f.ahead, &f.thread] {
+            if let Some(t) = thread.lock().unwrap().take() {
+                let _ = t.join();
+            }
         }
         #[cfg(feature = "test-next-format")]
         if let Some(t) = f.pack_thread.lock().unwrap().take() {
@@ -7612,27 +7757,64 @@ impl Drop for Store {
     }
 }
 
-/// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized. `seen` (a store
-/// with `Options::pieces`): the long texts that repeat are cut into pieces here, on the caller's thread, with the
-/// identity of each piece; the writer thread plans them. `places`: of the spans in their log record. `keep`:
+/// How the input and the output of each span of a write are cut (`Seen::cut`). Empty: a store that makes no pieces.
+type Cuts = Vec<[Option<Marks>; 2]>;
+
+/// A log record, and how the texts of its spans are cut by a thread next to this one. Each of the two reads every byte of the
+/// texts.
+fn record_next_to_cuts<R>(seen: &Seen, spans: &[Span], record: impl FnOnce() -> R) -> (R, Cuts) {
+    std::thread::scope(|scope| {
+        let aside = std::thread::Builder::new().name("magpie-cuts".into()).spawn_scoped(scope, || seen.cut(spans));
+        let record = record();
+        let marks = match aside {
+            Ok(t) => {
+                seen.aside.fetch_add(1, Relaxed);
+                t.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            }
+            Err(_) => seen.cut(spans), // no thread left in the system
+        };
+        (record, marks)
+    })
+}
+
+fn text_bytes(spans: &[Span]) -> usize {
+    spans.iter().map(|s| s.input.len() + s.output.len()).sum()
+}
+
+/// What one queued span holds in memory: its texts once (in the document, or cut), plus the document's own structure and the
+/// summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`).
+fn queued_bytes(s: &Span) -> usize {
+    span_texts(s) + 4096
+}
+
+/// One call of `Store::add` (`Front::adding`).
+struct Adding<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl Drop for Adding<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Relaxed);
+    }
+}
+
+/// Spans -> (bytes held while queued, the write ready for the index). The spans must be normalized. `marks` (a store
+/// with `Options::pieces`): how the long texts that repeat are cut into pieces (`Seen::cut`), with the identity of each
+/// piece; the writer thread plans them. `places`: of the spans in their log record. `keep`:
 /// `testing::READ_BACK`.
-fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, seen: Option<&Seen>, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
-    prepare_spans_how(fields, spans, replace, seen, places, keep, true)
+fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, marks: Cuts, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
+    prepare_spans_how(fields, spans, replace, marks, places, keep, true)
 }
 
 /// `rules` false: no question to `Span::rules` (`Store::replay` only: a span out of a store is carried as it is).
-fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, seen: Option<&Seen>, places: Vec<Place>, keep: bool, rules: bool) -> Result<(usize, Prepared)> {
+fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, marks: Cuts, places: Vec<Place>, keep: bool, rules: bool) -> Result<(usize, Prepared)> {
     let mut bytes = 0;
-    let mut marks = seen.map(|s| s.cut(&spans)).unwrap_or_default().into_iter();
+    let mut marks = marks.into_iter();
     let items = spans
         .into_iter()
         .map(|s| {
             let marks = marks.next().unwrap_or_default();
             let (text, texts) = ((s.input.len() + s.output.len()) as u64, span_texts(&s));
-            // What one queued span holds in memory: its texts once (in the document, or cut), plus the document's
-            // own structure and the summary fact. 4 KB for those was measured on 1 KB spans (stress `memory`). What a
-            // cut text holds next to its text (its pieces and their identities) is counted below.
-            bytes += texts + 4096;
+            // What a cut text holds next to its text (its pieces and their identities) is counted below.
+            bytes += queued_bytes(&s);
             let (trace_id, fact) = (s.trace_id.clone(), SpanFact::of(&s));
             let kept = keep.then(|| Box::new(s.clone()));
             #[cfg(any(test, feature = "test-pieces-by-hand"))]
@@ -7698,8 +7880,9 @@ mod tests {
         a.input = (0..60_000).map(|k| format!("w{k} ")).collect();
         let mut b = span("t", "b", 2);
         (b.input, b.output) = (format!("{}and more", a.input), "short".into());
-        let (off, _) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, None, vec![], false).unwrap();
-        let (on, prepared) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, Some(&seen), vec![], false).unwrap();
+        let (off, _) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, vec![], vec![], false).unwrap();
+        let marks = seen.cut(&[a.clone(), b.clone()]);
+        let (on, prepared) = prepare_spans(&fields, vec![a.clone(), b.clone()], false, marks, vec![], false).unwrap();
         let Prepared::Spans { items, .. } = prepared else { panic!("spans") };
         let sides: Vec<usize> = items.iter().flat_map(|i| i.cuts.iter().flatten()).map(|c| c.side_bytes()).collect();
         assert!(sides.len() == 2 && sides.iter().all(|s| *s > 5_000), "{sides:?}");
