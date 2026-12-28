@@ -257,11 +257,16 @@ impl Store {
     /// `segments_with_deleted` 0, no file of the store holds a document that was deleted before the call: not its text,
     /// not its ids, not its words in the dictionaries.
     ///
-    /// Three limits:
+    /// The folder then holds no file of a segment that a commit no longer names, and this store holds none open. The
+    /// call waits for that, also for a merge of the store that still read an old segment.
+    ///
+    /// Four limits:
     ///
     /// - The files are unlinked, not overwritten: what the file system and the drive do with freed blocks is theirs.
     /// - A read-only store in another process, and a query that is running, hold the old files open until they move on
     ///   (about 0.5 s).
+    /// - An `Export` that began before the delete is not stopped. It still gives the deleted spans, and the bytes of
+    ///   its files stay on the disk until it is dropped. Drop every export before a purge that must be complete.
     /// - Copies outside the store folder (backups, files uploaded to S3) are not touched.
     ///
     /// The cost is the live documents of those segments (`docs_rewritten`), however few were deleted. A user with
@@ -323,7 +328,18 @@ impl Store {
                 break;
             }
         }
-        let left = self.ask(Msg::Purged)?;
+        // A merge of the merge rule that held a segment of a merge of this purge, and lost: it cannot be taken, and
+        // until it ends it keeps the files of that old segment in the folder and writes a new segment that no commit
+        // will name. Both can hold the deleted text. The end waits for each such merge (`Writer::purge_end`), on this
+        // thread: the writer thread goes on with the writes.
+        let mut wait = Duration::from_millis(1);
+        let left = loop {
+            match self.ask(Msg::Purged)? {
+                Some(left) => break left,
+                None => std::thread::sleep(wait),
+            }
+            wait = (wait * 2).min(Duration::from_millis(50));
+        };
         // A segment of the last round that is still there was not written again by anyone: a real failure.
         if let Some(id) = tried.iter().find(|id| left.contains(id)) {
             return Err(refuse(format!("purge: segment {} could not be written again; its deleted documents are still on disk ({why})", id.uuid_string())));
@@ -694,16 +710,30 @@ impl Writer {
         Ok(jobs)
     }
 
-    /// The end of a purge: this store's readers move to the segments as they are now, so the files of the old
-    /// segments are held by no one here and their bytes are free. (Between commits the readers stay on the
-    /// segments of the last commit; a merge alone does not move them.) Returns the segments with deleted documents.
-    pub(super) fn purge_end(&mut self) -> Result<Vec<SegmentId>> {
+    /// The end of a purge. None: a merge still runs that cannot be taken (`lost_merges`); the caller asks again.
+    ///
+    /// First no such merge runs: each has ended, and removed the files of its new segment and of the old segments
+    /// that it kept (`SegmentUpdater::end_merge` of our Tantivy). The purge started every merge that can make one
+    /// (a second merge of a segment that is in a merge), and has waited for its own, so none comes after this look.
+    /// Then one garbage collection more, and this store's readers move to the segments as they are now, so the
+    /// files of the old segments are held by no one here and their bytes are free. (Between commits the readers
+    /// stay on the segments of the last commit; a merge alone does not move them.) Returns the segments with
+    /// deleted documents.
+    pub(super) fn purge_end(&mut self) -> Result<Option<Vec<SegmentId>>> {
+        if self.lost_merges()? {
+            return Ok(None);
+        }
         self.settle()?;
         self.reader.reload()?;
         self.treader.reload()?;
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
         self.known.let_go();
-        self.dead_segments()
+        self.dead_segments().map(Some)
+    }
+
+    /// Says if a merge of either index runs that cannot be taken: another merge of one of its segments ended first.
+    fn lost_merges(&self) -> Result<bool> {
+        Ok(self.index.lost_merges().wait()? || self.traces.lost_merges().wait()?)
     }
 }
 

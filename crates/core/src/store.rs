@@ -2529,7 +2529,7 @@ enum Msg {
     /// One round of `Store::purge_deleted` (`Writer::purge_round`).
     Purge { first: bool, clean: HashSet<SegmentId>, ack: mpsc::SyncSender<Result<Vec<delete::Rewrite>>> },
     /// The end of `Store::purge_deleted` (`Writer::purge_end`).
-    Purged(mpsc::SyncSender<Result<Vec<SegmentId>>>),
+    Purged(mpsc::SyncSender<Result<Option<Vec<SegmentId>>>>),
     /// Commit everything before this message, then answer.
     Flush(mpsc::SyncSender<Result<u64>>),
     /// Commit, wait for merges, answer, stop.

@@ -152,6 +152,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - A test secret with a repeat inside it is not stored as it is by LZ4, so a raw search of the files does not find it. Use fixed letters with no four letters twice, and search for the middle (`unique`, `holding` in `tests/delete.rs`). Never make a secret from the process id: 13.6% of the ids gave a repeat, and the test failed by chance (F41).
 - `unique` (`tests/delete.rs`) has a word for the tags 1 to 17 only: at tag 18 no letter fits (the panic "no letter fits"). A test with a store of its own takes the tags again (`bytes_of_stored_pieces_gone`).
 - `purge_deleted` (D47) uses `IndexWriter::merge` on one segment. Tantivy does not check that a segment is already in a merge: the second merge to end fails, which is not fatal. The purge handles it with a second round.
+- A purge returns only when no merge runs that lost (F???, D???). The merge rule and the purge can merge one segment; the second to end is not taken, and until then it keeps the old files, with the deleted text. `Writer::purge_end` waits (`IndexWriter::lost_merges`, our Tantivy row 21). Never drop that wait: `tests/purge_leaves.rs`.
 - The purge's groups come from `CappedMerges::purge_plan`, which runs the rule's own code. Never write a second ordering. Round 2 is each segment alone: the proof in `Store::purge_deleted` needs that.
 - The cascade of session scores is in `delete_inner` and in `commit_inner` (drop only). The references are `State::delete_traces`, `State::drop_before`, `Model::empty_sessions`.
 
