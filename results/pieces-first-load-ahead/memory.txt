@@ -1,0 +1,60 @@
+Peak memory of one load, in MB (1,000,000 bytes). 2026-12-28, 16:15 to 16:31, one laptop with other work, two rounds in turns.
+rss: ru_maxrss at the end of the load (bench field peak_rss_bytes). On macOS it counts pages that the allocator has given back
+and the system has not taken yet. footprint: "peak memory footprint" of /usr/bin/time -l, for the whole process.
+load: seconds, for direction only (the laptop was busy). seg: segments. disk: MB after the load.
+off      the new code, no pieces         main-on  98b3926d, with pieces
+373-on   373ff25e, with pieces           new64:3  the new code, with pieces (queue: a quarter of max_queued_bytes, or 3 writes)
+
+off small p0 rss 1734 load 4.52 seg 17 disk 465.8 foot 1550
+main-on small p1 rss 1694 load 6.37 seg 17 disk 475.3 foot 1454
+373-on small p1 rss 1841 load 6.02 seg 17 disk 475.3 foot 1508
+new64:3 small p1 rss 1824 load 5.9 seg 17 disk 475.3 foot 1461
+off real-swe-smith p0 rss 1165 load 3.73 seg 16 disk 342.1 foot 995
+main-on real-swe-smith p1 rss 987 load 5.54 seg 12 disk 299.6 foot 809
+373-on real-swe-smith p1 rss 1273 load 4.58 seg 12 disk 299.6 foot 1110
+new64:3 real-swe-smith p1 rss 1096 load 4.78 seg 12 disk 299.6 foot 936
+off real-lmcache p0 rss 659 load 2.63 seg 44 disk 393.4 foot 588
+main-on real-lmcache p1 rss 623 load 4.44 seg 24 disk 85.6 foot 531
+373-on real-lmcache p1 rss 772 load 3.99 seg 24 disk 85.6 foot 639
+new64:3 real-lmcache p1 rss 599 load 4.22 seg 24 disk 85.6 foot 512
+off small p0 rss 1741 load 6.57 seg 17 disk 465.8 foot 1570
+main-on small p1 rss 1689 load 7.79 seg 17 disk 475.3 foot 1284
+373-on small p1 rss 1880 load 6.17 seg 17 disk 475.3 foot 1483
+new64:3 small p1 rss 1819 load 6.22 seg 17 disk 475.3 foot 1421
+off real-swe-smith p0 rss 1156 load 3.94 seg 16 disk 342.1 foot 1035
+main-on real-swe-smith p1 rss 979 load 6.23 seg 12 disk 299.6 foot 824
+373-on real-swe-smith p1 rss 1350 load 5.53 seg 12 disk 299.6 foot 1218
+new64:3 real-swe-smith p1 rss 1119 load 6.53 seg 12 disk 299.6 foot 994
+off real-lmcache p0 rss 580 load 3.19 seg 44 disk 393.4 foot 569
+main-on real-lmcache p1 rss 654 load 4.67 seg 24 disk 85.6 foot 581
+373-on real-lmcache p1 rss 757 load 4.23 seg 24 disk 85.6 foot 638
+new64:3 real-lmcache p1 rss 615 load 4.63 seg 24 disk 85.6 foot 510
+off heavy p0 rss 1538 load 11.98 seg 64 disk 1592.9 foot 1202
+main-on heavy p1 rss 1370 load 15.14 seg 64 disk 1080.5 foot 1099
+373-on heavy p1 rss 1527 load 15.17 seg 64 disk 1080.5 foot 1245
+new64:3 heavy p1 rss 1399 load 18.59 seg 64 disk 1080.5 foot 1094
+off real-wildchat p0 rss 2193 load 5.8 seg 13 disk 536.3 foot 1892
+main-on real-wildchat p1 rss 1811 load 8.76 seg 12 disk 530.7 foot 1612
+373-on real-wildchat p1 rss 2121 load 9.86 seg 12 disk 530.7 foot 1717
+new64:3 real-wildchat p1 rss 2090 load 10.0 seg 12 disk 530.7 foot 1819
+off heavy p0 rss 1499 load 18.02 seg 64 disk 1592.9 foot 1085
+main-on heavy p1 rss 1301 load 26.68 seg 64 disk 1080.5 foot 981
+373-on heavy p1 rss 1553 load 22.43 seg 64 disk 1080.5 foot 1214
+new64:3 heavy p1 rss 1404 load 18.58 seg 64 disk 1080.5 foot 1084
+off real-wildchat p0 rss 2153 load 7.62 seg 13 disk 536.3 foot 1922
+main-on real-wildchat p1 rss 1727 load 11.34 seg 12 disk 530.7 foot 1470
+373-on real-wildchat p1 rss 2146 load 9.74 seg 12 disk 530.7 foot 1862
+new64:3 real-wildchat p1 rss 2125 load 9.71 seg 12 disk 530.7 foot 1884
+
+An earlier run on `small` (16:10 to 16:14), rss only. The number after "new" is the limit of the queue: MiB, or so many writes.
+new256:9 small p1 rss 1958 and 1925
+new64:3  small p1 rss 1947 and 1845
+new64:2  small p1 rss 1941 and 1894
+new32:2  small p1 rss 1965 and 1895
+
+The index of each group of `small` at its end (SegmentWriter::mem_usage, printed by a scratch build), MiB:
+no pieces, 15 groups of 51,000 to 52,000 documents: 53 to 54, and the last one, 23,982 documents: 38
+pieces, 15 groups of 52,000 documents: 67 to 68, and the last one, 9,982 documents: 31
+
+The most groups of `small` at once (bench field bulk_load.most_groups_at_once, 3 rounds of the timed run):
+no pieces: 7, 7, 7 (98b3926d) and 7, 8, 7 (373ff25e); pieces: 5, 5, 5 (98b3926d) and 7, 7, 7 (373ff25e)

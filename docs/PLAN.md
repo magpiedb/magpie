@@ -1140,6 +1140,7 @@ Not decided: the choice of the search inside a filter (D189, D300) for a phrase 
 | D739 | BUILT. Changes D730. The facts of a load and its pieces share one part of the memory: a commit comes when the two together fill it. So a load whose pieces need little memory commits as seldom as one without pieces, and the limit of a load is the same (F218). |
 | D750 | BUILT. In a load the texts of a large write (512 KiB or more) are cut next to its log record, on a thread of their own (F219). Alone it made two of five sets 4% slower, so it goes to `main` only together with D751. |
 | D751 | BUILT. In a load of a store with pieces one thread next to the caller makes the cuts and the documents of the large writes, and with no log their record. From its first write on every message to the writer thread goes through it, so the order of the calls stays. An error there fails the store (F221). Its rules: `crates/core/docs/agent-ahead.md`. |
+| D752 | BUILT. A write that goes to the thread of D751 waits while the queue holds more than a quarter of `max_queued_bytes`, or three writes of its size. It counts room for its cuts before it is let in. The caller has no other work now, so the queue filled up to 256 MiB (F221). |
 
 ## Reads of stored text, with pieces on and off (ANU-72, 2026-12-27)
 

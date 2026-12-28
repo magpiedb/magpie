@@ -12797,7 +12797,11 @@ Shares in percent, with D739 and pieces on:
 
 ## F221. One thread next to the caller of a load does the work that pieces add for the caller
 
-**Status: COUNTED (shares of samples), no share is a time.** Date: 2026-12-28. One laptop, 10 CPUs, with other work, one run for each number. Files: `results/anu72-writes/load-phases-ahead.txt`, `load-groups.jsonl`. Decision D751. The time of a load with it: not measured yet.
+**Status: MEASURED on battery power.** Date: 2026-12-28. One laptop, 10 CPUs. Decisions D751 and D752.
+
+- The times: 15:43 to 15:52, one session, 3 rounds, the two builds in turns. Files: `results/pieces-first-load-ahead/`.
+- The peak memory: a later run, with other work. File: `memory.txt` there.
+- The shares of samples: with other work, one run for each number. Files: `results/anu72-writes/load-phases-ahead.txt`, `load-groups.jsonl`.
 
 **The change.** In a load of a store with pieces the thread `magpie-ahead` makes the spool record, the cuts and the documents of the large writes. The caller checks its spans, takes the number of the write and goes on. The rules of the thread: `crates/core/docs/agent-ahead.md`.
 
@@ -12817,22 +12821,47 @@ Shares in percent, with pieces:
 
 **What stays the same.** The groups of each commit, the segments, and the bytes on disk (within 0.001%). The instructions are 0.2 to 0.7% more. A store with no pieces has no such thread.
 
-**The memory.** The peak with pieces, in MiB: 1,161 (`heavy`), 1,655 (`small`), 2,026 (`real-wildchat`), 1,211 (`real-swe-smith`), 654 (`real-lmcache`). Without pieces: 1,331, 1,709, 1,906, 1,309 and 870. The limit of a load is the same, and `tests/load_memory.rs` holds it.
+**The times with pieces**, median of 3. Before is 98b3926d, now is 373ff25e (D750 and D751 together):
+
+| Set | Load, before | Load, now | Now / before | Now, with pieces / without |
+|---|---|---|---|---|
+| `heavy` | 14.02 s | 13.37 s | 0.95 | 1.25 |
+| `small` | 6.94 s | 6.34 s | 0.91 | 1.27 |
+| `real-wildchat` | 7.58 s | 6.86 s | 0.90 | 1.31 |
+| `real-swe-smith` | 6.37 s | 5.18 s | 0.81 | 1.18 |
+| `real-lmcache` | 3.94 s | 3.38 s | 0.86 | 1.22 |
+
+On `real-swe-smith` and `real-lmcache` the ranges of the two builds do not meet. On the other three they overlap. Without pieces the loads took 0.99 to 1.02 times as long.
+
+**The memory went up, and came back.** The caller has no other work now, so it filled the queue up to `max_queued_bytes`, 256 MiB. Before, the queue was nearly empty. So a write that goes to the thread waits for less now: a quarter of that, or three writes of its size (D752).
+
+Peak memory in MB (`ru_maxrss`), two runs each:
+
+| Set | Without pieces | 98b3926d | 373ff25e | With D752 |
+|---|---|---|---|---|
+| `heavy` | 1,538 and 1,499 | 1,370 and 1,301 | 1,527 and 1,553 | 1,399 and 1,404 |
+| `small` | 1,734 and 1,741 | 1,694 and 1,689 | 1,841 and 1,880 | 1,824 and 1,819 |
+| `real-wildchat` | 2,193 and 2,153 | 1,811 and 1,727 | 2,121 and 2,146 | 2,090 and 2,125 |
+| `real-swe-smith` | 1,165 and 1,156 | 987 and 979 | 1,273 and 1,350 | 1,096 and 1,119 |
+| `real-lmcache` | 659 and 580 | 623 and 654 | 772 and 757 | 599 and 615 |
+
+**`small` stays 5% above.** The queue is not the cause there: a queue of 32 MiB gave the same peak. Seven groups are built at once now, as in a load without pieces. Before, there were five. The index of a group is 67 MB with pieces and 53 MB without.
+
+**What macOS counts.** `ru_maxrss` has pages that the allocator gave back and the system did not take yet. The peak of the footprint has none of them. For `small` it was 1,461 and 1,421 MB with pieces, and 1,550 and 1,570 without.
 
 **A changed answer.** With no log, a write that meets a full disk now returns `Ok`, and the commit gives the error. Before, the call itself gave it. In both cases every later write is refused, and the next open has the last commit.
 
 **A hard stop in the middle.** With a log the next open has every write whose call returned, also those that the thread still had. With none it has the last commit.
 
-**After a review.** Four points changed, each with a test that failed before:
+**After a review.** Five points changed, each with a test that failed before:
 
 - With no log, a large write asked the reserve of the disk for its texts only. Now it asks for its whole record, and for the records that the thread has not written yet.
 - A small write behind a large one was cut before it, so two runs of the same calls could make other pieces. Now it is cut after it.
 - A rebuild of a dirty hour took the pending spans by their place in the spool, which has two files now. Now it takes them in the order of the writes. No wrong answer was seen.
+- The queue counted the cuts of a waiting write only when they were made, so it could go over `max_queued_bytes`. Now it has room for them before the write is let in.
 - A test looked for the spool in the wrong folder of a store with generations.
 
-**A limit.** The queue counts what the cuts of a waiting write hold only when they are made. So it can go over `max_queued_bytes` by that much.
-
-**Tests.** Seven in `tests/bulk_pieces.rs`, two in `tests/disk_space.rs` (one on a disk that really fills), and one of the spool file in `src/wal.rs`. Five planted errors each fail one of them:
+**Tests.** Eight in `tests/bulk_pieces.rs`, two in `tests/disk_space.rs` (one on a disk that really fills), and one of the spool file in `src/wal.rs`. Five planted errors each fail one of them:
 
 - an error that is not told,
 - a wrong order,

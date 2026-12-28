@@ -22,7 +22,7 @@ use super::*;
 /// A write that has its number and no documents yet.
 pub(super) struct Later {
     pub at: Appended,
-    /// What it counts in the queue.
+    /// What it counts in the queue: with room for its cuts (`cuts_room`) until they are made.
     pub bytes: usize,
     pub replace: bool,
     pub spans: Vec<Span>,
@@ -52,6 +52,21 @@ impl Drop for Held {
         self.0.later.fetch_sub(1, SeqCst);
         self.0.space.notify_all();
     }
+}
+
+/// Room for what the cuts of a write hold next to its texts (`CutText::side_bytes`), before they are made. A piece has a
+/// quarter of `TARGET` bytes or more, and the list of the places can have room for twice as many; the 4 KB of each span
+/// take the rest. (A piece that ends where an earlier text ended can be shorter: what a write then holds over this is
+/// counted when it is made.)
+pub(super) fn cuts_room(spans: &[Span]) -> usize {
+    text_bytes(spans) / (crate::cut::TARGET / 4) * (2 * size_of::<(usize, u32)>() + size_of::<crate::cut::PieceId>())
+}
+
+/// How much may be in the queue with a write of so many bytes that goes to the thread: three of its size, or a quarter of
+/// `Options::max_queued_bytes`. One is at the writer thread, one in work here and one is ready; more only wait in memory (the
+/// queue filled up to its limit, F221).
+pub(super) fn queue_limit(most: usize, bytes: usize) -> usize {
+    (most / 4).max(bytes.saturating_mul(3))
 }
 
 /// Waits until the thread has no write, or the store has failed.
@@ -127,7 +142,10 @@ impl Ahead {
             }
         };
         let (made, op) = prepare_spans_how(&self.fields, spans, replace, marks, places, self.keep, false)?;
-        *self.shared.queued.lock().unwrap() += made - bytes; // what the cuts hold next to the texts
+        let mut queued = self.shared.queued.lock().unwrap();
+        *queued = *queued + made - bytes; // the room for the cuts that they did not need goes back
+        drop(queued);
+        self.shared.space.notify_all();
         self.seen.ahead.fetch_add(1, Relaxed);
         Ok(Msg::Op { at, bytes: made, op })
     }

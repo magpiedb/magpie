@@ -78,8 +78,11 @@ What the process had in its queues is gone. What the next open finds:
 
 ## The memory
 
-- A write counts in the queue (`Shared::queued`) from its call until the writer thread has it. What its cuts hold is added when they are made.
-- One write at a time is in the hands of the thread. So the queue can go over its limit by what the cuts of the waiting writes hold: never by more texts.
+- A write counts in the queue (`Shared::queued`) from its call until the writer thread has it.
+- It counts room for its cuts too, before it is let in (`cuts_room`): a quarter of its texts. What the cuts do not need goes back when they are made. So the queue stays under `max_queued_bytes`.
+- The queue of this thread is smaller than `max_queued_bytes`: a quarter of it, or three writes of the size of the new one (`queue_limit`). Three writes keep the thread and the writer thread at work.
+- Before that limit the queue filled up to 256 MiB of texts, because the caller has no other work now (F221). More than three writes only wait.
+- A write that does not go to this thread has the whole `max_queued_bytes`, as before.
 
 ## The spool file
 
@@ -100,6 +103,7 @@ What the process had in its queues is gone. What the next open finds:
 | an error, a panic, and the next open | `a_write_that_fails_next_to_the_caller_fails_the_commit` |
 | a hard stop with writes in the thread, and a torn record in the spool | `a_hard_stop_with_writes_in_the_thread_next_to_the_caller` |
 | a full disk | `a_full_disk_in_a_load_is_named_by_the_commit` (`tests/disk_space.rs`, macOS) |
+| the queue | `the_queue_of_a_load_has_room_for_the_cuts_and_holds_three_writes` |
 | the reserve | `a_large_write_of_a_load_asks_for_the_room_of_the_records_that_wait` (`tests/disk_space.rs`) |
 | the spool file | `the_mark_and_the_spool` (`src/wal.rs`) |
 

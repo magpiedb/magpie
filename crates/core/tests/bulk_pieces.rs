@@ -730,6 +730,33 @@ fn a_small_write_behind_a_large_one_is_cut_after_it() {
     }
 }
 
+/// The queue of a load has room for what the cuts of a write will hold BEFORE the write is let in, so it never passes
+/// `max_queued_bytes`; and with the thread next to the caller at most three writes of one size are in it.
+#[test]
+fn the_queue_of_a_load_has_room_for_the_cuts_and_holds_three_writes() {
+    let text = |n: u64| (0..4).map(|t| span(t, n, n as i64, chat(t, 130), String::new())).collect::<Vec<_>>();
+    let base: usize = text(0).iter().map(|s| s.input.len() + 4096).sum();
+    // The texts of two writes fill the first queue: with their cuts they do not fit. The second has room for many.
+    for (most, waiting) in [(2 * base, 1), (11 * base, 3)] {
+        let dir = Dir::new("queue");
+        let st = open(&dir.0, Options { max_queued_bytes: most, ..opts(true) }, Some(groups_of(200 << 10)));
+        st.write(steps(1000, 3)).unwrap();
+        let _ = testing::read_back(&st); // the load is on
+        testing::FAIL_AHEAD.set(testing::SLOW_AHEAD); // half a second before each write
+        let mut held = Vec::new();
+        for n in 0..5 {
+            st.write(text(n)).unwrap();
+            held.push(testing::pending_bytes(&st)[0] as usize);
+        }
+        testing::FAIL_AHEAD.set(0);
+        st.commit().unwrap();
+        let highest = *held.iter().max().unwrap();
+        assert!(highest > waiting * base && highest < waiting * base * 3 / 2 && highest <= most, "{waiting} writes of {base} bytes and their cuts, under {most}: {held:?}");
+        assert_eq!(testing::pending_bytes(&st)[0], 0, "all of it goes back");
+        check("a small queue", &st);
+    }
+}
+
 /// The rebuild of a dirty hour writes its pending spans in the order of the queue, and knows which came before the mark. A
 /// load with no log has two files in its spool, so that is not the order of the places.
 #[test]

@@ -6735,6 +6735,11 @@ impl Store {
 
     /// Puts one write in the log and in the queue to the writer thread. `msg`: with the number of the write.
     fn submit(&self, bytes: usize, record: Option<Record>, msg: impl FnOnce(Appended) -> Msg) -> Result<()> {
+        self.submit_under(usize::MAX, bytes, record, msg)
+    }
+
+    /// `submit`, but the write waits already while the queue would pass `limit` bytes with it (ahead.rs `queue_limit`).
+    fn submit_under(&self, limit: usize, bytes: usize, record: Option<Record>, msg: impl FnOnce(Appended) -> Msg) -> Result<()> {
         let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
         if let Some(m) = f.shared.failed.lock().unwrap().clone() {
             return Err(refuse(format!("the store's writer failed earlier: {m}")));
@@ -6742,7 +6747,7 @@ impl Store {
         // Wait for room first, with no lock held. A write larger than the whole limit goes in alone.
         {
             let mut queued = f.shared.queued.lock().unwrap();
-            while *queued > 0 && *queued + bytes > f.max_queued_bytes {
+            while *queued > 0 && *queued + bytes > f.max_queued_bytes.min(limit) {
                 // The writer thread makes the room. If it ended by a panic, no room comes (`Writer::run`).
                 if let Some(m) = f.shared.failed.lock().unwrap().clone() {
                     return Err(refuse(format!("the store's writer failed earlier: {m}")));
@@ -6930,7 +6935,8 @@ impl Store {
         let spool = if record.is_none() { Wal::record_bytes(replace, &spans)? } else { 0 };
         self.room(record.as_ref().map_or(spool, |r| r.bytes.len()).max(bytes))?;
         let held = ahead::Held::new(&f.shared, spool as u64);
-        self.submit(bytes, record, |at| Msg::Later(ahead::Later { at, bytes, replace, spans, places, held }))?;
+        let bytes = bytes + ahead::cuts_room(&spans);
+        self.submit_under(ahead::queue_limit(f.max_queued_bytes, bytes), bytes, record, |at| Msg::Later(ahead::Later { at, bytes, replace, spans, places, held }))?;
         if let (Some(m), Some(tally)) = (&self.mask, masked) {
             m.count(&tally);
         }
