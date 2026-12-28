@@ -129,3 +129,39 @@ fn a_merge_that_loses_at_a_commit() {
     println!("LOST AT A COMMIT: {seen} of 10 seen by lost_merges");
     assert!(seen > 0);
 }
+
+/// Merges every two segments of no commit yet that it is asked about, and counts them.
+#[derive(Debug)]
+struct Pairs(Arc<std::sync::atomic::AtomicUsize>);
+
+impl tantivy::merge_policy::MergePolicy for Pairs {
+    fn compute_merge_candidates(&self, segments: &[tantivy::SegmentMeta]) -> Vec<tantivy::indexer::MergeCandidate> {
+        let two: Vec<_> = segments.chunks_exact(2).map(|p| tantivy::indexer::MergeCandidate(p.iter().map(|s| s.id()).collect())).collect();
+        self.0.fetch_add(two.len(), SeqCst);
+        two
+    }
+}
+
+/// A merge of segments that no commit names yet is not a lost one: a "yes" here would make a purge wait for every
+/// merge of a load.
+#[test]
+fn a_running_merge_of_uncommitted_segments_is_not_lost() {
+    let (root, fail, started) = (tempfile::tempdir().unwrap(), Arc::new(AtomicBool::new(false)), Arc::default());
+    let ix = index(root.path(), &fail);
+    let text = ix.schema().get_field("text").unwrap();
+    let mut writer: IndexWriter = ix.writer_with_num_threads(1, 15_000_000).unwrap();
+    writer.set_merge_policy(Box::new(Pairs(Arc::clone(&started))));
+    let mut asked = 0;
+    for n in 0..40_000 {
+        writer.add_document(doc!(text => format!("made-up n{n} {}", format!("w{n} ").repeat(60)))).unwrap();
+        if n % 200 == 0 && started.load(SeqCst) > 0 {
+            assert!(!writer.lost_merges().wait().unwrap(), "at document {n}");
+            asked += 1;
+        }
+    }
+    println!("UNCOMMITTED: {} merges started, asked {asked} times", started.load(SeqCst));
+    assert!(started.load(SeqCst) > 0 && asked > 0);
+    writer.commit().unwrap();
+    writer.wait_merging_threads().unwrap();
+    assert_eq!(ix.reader().unwrap().searcher().num_docs(), 40_000);
+}
