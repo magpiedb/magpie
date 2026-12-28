@@ -103,6 +103,7 @@ Found with my planted bugs (the table below). My tests now fail for each.
 
 - **Where:** `crates/s3/src/row.rs:240` (the fence comes before the read), `prepare` (the claim).
 - **What happens:** a start that stops for damage, for a manifest that does not come, or because it is killed, has made one manifest and one fence. A supervisor that starts again every 10 s makes 8,640 of each a day. Fences are never deleted, and each cleanup and each start lists the whole folder. Not measured.
+- **One more cause, read and not run:** `end_when_failed` (`crates/server/src/main.rs:1191`) ends the process for every `Health::Failed` of the store, so also for a disk that is full. The next start claims, makes its fence, and fails at the open.
 - **Proposal:** OPEN. A count in the status would at least show it.
 
 ### 11. LATER: claims of the user pages that are stronger than the code
@@ -182,7 +183,7 @@ A note on bug 2: the first form of my own server test did not catch it either. `
 | `ROW_SCHEDULES=4000 ROW_SEED=977 .. random_schedules` | 4,000 schedules, 48,325 answered records, none lost |
 | the server tests `ack_*`, with MinIO and a 0.4.0 server | 16 of 16 passed |
 | my 2 server tests | 2 passed |
-| the whole `--test s3` of the server, with MinIO and a 0.4.0 server | FULL_COUNT |
+| the whole `--test s3` of the server, with MinIO and a 0.4.0 server | 96 passed (2 of them mine), 0 failed, 9 upgrade tests NOT RUN (they need `--features magpiedb/test-next-format`) |
 
 The commands:
 
