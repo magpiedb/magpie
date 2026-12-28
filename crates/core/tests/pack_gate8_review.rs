@@ -568,6 +568,11 @@ fn the_thread_makes_a_pack_again_with_no_purge() {
         before.iter().all(|b| now.iter().all(|n| n.0 != b.0 || n.1 > b.1))
     });
     assert!(testing::packs(p.packed()).iter().any(|n| n.1 > 0), "a pack has a new generation");
+    // (Added with the repairs: the status counts them as packs of a round of the rule.)
+    // The round writes its counts after its commit: wait for them.
+    wait_for("the status counts the packs of the round", || testing::pack_status(p.packed()).unwrap().packs_again_rule >= 1);
+    let st = testing::pack_status(p.packed()).unwrap();
+    assert_eq!(st.packs_again_rule, st.packs_again, "{st:?}");
     p.same("made again by the thread");
 }
 
@@ -741,6 +746,9 @@ fn a_purge_removes_every_name_that_no_commit_names() {
     assert_eq!(p.packed().purge_deleted().unwrap().packs_made_again, 0);
     only_named_files("a purge with no pack to make again", &p);
     p.same("after the purges");
+    // Finding 4: the pack of a purge is not counted as one of a round of the rule.
+    let st = testing::pack_status(p.packed()).unwrap();
+    assert_eq!((st.packs_again, st.packs_again_rule), (1, 0), "{st:?}");
 }
 
 /// Finding 3: of three packs with dead rows two are damaged. A round makes the whole one again and commits it,

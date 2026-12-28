@@ -361,3 +361,48 @@ fn the_working_sets_of_a_question_are_reserved() {
     // 24 + 3 for each `and`, `or` and `not` + one for each leaf + 2 (`Question::working_sets`): 27 and 69.
     assert!(forty >= one + 42 * set, "the 42 working sets more ({} bytes) were not reserved: {one} and {forty}", 42 * set);
 }
+
+/// Finding 5: the live part refuses a call (a `contains` with too many words) while the thread that asks the packs
+/// is at work. The thread stops, and the call waits for it: at the return nothing of the call runs (no count and no
+/// byte of the account changes later), and it opened fewer frames than the whole search does.
+#[test]
+fn a_refused_call_stops_the_search_of_the_packs() {
+    let _one = alone();
+    const TAIL: &str = "zzb one two three four five six seven eight nine ten";
+    let dir = Dir::new("fix78-stop");
+    let st = Store::open(dir.0.join("s"), quiet()).unwrap();
+    // The live segment has the most documents, so it is asked first.
+    st.write((0..6000).map(|i| Span::new("many", format!("m{i}"), "tool_call", i)).collect::<Vec<_>>()).unwrap();
+    // Live rows with more different words than the word limit: the live part refuses.
+    for k in 0..5i64 {
+        let mut s = Span::new("live", format!("l{k}"), "tool_call", k);
+        s.input = (0..4000).map(|i| format!("y{}za {TAIL} ", k * 4000 + i)).collect();
+        st.write(vec![s]).unwrap();
+    }
+    st.commit().unwrap();
+    let mut traces = vec![];
+    for t in 0..400i64 {
+        st.write((0..4).map(|i| { let mut s = Span::new(format!("t{t}"), format!("s{i}"), "tool_call", t * 1000 + i); s.input = format!("{} p{}za {TAIL}", format!("filler{t}x{i} ").repeat(2000), t * 4 + i); s }).collect::<Vec<_>>()).unwrap();
+        traces.push(format!("t{t}"));
+    }
+    st.commit().unwrap();
+    testing::publish_packs(&st, &traces, Some(small_shape())).unwrap();
+    let fl = Filter { text: Some(Text::Contains(format!("za {TAIL}"))), ..Default::default() };
+    let was = testing::pack_search_order(1, 0);
+    let stopped = testing::pack_later_counts()[1];
+    let (got, refused) = counted(|| st.count(&fl));
+    let at_return = (testing::pack_search_counts(), testing::pack_memory());
+    let stopped = testing::pack_later_counts()[1] - stopped;
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let later = (testing::pack_search_counts(), testing::pack_memory());
+    // The whole search, for the count of its frames: with the long live rows gone from the segments nothing refuses.
+    st.delete_trace("live").unwrap();
+    st.purge_deleted().unwrap();
+    let (n, whole) = counted(|| st.count(&fl).unwrap());
+    testing::pack_search_order(was.0, was.1);
+    println!("fixes 78: the refused call opened {} frames and stopped {stopped} search; the whole search opens {} for {n} rows", refused[FRAMES], whole[FRAMES]);
+    assert!(got.is_err_and(|e| e.to_string().contains("different words in one segment")));
+    assert_eq!(at_return, later, "the search of the packs went on after the call");
+    assert_eq!((stopped, n), (1, 1600));
+    assert!(refused[FRAMES] < whole[FRAMES] / 2, "the search was told to stop and opened {} of {} frames", refused[FRAMES], whole[FRAMES]);
+}

@@ -967,6 +967,10 @@ impl PackRows {
         }
         let mut tell = Tell(self, None);
         tell.1 = Some(self.ask(&turn).map(Arc::new).map_err(through));
+        // Counted before the answer is told: whoever waited for the stop reads the count after it.
+        if self.call.stop.load(Relaxed) {
+            LATER[1].fetch_add(1, Relaxed);
+        }
         // After the answer is there: a later condition that waits for this one finds it done.
         drop(turn);
     }
@@ -1179,9 +1183,6 @@ impl PackRows {
             Want::All => self.all(&places, &live, threads, &mut found, &mut lane, &mut sum, (turn, before)),
             Want::Top { newest, limit, after } => self.groups(&places, live, threads, (newest, limit, after), &mut found, &mut lane, &mut sum, (turn, before)),
         };
-        if call.stop.load(Relaxed) {
-            LATER[1].fetch_add(1, Relaxed);
-        }
         for (slot, n) in SEARCHED[3..8].iter().zip([sum.left_out, sum.frames, sum.plain, sum.sure, sum.looked]) {
             slot.fetch_add(n, Relaxed);
         }
