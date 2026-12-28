@@ -636,13 +636,20 @@ fn damaged(broken: usize) -> usize {
     bytes[40] ^= 0x55;
     std::fs::write(&path, bytes).unwrap();
     let st = Store::open(&p.dirs[0], p.opts[0].clone()).unwrap();
-    for _ in 0..3 {
+    for round in 0..3 {
         assert!(testing::pack_again(&st, PackWhich::EveryDead, Some(small_shape())).is_err());
-        assert_eq!(testing::packs(&st), named, "nothing changed");
-        // (With pack 1 damaged the round had made pack 0 again: that new file is gone. My planted bug R5.)
+        // (Changed with the repair of finding 3, review/pack-fixes-78.md: the review wrote "nothing changed" here,
+        // for the code that stopped at the damaged pack. Now the whole pack is made again by the first round, and
+        // the damaged one stays as the commit named it.)
+        let now = testing::packs(&st);
+        assert_eq!(now[broken], named[broken], "round {round}: the damaged pack changed");
+        assert_eq!((now[1 - broken].0, now[1 - broken].1), (named[1 - broken].0, 1), "round {round}: the whole pack is made again once");
+        // The folder has the named files and no other: a round that failed left none.
         let mut files: Vec<String> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
         files.sort();
-        assert_eq!(files, named.iter().map(|n| n.2.clone()).collect::<Vec<_>>(), "a failed round left a file");
+        let mut want: Vec<String> = now.iter().map(|n| n.2.clone()).collect();
+        want.sort();
+        assert_eq!(files, want, "a failed round left a file");
     }
     let first = st.purge_deleted();
     println!("DAMAGED: the purge says {:?}", first.as_ref().map(|r| r.packs_made_again).map_err(|e| e.to_string()));
@@ -687,4 +694,144 @@ fn a_purge_that_is_done_again_after_a_file_that_could_not_be_removed() {
     println!("STUCK: first {:?}; second {:?}; places {}", first.as_ref().map(|_| "ok").map_err(|e| e.to_string()), second.as_ref().map(|_| "ok").map_err(|e| e.to_string()), places.len());
     assert!(first.is_err());
     assert!(second.is_err() || places.is_empty(), "the second purge says that it is done, and the deleted text is in {} places, the first {:?}", places.len(), places.first());
+}
+
+// ---- Added with the repairs of findings 2 and 3 (review/pack-fixes-78.md) ----
+
+/// Two packs of three runs each, with one run of each deleted: both have dead rows. Gives the pair and the names.
+fn two_packs_with_dead_rows(tag: &str, opts: Option<Options>) -> Pair {
+    let base = options(true);
+    let mut p = Pair::with(tag, base, opts, true);
+    let mut rng = Rng(90);
+    for name in ["a", "b"] {
+        let mut ids = Vec::new();
+        for t in 0..3 {
+            let id = format!("{name}{t}");
+            let spans = in_hour(&mut rng, &id, t, 6);
+            p.write(spans, false);
+            ids.push(id);
+        }
+        p.commit();
+        assert!(matches!(testing::pack_now(p.packed(), &plan_of(&ids), None).unwrap(), PackOutcome::Done(_)));
+    }
+    p
+}
+
+/// Finding 2: at its end a purge removes every name in `packs/` that the commit does not name, also when it has no
+/// pack to make again: a file that an earlier purge or round left, a folder of a job that stopped.
+#[test]
+fn a_purge_removes_every_name_that_no_commit_names() {
+    testing::PACK_THREAD[3].store(1, Relaxed);
+    let mut p = two_packs_with_dead_rows("sweep", None);
+    let folder = pack_folder(&p);
+    let leave = |tag: &str| {
+        std::fs::write(folder.join(format!("9-0-{tag:0>16}.pack")), "a text of a user that a purge left").unwrap();
+        std::fs::create_dir_all(folder.join(format!("pack-{tag}.tmp"))).unwrap();
+        std::fs::write(folder.join(format!("pack-{tag}.tmp")).join("texts"), "a text of a job that stopped").unwrap();
+    };
+    // 1. A purge with packs to make again.
+    p.delete("a1");
+    p.commit();
+    leave("aa");
+    assert_eq!(pack_files(&p).len(), 4);
+    assert_eq!(p.packed().purge_deleted().unwrap().packs_made_again, 1);
+    only_named_files("a purge that made a pack again", &p);
+    // 2. A purge that finds no dead row: it still looks at the folder.
+    leave("bb");
+    assert_eq!(p.packed().purge_deleted().unwrap().packs_made_again, 0);
+    only_named_files("a purge with no pack to make again", &p);
+    p.same("after the purges");
+}
+
+/// Finding 3: of three packs with dead rows two are damaged. A round makes the whole one again and commits it,
+/// and its error names both that failed. The purge says the same, and the deleted text of the whole pack is gone.
+#[test]
+fn a_round_with_two_damaged_packs_makes_the_third_again() {
+    testing::PACK_THREAD[3].store(1, Relaxed);
+    let mut p = two_packs_with_dead_rows("two-damaged", None);
+    let mut rng = Rng(91);
+    let ids: Vec<String> = (0..3).map(|t| format!("c{t}")).collect();
+    for (t, id) in ids.iter().enumerate() {
+        let spans = in_hour(&mut rng, id, t as i64, 6);
+        p.write(spans, false);
+    }
+    p.commit();
+    assert!(matches!(testing::pack_now(p.packed(), &plan_of(&ids), None).unwrap(), PackOutcome::Done(_)));
+    let before = live_words(&p.model);
+    p.delete("c1");
+    let live = live_words(&p.model);
+    let dead: Vec<String> = before.iter().filter(|w| !live.contains(*w)).cloned().collect();
+    p.delete("a1");
+    p.delete("b1");
+    p.commit();
+    let named = testing::packs(p.packed());
+    assert_eq!(named.len(), 3);
+    for st in p.stores.take().unwrap() {
+        st.close().unwrap();
+    }
+    let folder = magpiedb::internals::live_folder(&p.dirs[0]).unwrap().join("packs");
+    for n in &named[..2] {
+        let mut bytes = std::fs::read(folder.join(&n.2)).unwrap();
+        bytes[40] ^= 0x55;
+        std::fs::write(folder.join(&n.2), bytes).unwrap();
+    }
+    let st = Store::open(&p.dirs[0], p.opts[0].clone()).unwrap();
+    let e = testing::pack_again(&st, PackWhich::EveryDead, Some(small_shape())).unwrap_err().to_string();
+    println!("TWO DAMAGED: the round says {e}");
+    assert!(e.contains("2 packs were not made again (packs [0, 1])"), "{e}");
+    let now = testing::packs(&st);
+    assert_eq!((&now[..2], now[2].1), (&named[..2], 1), "the damaged packs stay, the whole one has a new generation");
+    let e = st.purge_deleted().unwrap_err().to_string();
+    assert!(e.contains("2 packs were not made again (packs [0, 1])"), "{e}");
+    drop(st);
+    for n in &named[..2] {
+        std::fs::remove_file(folder.join(&n.2)).unwrap(); // the look cannot read a damaged file
+    }
+    let (places, looked) = found_many(&p.dirs[0], &dead);
+    assert!(looked.packs > 0 && places.is_empty(), "the deleted text of the whole pack is still in {places:?}");
+}
+
+/// Finding 3: after a round that failed the thread of the jobs waits before its next round, and each time twice
+/// as long. The whole pack was made again by the first round. A purge does not wait.
+#[test]
+fn the_thread_waits_after_a_round_that_failed() {
+    const WAIT_MS: u64 = 400;
+    testing::PACK_PERIOD_MS.store(2, Relaxed);
+    testing::PACK_AGAIN_WAIT_MS.store(WAIT_MS, Relaxed);
+    for (i, n) in [0, 0, 6_000, 1].into_iter().enumerate() {
+        testing::PACK_THREAD[i].store(n, Relaxed);
+    }
+    let mut p = two_packs_with_dead_rows("thread-waits", None);
+    // More than a third of the rows of each pack are dead.
+    for id in ["a1", "a2", "b1", "b2"] {
+        p.delete(id);
+    }
+    p.commit();
+    let named = testing::packs(p.packed());
+    for st in p.stores.take().unwrap() {
+        st.close().unwrap();
+    }
+    let path = magpiedb::internals::live_folder(&p.dirs[0]).unwrap().join("packs").join(&named[0].2);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[40] ^= 0x55;
+    std::fs::write(&path, bytes).unwrap();
+    // The thread starts with the open.
+    let st = Store::open(&p.dirs[0], Options { pack_after: Some(Duration::ZERO), ..p.opts[0].clone() }).unwrap();
+    let status = || testing::pack_status(&st).unwrap();
+    wait_for("the first round fails", || status().again_failed == 1);
+    let (first, jobs) = (std::time::Instant::now(), status().jobs_nothing);
+    let now = testing::packs(&st);
+    assert_eq!((now[0].clone(), now[1].1), (named[0].clone(), 1), "the whole pack is made again by the round that failed");
+    wait_for("the second round fails", || status().again_failed == 2);
+    let (second, jobs_between) = (first.elapsed(), status().jobs_nothing - jobs);
+    wait_for("the third round fails", || status().again_failed == 3);
+    let third = first.elapsed();
+    println!("THREAD WAITS: the second round {second:?} after the first, the third {third:?}; {jobs_between} jobs of the thread between the first two");
+    // The thread looks every 2 ms: with no wait, the second round would come at once.
+    // (The test sees a failure some time after it: so the bounds are loose. The count of jobs is the sharp one.)
+    assert!(jobs_between > 5, "the thread did no job while it waited: {jobs_between}");
+    assert!(second >= Duration::from_millis(WAIT_MS / 2), "the second round came {second:?} after the first");
+    assert!(third - second >= Duration::from_millis(WAIT_MS * 3 / 2), "the third round came {:?} after the second: not twice the wait", third - second);
+    assert!(st.purge_deleted().is_err(), "a purge tries at once, and says that a pack was not made again");
+    testing::PACK_AGAIN_WAIT_MS.store(60_000, Relaxed);
 }

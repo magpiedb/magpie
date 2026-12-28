@@ -89,6 +89,7 @@ fn purges_deletes_and_drops_race_with_the_thread_of_the_jobs() {
             total.jobs_done += st.jobs_done;
             total.jobs_cancelled += st.jobs_cancelled;
             total.packs_again += st.packs_again;
+            total.packs_again_rule += st.packs_again_rule;
             total.packs_let_go += st.packs_let_go;
         };
         // The planted runs that live now, each with its word.
@@ -200,16 +201,17 @@ fn purges_deletes_and_drops_race_with_the_thread_of_the_jobs() {
         p.same(&format!("seed {seed}, after the last reopen"));
     }
     println!(
-        "PURGE RACES: {looks} looks at {} stores, {purges} purges next to the jobs; jobs published {}, cancelled {}; packs made again by the thread {}, let go {}; pack files read by the last looks {found_before}",
+        "PURGE RACES: {looks} looks at {} stores, {purges} purges next to the jobs; jobs published {}, cancelled {}; packs made again {}, of them by a round of the rule (the thread) {}, let go {}; pack files read by the last looks {found_before}",
         seeds().count(),
         total.jobs_done,
         total.jobs_cancelled,
         total.packs_again,
+        total.packs_again_rule,
         total.packs_let_go
     );
     if std::env::var_os("PACK_RACE_SEEDS").is_none() {
         assert!(total.jobs_done >= 50, "too few jobs were published: {}", total.jobs_done);
-        assert!(total.packs_again >= 10, "the thread made too few packs again: {}", total.packs_again);
+        assert!(total.packs_again_rule >= 10, "the thread made too few packs again: {}", total.packs_again_rule);
         assert!(found_before >= 12, "the last looks read too few pack files: {found_before}");
     }
 }

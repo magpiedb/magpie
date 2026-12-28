@@ -76,6 +76,8 @@ An error before step 4 is an answer, and nothing changed. An error from step 4 o
 2. The merges of before: no segment has a dead document. The copies that a swap left go here too.
 3. Every pack with a dead row is made again. A pack with no live row leaves, with no new file.
 4. One commit names the new generations. The old files go.
+5. Every name in `packs/` that the commit does not name is removed, as at an open (`clean_packs`). A name that
+   cannot be removed is the error of the purge (D-pack-fix78-5).
 
 The purge holds the turn to its end. No job and no other round runs next to it.
 
@@ -105,7 +107,7 @@ Placeholder names. Each row says where the design allows two readings, or says n
 | D-pack-8-8 | When does the old file go? | Right after the commit, by the writer | A purge promises the bytes. A stop between: the open removes it (`clean_packs`) |
 | D-pack-8-9 | A purge and a job | The purge cancels the job and WAITS for its end | "It cancels the pack job and removes its files." A cancel alone returns while the files are there |
 | D-pack-8-10 | Which packs does a purge take? | Every pack with a dead row, not the rule of a third | The promise of `purge_deleted` is about every deleted text |
-| D-pack-8-11 | A pack that cannot be made again in a purge | The purge fails with its error. The old file stays named | A purge that says "done" with the text on disk would be a lie |
+| D-pack-8-11 | A pack that cannot be made again in a purge | The purge fails with its error. The old file stays named. The other packs are made again first (D-pack-fix78-6) | A purge that says "done" with the text on disk would be a lie |
 | D-pack-8-12 | Which tokenizer numbers are read? | A lower number is read, a higher one refused | 3.12: an old number. A higher one is of a later build |
 | D-pack-8-13 | What "no list" means in the search | Every row inside is MAY, none is SURE: the text of each row says | The answer is exact. Only the work grows |
 | D-pack-8-14 | Who makes an old pack again? | The rule of the background. A purge only when it has a dead row | 3.12: "in the background" |
@@ -115,7 +117,22 @@ Placeholder names. Each row says where the design allows two readings, or says n
 | D-pack-8-18 | A drop that an open finishes (`finish_drop`) | It lets no pack go. The next round or purge does | The repair knows the cutoff alone. A named pack with no live row is read by nobody |
 | D-pack-8-19 | The test number of "an older tokenizer" | `TOKENIZER - 1`, written by a test switch of the pack writer | No build ever wrote another number. The reader's rule is "lower" |
 
+### After the review: the repairs (`review/pack-fixes-78.md`)
+
+| id | the question | taken | why |
+|---|---|---|---|
+| D-pack-fix78-5 | A file that an earlier purge or round could not remove | Each purge sweeps `packs/` at its end, with the turn held | Finding 2: the second purge found no dead row and said "done" with the old file there |
+| D-pack-fix78-6 | One pack of a round fails | The round makes and commits the others, then fails with that error. Several: their ids and the first error | Finding 3: one damaged pack kept the deleted text of every other pack, at every purge |
+| D-pack-fix78-7 | The thread after a round that failed | It waits a minute, then twice as long each time, to 64 minutes. A round that passes ends the wait | Finding 3: it read the damaged pack again after each job |
+| D-pack-fix78-8 | The count of packs made again | `PackStatus::packs_again_rule`: those of a round of the rule. `packs_again` is all | Finding 4: the race test printed the packs of purges as "by the thread" |
+
 ## Facts of the code, for whoever changes it
+
+- **The sweep of a purge needs the turn.** Without it a job has files in `packs/` that no commit names yet. A
+  purge from inside a job (a test) has no turn and does not sweep.
+- **A new name in `packs/`** must be made under the turn (`Ctx::turn`, `Ctx::alone`), or a purge removes it.
+- **The wait of the thread** is a thread-local of `tick` (`WAIT`): one thread of jobs for a store.
+  `testing::PACK_AGAIN_WAIT_MS` sets its first length.
 
 - **`remake` reads the old file with a reader of its own** (`Open::apart`, D-pack-int3-1). It takes nothing of the
   memory account of the searches and never its lane.
@@ -197,8 +214,11 @@ waits. It stops at each step of `pack_again::STEPS`. At each step the parent see
 - `packs/` has the named files and no other after the open;
 - after the purge is done again, no file has the planted text, also after one more open.
 
-**The races, one run** (the test prints them): 72 looks at 12 stores; 32 purges next to the jobs; 670 jobs
-published, 79 cancelled; 209 packs made again by the thread, 257 let go; 83 pack files read by the last looks.
+**The races, one run** (the test prints them): 72 looks at 12 stores; 32 purges next to the jobs; 641 jobs
+published, 100 cancelled; 214 packs made again, 127 of them by a round of the rule (the thread); 253 let go.
+
+**Corrected.** This page said "209 packs made again by the thread". That count held the packs of the purges
+too (the review of gate 8, finding 4). The run above is of `claude/pack-fixes-78`, which counts the two apart.
 
 **The model test, one run:** 23 packs made again by a round of the test, 7 let go, 54 rows emptied; 9 purges of a
 store with packs, which made again or removed 6 packs.
@@ -306,7 +326,8 @@ four test files of the gate (the race test with 4 seeds). Result: `results/pack-
 - **`pack_after: None`** starts no thread. Then nothing makes packs again but a purge.
 - **A drop** reads the pack column of every segment with a packed document. Not kept, not measured.
 - **A drop that an open finishes** lets no pack go (D-pack-8-18).
-- **A pack that cannot be made again** stops the purge with an error. No test makes such a pack.
+- **A pack that cannot be made again** fails the purge with an error, after the others are made again. Tests:
+  `a_damaged_pack_does_not_keep_the_text_of_another_pack`, `a_round_with_two_damaged_packs_makes_the_third_again`.
 - **An old snapshot** keeps the old file open after it is removed. The promise is about the files of the folder.
 - **Copies** (gate 9): a backup, a bucket or the old copy of an upgrade made before a purge holds the text.
 - **A real older tokenizer** does not exist: the test file has right lists and the number 0. The mask of a frame

@@ -27,3 +27,8 @@ The answer of a call that took the lane becomes the document sets of the index b
 
 Findings 4 to 7 of the review of gate 7: one work limit for a call, the thread that asks stops with its call, a
 read-only open takes `pack_scan_bytes`, and tests for the planted bugs that nothing caught.
+
+## D. Done
+
+Findings 2 to 5 of the review of gate 8: a purge sweeps `packs/`, a round goes on after a pack that fails, the
+thread has its test and its own count, the cutoff of a drop has its test.

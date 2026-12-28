@@ -97,6 +97,9 @@ pub struct PackStatus {
     /// Packs that this process made again (a new generation), and packs with no live row that it let go (gate 8).
     pub packs_again: u64,
     pub packs_let_go: u64,
+    /// Of `packs_again`, those of a round of the rule of the background (the thread of the jobs, or a test that asks
+    /// for the rule). The others are of purges.
+    pub packs_again_rule: u64,
     /// Rounds of the background that failed to make a pack again: the pack stays as it was (`last_error`).
     pub again_failed: u64,
 }
@@ -426,9 +429,11 @@ pub(super) fn clean_packs(dir: &Path, named: &[Named]) -> Result<u64> {
         if named.iter().any(|n| name == n.file.as_str()) {
             continue;
         }
-        let removed = match e.file_type()?.is_dir() {
-            true => fs::remove_dir_all(e.path()),
-            false => fs::remove_file(e.path()),
+        // A name that went since the folder was read (a drop removes its files next to a purge) is gone.
+        let removed = match e.file_type() {
+            Ok(kind) if kind.is_dir() => fs::remove_dir_all(e.path()),
+            Ok(_) => fs::remove_file(e.path()),
+            Err(err) => Err(err),
         };
         match removed {
             Ok(()) => gone += 1,

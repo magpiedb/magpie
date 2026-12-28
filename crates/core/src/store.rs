@@ -1596,6 +1596,11 @@ pub mod testing {
     /// The thread of the pack jobs (`Options::pack_after`) starts a job this often (ms).
     #[cfg(feature = "test-next-format")]
     pub static PACK_PERIOD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+    /// How long the thread of the jobs waits after a round of packs made again that failed, before its next round
+    /// (store/pack_again.rs, `tick`). Twice as long after each further failure, to 64 times. A round that passes
+    /// ends the wait.
+    #[cfg(feature = "test-next-format")]
+    pub static PACK_AGAIN_WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
     /// For the jobs of that thread: the quiet time (ms), the least new text of a pack, the new text that closes one,
     /// and 1 for small frames and pages. `u64::MAX`: as the product (one hour, 16 MiB, 64 MiB).
     #[cfg(feature = "test-next-format")]
