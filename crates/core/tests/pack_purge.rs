@@ -492,6 +492,7 @@ fn a_purge_next_to_a_job_that_writes_the_planted_text() {
         let root = p.dirs[0].clone();
         let packed = p.packed();
         let (said, heard) = std::sync::mpsc::channel();
+        let purged = AtomicU64::new(0);
         let out = std::thread::scope(|scope| {
             let mut purge = None;
             let mut look = |step: u64| {
@@ -501,11 +502,15 @@ fn a_purge_next_to_a_job_that_writes_the_planted_text() {
                 purge = Some(scope.spawn(|| {
                     packed.delete_traces(&DeleteTraces::TraceIds(vec!["secret".into()])).unwrap();
                     said.send(()).unwrap();
-                    packed.purge_deleted().unwrap()
+                    let report = packed.purge_deleted().unwrap();
+                    purged.store(1, Relaxed);
+                    report
                 }));
-                // The delete is done, and the purge has begun or begins: it waits for this job.
+                // The delete is done, and the purge has begun or begins. It WAITS for this job: it does not return
+                // while the job is here, with its files in the folder. (A purge of this small store takes a few ms.)
                 heard.recv().unwrap();
-                std::thread::sleep(Duration::from_millis(30));
+                std::thread::sleep(Duration::from_millis(300));
+                assert_eq!(purged.load(Relaxed), 0, "step {at_step}: the purge returned while a job still had its files");
             };
             let out = testing::pack_now(packed, &plan(), Some(&mut look)).unwrap();
             (out, purge.unwrap().join().unwrap())
