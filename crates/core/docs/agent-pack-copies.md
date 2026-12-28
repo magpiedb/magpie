@@ -181,15 +181,16 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
 
 ## Report
 
-GATE 9A PARTLY c532edba
+GATE 9A DONE c532edba
 
 Gate 9a is built on the branch `claude/pack-gate9a`, in the test format only. Its stop rule is a copy that does not
 open, or has another text: no test found one. The first line names the last commit of code and tests; this page
 came after it.
 
-- **PARTLY, not DONE:** the two whole modes of the test format still run. Their counts are not here yet.
-- **Also read "What is NOT done":** no review yet, and the kept texts of a summary are taken on trust from the
-  source, with a check after.
+- **DONE means:** each part of the task is built and has its test against the control, 27 planted bugs are
+  caught, and the four whole modes ran.
+- **It does not mean** measured or reviewed. See "What is NOT done": no time, no review, and the kept texts of a
+  summary are taken on trust from the source, with a check after.
 - **The base:** `origin/claude/pack-base3` at `db674a23`. Nothing was merged in since.
 - **No file of `crates/s3` and of `crates/server` changed.** `src/packs.rs` did not change at all.
 
@@ -260,14 +261,18 @@ format have `--target-dir target/test-feature-test-next-format`.
 |---|---|---|---|
 | normal build, pieces on | 1,156 | 2 | 63 |
 | normal build, `--features pieces-off-default` | 1,155 | 3 | 63 |
-| `--features test-next-format`, pieces on | running | | |
-| `--features test-next-format,pieces-off-default` | not run yet | | |
+| `--features test-next-format`, pieces on | 1,289 | 2 | 63 |
+| `--features test-next-format,pieces-off-default` | 1,289 | 2 | 63 |
 
 - **The 2 failures** of every mode: `a_cleanup_that_fails_does_not_hide_the_cause` and
   `check_only_reads_and_every_command_removes_a_leftover` of `tests/upgrade.rs`. They fail for root (known).
 - **The third failure of the second row:** `word::tests::thousands_of_words`, a unit test that compares two
   times. The planted bugs ran next to it. Alone, the same binary passed 3 times of 3.
-- **Which code.** The two normal modes ran on `2667fb39`, the last commit that changes code of the product.
+- **Which code.** No code of the product changed after `2667fb39`, where the runs began. The two rows of the test
+  format ran with the tests of `c532edba`: 14, 2 and 1 tests of the gate, and the child.
+- **Against the base:** not compared with a run of `claude/pack-base3`. No such run was made here.
+- **`cargo check --workspace --all-targets` passes.** With `--features test-next-format` it passes without the
+  two packages (`--exclude magpie-node --exclude magpie-python`), as since gate 5.
 - **Other things ran next to the runs:** the planted bugs and builds of this gate. No count changes by that.
 
 ### The bytes of a normal build
@@ -370,7 +375,7 @@ three test files of the gate. Result: `results/pack-gate9a/planted.json`.
 - **"What packing replaced spans again gives back"** (section 12, OPEN for gate 9): not measured.
 - **The option of a server** (`magpie-server backup`, `upgrade`) and the two packages: not run with packs.
 - **Not run here:** the server suite, the S3 tests, the Node and Python packages, `bench/magpie/run.sh`, the crash
-  test, a debug build, `cargo check --workspace`.
+  test, the tests in a debug build.
 - **`docs/agents/check-split.py`** says FAIL on this branch and on its base alike. Not looked into.
 - **Linear, `docs/FINDINGS.md`, `docs/PLAN.md`.** Not written: the Linear tool did not connect, and no number of
   the product changed. The decisions are in this page under placeholder names.
