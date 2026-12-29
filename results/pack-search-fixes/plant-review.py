@@ -4,7 +4,7 @@
 Run it in a scratch copy of the repo with a target folder of its own, never in the work tree (docs/agents/lessons.md):
 
     git worktree add /tmp/<you>/plant HEAD && cd /tmp/<you>/plant
-    CARGO_TARGET_DIR=/tmp/<you>/target-plant python3 crates/core/tests/pack_search_review_plant.py out.json [numbers]
+    CARGO_TARGET_DIR=/tmp/<you>/target-plant python3 results/pack-search-fixes/plant-review.py out.json [numbers]
 
 It runs the unit tests of the search and the two test files of the search, with fewer random questions than a
 normal run (REVIEW_SEEDS and the others below), first on the unchanged copy: that run must pass. A bug is caught by

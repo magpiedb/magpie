@@ -4,7 +4,7 @@
 # MAGPIE_TESTING_RECORD_BLOCK sets the size of the blocks of a log record), `test-pieces-by-hand` (with it a test
 # can write span documents with pointers by hand, `testing::BY_HAND`), `test-gen-layout` (with it
 # MAGPIE_TESTING_GEN_LAYOUT=1 makes every new store in the generation layout, with an old store beside it) or
-# `test-next-format` (with it the store format is 15, a format that no release has). A library built with one has a mark in its
+# `test-next-format` (with it the store format is 16, a format that no release has). A library built with one has a mark in its
 # file (`testing::TEST_FEATURE_MARK`, `testing::RECORD_BLOCK_MARK`, `testing::BY_HAND_MARK`,
 # `testing::GEN_LAYOUT_MARK`, `testing::NEXT_FORMAT_MARK`, crates/core/src/store.rs). This script refuses such a file. (The tests of magpiedb itself turn
 # `test-pieces-by-hand` on with a dev-dependency of the crate on itself: that is not a release, and `--manifests`
@@ -44,6 +44,9 @@ for p in json.load(sys.stdin)["packages"]:
     for name, turns_on in p["features"].items():
         if p["name"] != "magpiedb":
             bad += [p["name"] + ": its feature " + name + " turns " + t + " on" for t in TEST if any(x.endswith("magpiedb/" + t) for x in turns_on)]
+    # The server: its feature for the pack thread of the tests (MAGPIE_TEST_PACK_EVERY) is never a default one.
+    if p["name"] == "magpie-server" and "test-pack-thread" in p["features"].get("default", []):
+        bad.append("magpie-server: test-pack-thread is a default feature")
 for b in bad:
     print("release-check: " + b + ". Never release it.")
 sys.exit(1 if bad else 0)'

@@ -4,7 +4,7 @@
 Run it in a scratch copy of the repo with a target folder of its own, never in the work tree (docs/agents/lessons.md):
 
     git worktree add /tmp/<you>/plant HEAD && cd /tmp/<you>/plant
-    CARGO_TARGET_DIR=/tmp/<you>/target-plant python3 crates/core/tests/pack_lists_plant.py out.json [numbers]
+    CARGO_TARGET_DIR=/tmp/<you>/target-plant python3 results/pack-gate7/plant-lists.py out.json [numbers]
 
 It runs the two test files of the gate with the test format, with fewer random worlds than a normal run
 (PACK_LISTS_SEEDS), first on the unchanged copy: that run must pass. A bug is caught by a test that fails, never by

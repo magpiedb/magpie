@@ -208,7 +208,7 @@ I read every reserve again. Each number is under its limit of 3.10, or under the
 
 ## Planted bugs
 
-26 bugs, one at a time, in the fixed code. `tests/pack_review_plant.py` plants each in a scratch copy with its own target folder, and runs the unit tests of the module and the four test files. The unchanged copy passed first.
+26 bugs, one at a time, in the fixed code. `results/pack-join/plant-review.py` plants each in a scratch copy with its own target folder, and runs the unit tests of the module and the four test files. The unchanged copy passed first.
 
 - **First run: 23 of 26 caught.** Then three new tests. **Second run of those three: 3 of 3 caught.**
 - The runs had fewer random packs than a normal run: `REVIEW_SEEDS=0..300`, `REVIEW_CHANGES=4000`.
@@ -292,7 +292,7 @@ I may not change them. Their owners must.
 - **A bound for the popular blocks and for `Shape::depth` over 8** ("What has no proof").
 - **The check's 197 MiB for one run** could be smaller: an entry takes 24 bytes and a set of rows a map entry. Not tried.
 - **Which keys are common when the room is full** is "the first in the order of the list". Keys in most frames would be better for the search. Not measured, not built.
-- **The two old runners** `results/pack-gate1/plant.py` and `results/pack-join/plant.py` were not run: their lines moved. `tests/pack_review_plant.py` has 26 bugs of the fixed code.
+- **The two old runners** `results/pack-gate1/plant.py` and `results/pack-join/plant.py` were not run: their lines moved. `results/pack-join/plant-review.py` has 26 bugs of the fixed code.
 - **`spec.py`, `writer.py`, `make.py`** were not run. No byte of the format changed, and the 73 case files are the same.
 - **A real data set, a quiet machine, macOS, Windows, a full disk.** Nothing of that. No time here is a result.
 - **`docs/FINDINGS.md`, `docs/PLAN.md`, Linear.** Not touched: outside of this work. The numbers are on this page only.

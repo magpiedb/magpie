@@ -137,8 +137,10 @@ pub use load::probe as load_probe;
 /// changes what the store does.
 #[doc(hidden)]
 pub mod internals {
-    /// The tight pack (ANU-157, `src/pack/`): the reader of one file, the writer, the check. Only a store of the test format
-    /// uses it (the feature `test-next-format`).
+    /// The tight pack (ANU-157, `src/pack/`): the reader of one file, the writer, the check. Not an API. Public for
+    /// the S3 crate (`format`, `read`: the end of a pack file that an open reads) and for the tests of the format in
+    /// `crates/core/tests/pack_*.rs`, which write, damage and check pack files by hand (each of the six modules has
+    /// such a user).
     pub mod pack {
         pub use crate::pack::{check, format, read, search, util, write};
     }

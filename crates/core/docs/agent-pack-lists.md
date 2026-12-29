@@ -345,7 +345,7 @@ packs work in the phase `Packs`. Four callers at once: counts, lists, trace list
 
 ## The planted bugs
 
-`python3 crates/core/tests/pack_lists_plant.py out.json`, in a scratch copy with a target folder of its own, one
+`python3 results/pack-gate7/plant-lists.py out.json`, in a scratch copy with a target folder of its own, one
 bug at a time. It runs `pack_lists` (2 worlds of the property test) and `pack_lists_memory`. The raw result:
 `results/pack-gate7/planted.json`.
 

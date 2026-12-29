@@ -1,5 +1,5 @@
 //! The tight pack for old runs (ANU-157): the reader of one pack file, its writer, and the check before a publish.
-//! No store uses it yet.
+//! A store uses them through `packs.rs` and `store/pack_job.rs` when `Options::pack_after` is set.
 //!
 //! The design: `crates/core/docs/pack-design.md` (section 3 is the file format, version 1). Facts for the next
 //! builder: `crates/core/docs/agent-pack.md` (the reader), `agent-pack-write.md` (the writer and the check),

@@ -189,7 +189,7 @@ only rows of MAY count, and for those "rare on one side and there on the other" 
 filter, and one set for each fact or time range under an `or` or a `not`.
 
 **The copies of the lines that the two plant scripts change** moved: `results/pack-search/plant.py` and the
-reviewer's `plant.py` do not find all their lines in the fixed code. `tests/pack_search_review_plant.py` plants in
+reviewer's `plant.py` do not find all their lines in the fixed code. `results/pack-search-fixes/plant-review.py` plants in
 the fixed code.
 
 ## The planted bugs
