@@ -317,8 +317,9 @@ fn everything_at_once_against_a_control_with_no_packs() {
                         PackOutcome::Failed(why) => panic!("a pack job failed: {why}"),
                         _ => {}
                     }
+                    // (Mostly by the rule of the background, so that the purges find dead rows too.)
                     if k % 2 == 1 {
-                        let again = testing::pack_again(st, if k % 4 == 1 { PackWhich::Rule } else { PackWhich::EveryDead }, Some(small_shape())).unwrap();
+                        let again = testing::pack_again(st, if k % 16 != 15 { PackWhich::Rule } else { PackWhich::EveryDead }, Some(small_shape())).unwrap();
                         add(1, (again.again.len() + again.let_go.len()) as u64);
                     }
                     if done.load(Relaxed) {
