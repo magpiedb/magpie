@@ -23,6 +23,7 @@ Before you turn it on: update every read-only server of that bucket. 0.4.0 and o
 - **A writer on S3 keeps its store while its uploads are slow or fail.** From 0.1.0 to 0.4.0 its lease could end then, also with the default 60 s. A second server on the same bucket could take the store with no `--s3-take-over`, and the first one refused writes from then on. Update the writer; no flag changes: [F227](docs/FINDINGS.md).
 - **A purge now removes every file with deleted text before it returns.** Since 0.1.0, `purge_deleted` could return while such files were still in the store folder. They stayed until the next write was committed or a writer opened the store again; `close` did not remove them: [F228](docs/FINDINGS.md).
 - **A read-only server on S3 no longer keeps purged data in its cache.** From 0.1.0 to 0.4.0, blocks of deleted and purged traces stayed in `--cache-dir` until the cache was full. Now they go when the server moves to the newer manifest, or starts. Update every read-only server: [F229](docs/FINDINGS.md).
+- **A commit that fails on a full disk no longer leaves spans two times.** Before, a background merge that ended after such a commit could save a part of it. The next open then applied the same writes again, and counts were too high: [F230](docs/FINDINGS.md).
 
 ## 0.4.0 (2026-12-27)
 

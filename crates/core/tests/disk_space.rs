@@ -907,22 +907,29 @@ mod real_disk {
         let disk = Disk::new("upgrade-room", 40);
         let o = Options { min_free_bytes: Some(MIB), durability: Durability::Disk, ..Default::default() };
         let dir = disk.mnt.join("store");
-        let st = Store::open(&dir, o.clone())?;
+        let mut st = Store::open(&dir, o.clone())?;
         // The store grows until two more copies of it have no room on the volume (far from a full volume: the
-        // writes and the commits of the store itself have room).
+        // writes and the commits of the store itself have room). Its size is read when it is closed: a merge that
+        // runs makes it larger for a moment, and then two copies had room after all (seen once on a slow machine:
+        // the loop ended at 24 spans, and the rebuild was not refused).
+        let at_rest = || files(&dir).iter().map(|(_, bytes)| bytes.as_ref().map_or(0, |b| b.len() as u64)).sum::<u64>();
         let mut taken = 0;
-        for i in 1..=400 {
-            st.write(vec![big(i, 256 << 10)])?;
-            taken = i;
-            if i % 4 == 0 {
-                st.commit()?;
-                if 2 * st.disk_bytes()? > disk.free() {
+        loop {
+            for _ in 0..4 {
+                taken += 1;
+                st.write(vec![big(taken, 256 << 10)])?;
+            }
+            st.commit()?;
+            assert!(taken < 400, "the store took {taken} spans");
+            if 2 * st.disk_bytes()? > disk.free() {
+                st.close()?;
+                if 2 * at_rest() > disk.free() {
                     break;
                 }
+                st = Store::open(&dir, o.clone())?;
             }
         }
-        assert!((8..400).contains(&taken), "the store took {taken} spans");
-        st.close()?;
+        assert!(taken >= 8, "the store took {taken} spans");
         magpiedb::upgrade::finalize(&dir)?;
         let before = files(&dir);
         testing::UPGRADE_STEPS.with_borrow_mut(|s| *s = Some(vec![]));

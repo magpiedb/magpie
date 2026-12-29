@@ -165,3 +165,31 @@ fn a_running_merge_of_uncommitted_segments_is_not_lost() {
     writer.wait_merging_threads().unwrap();
     assert_eq!(ix.reader().unwrap().searcher().num_docs(), 40_000);
 }
+
+/// A commit that cannot save `meta.json` (a full disk) is no commit: a merge that ends after it, with room again, must
+/// not put the segments of that commit into `meta.json` under the payload of the commit before. (Magpie reads its
+/// place in the write log from the payload: it would apply the same records a second time.)
+#[test]
+fn a_merge_after_a_commit_that_failed_does_not_publish_its_segments() {
+    let (root, fail) = (tempfile::tempdir().unwrap(), Arc::new(AtomicBool::new(false)));
+    let ix = index(root.path(), &fail);
+    let mut writer = fill(&ix, 3, 20);
+    let mut first = writer.prepare_commit().unwrap();
+    first.set_payload("first");
+    first.commit().unwrap();
+    let old = ix.searchable_segment_ids().unwrap();
+    let text = ix.schema().get_field("text").unwrap();
+    for n in 0..5 {
+        writer.add_document(doc!(text => format!("made-up late n{n}"))).unwrap();
+    }
+    let mut second = writer.prepare_commit().unwrap();
+    second.set_payload("second");
+    fail.store(true, SeqCst);
+    assert!(second.commit().is_err());
+    fail.store(false, SeqCst);
+    writer.merge(&old).wait().unwrap();
+    let on_disk = Index::open_in_dir(root.path()).unwrap();
+    let meta = on_disk.load_metas().unwrap();
+    let docs: u32 = meta.segments.iter().map(|s| s.num_docs()).sum();
+    assert_eq!((meta.payload.as_deref(), docs), (Some("first"), 60), "the folder holds documents of a commit that failed");
+}

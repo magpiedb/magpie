@@ -153,6 +153,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - `unique` (`tests/delete.rs`) has a word for the tags 1 to 17 only: at tag 18 no letter fits (the panic "no letter fits"). A test with a store of its own takes the tags again (`bytes_of_stored_pieces_gone`).
 - `purge_deleted` (D47) uses `IndexWriter::merge` on one segment. Tantivy does not check that a segment is already in a merge: the second merge to end fails, which is not fatal. The purge handles it with a second round.
 - A purge returns only when no merge runs that lost (F228, D763). The merge rule and the purge can merge one segment; the second to end is not taken, and until then it keeps the old files, with the deleted text. `Writer::purge_end` waits (`IndexWriter::lost_merges`, our Tantivy row 21). Never drop that wait: `tests/purge_leaves.rs`.
+- A commit that cannot save `meta.json` is no commit in memory either (F230, D765, our Tantivy row 22): the file first, the list of segments after. Never change that order: a merge that ends later saves the list under the payload of the commit before, and the next open applies the same log records again.
 - The purge's groups come from `CappedMerges::purge_plan`, which runs the rule's own code. Never write a second ordering. Round 2 is each segment alone: the proof in `Store::purge_deleted` needs that.
 - The cascade of session scores is in `delete_inner` and in `commit_inner` (drop only). The references are `State::delete_traces`, `State::drop_before`, `Model::empty_sessions`.
 

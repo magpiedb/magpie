@@ -407,10 +407,19 @@ impl SegmentUpdater {
         opstamp: Opstamp,
         commit_message: Option<String>,
     ) -> crate::Result<()> {
+        self.save_metas_of(self.segment_manager.committed_segment_metas(), opstamp, commit_message)
+    }
+
+    /// `save_metas` with the list of segments given.
+    fn save_metas_of(
+        &self,
+        mut committed_segment_metas: Vec<SegmentMeta>,
+        opstamp: Opstamp,
+        commit_message: Option<String>,
+    ) -> crate::Result<()> {
         if self.is_alive() {
             let index = &self.index;
             let directory = index.directory();
-            let mut committed_segment_metas = self.segment_manager.committed_segment_metas();
 
             // We sort segment_readers by number of documents.
             // This is an heuristic to make multithreading more efficient.
@@ -471,9 +480,15 @@ impl SegmentUpdater {
     ) -> FutureResult<Opstamp> {
         let segment_updater: SegmentUpdater = self.clone();
         self.schedule_task(move || {
-            let segment_entries = segment_updater.purge_deletes(opstamp)?;
+            // A change of Magpie: first the file, then the list in memory. Tantivy changed the list first, and a
+            // commit that could not save `meta.json` (a full disk) left its segments in the committed list: the
+            // end of a later merge then saved them, under the payload of the commit before.
+            // (A segment with no document left is in neither, as before: `remove_empty_segments`.)
+            let mut segment_entries = segment_updater.purge_deletes(opstamp)?;
+            segment_entries.retain(|entry| entry.meta().num_docs() > 0);
+            let metas = segment_entries.iter().map(|entry| entry.meta().clone()).collect();
+            segment_updater.save_metas_of(metas, opstamp, payload)?;
             segment_updater.segment_manager.commit(segment_entries);
-            segment_updater.save_metas(opstamp, payload)?;
             let _ = garbage_collect_files(segment_updater.clone());
             segment_updater.consider_merge_options();
             Ok(opstamp)
