@@ -6054,10 +6054,12 @@ impl Follow {
                     (_, false) => Self::apart(&self.what, read_wait(), Writing::Unknown),
                     (metas, true) if metas == at.0 && token == at.2 => return Ok(()),
                     (metas, true) => {
-                        if token != at.2 {
+                        // The folder was switched since the snapshot that is shown (switch.rs).
+                        let switched = token != at.2;
+                        if switched {
                             Self::forget(&self.dirs, &self.home)?;
                         }
-                        match self.load(&metas, &at.1) {
+                        match self.load(&metas, &at.1, switched) {
                             Ok(_) if !Self::still(&self.home, &token)? => Self::switching(&self.what),
                             Ok((files, all)) => {
                                 // Only now: until both reloaded, queries keep the old pair and its packs.
@@ -6078,7 +6080,12 @@ impl Follow {
     }
 
     /// Opens both indexes at these `meta.json`. Returns the files they name, and the pair for the snapshot.
-    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<([Vec<PathBuf>; 2], (Searcher, Searcher, Arc<crate::packs::Set>))> {
+    ///
+    /// `switched`: the files of the folder were replaced since the snapshot before (switch.rs). The other state can be
+    /// of another writer that began at the same commit: a segment then has the same id and the same delete number,
+    /// and other deletes (D62). So nothing of the packs goes on over a switch: not an open file, and not what the
+    /// searches kept of the segments (D-pack-fixw-1).
+    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2], switched: bool) -> Result<([Vec<PathBuf>; 2], (Searcher, Searcher, Arc<crate::packs::Set>))> {
         Self::pause(&self.home);
         for (d, m) in self.dirs.iter().zip(metas) {
             d.pin(m);
@@ -6089,7 +6096,7 @@ impl Follow {
         }
         // The packs that this `meta.json` names, before its searcher is shown: those that the snapshot before had open
         // stay open, a new one is opened.
-        let before = self.snap.lock().unwrap().2.clone();
+        let before = if switched { crate::packs::Set::none() } else { self.snap.lock().unwrap().2.clone() };
         let packs = crate::packs::Set::open(&self.dirs[0], &named_packs(&metas[0], &self.what)?, &before)?;
         for r in &self.readers {
             r.reload()?;
