@@ -198,10 +198,10 @@ impl Directory for IndexDir {
                 // The file has its new name, and nobody knows if that is on stable storage. The caller gets the error,
                 // and its lists in memory stay those of the file before. So from here nothing of this store deletes
                 // or replaces a file of its folders: a merge that ends would remove files that the new `meta.json`
-                // names (F230). The next open reads what the disk has.
+                // names (F230). The writer has failed, and the next open reads what the disk has.
                 drop(_open);
                 if let Some((c, _)) = &self.commits {
-                    c.fence().close();
+                    c.fence().fail(&e);
                 }
                 return Err(e);
             }

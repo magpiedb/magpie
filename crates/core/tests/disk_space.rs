@@ -517,6 +517,37 @@ fn a_commit_whose_folder_flush_fails_loses_and_repeats_nothing() -> Result<()> {
     Ok(())
 }
 
+/// The same fault at the end of a MERGE of a purge, whose error goes to no caller: the purge is an error and the
+/// writer has failed. It said `Ok` with 0 segments left once, with the old files still in the folder.
+#[test]
+fn a_purge_whose_merge_cannot_flush_its_folder_is_an_error() -> Result<()> {
+    let d = dir("flush-purge");
+    let st = Store::open(&d, opts(Durability::Os))?;
+    st.write((0..20).map(|n| sp(&format!("t{n}"), "s", n, "u", "hello")).collect::<Vec<_>>())?;
+    st.commit()?;
+    st.delete_trace("t0")?;
+    st.commit()?;
+    // The purge commits first. The hook runs at once (one), and then in that commit (two): the next save of the
+    // traces index after it is the end of a merge of the purge.
+    let (calls, traces) = (std::sync::atomic::AtomicUsize::new(0), magpiedb::testing::live(&d).join("traces"));
+    st.on_commit(move |_| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            *testing::FAIL_FOLDER_FLUSH.lock().unwrap() = Some(traces.clone());
+        }
+    })?;
+    let purge = st.purge_deleted();
+    assert!(testing::FAIL_FOLDER_FLUSH.lock().unwrap().is_none(), "no save of the traces index met the flush that fails");
+    assert!(purge.is_err(), "{purge:?}");
+    assert!(matches!(st.health(), Health::Failed(_)), "{:?}", st.health());
+    assert!(st.close().is_err());
+    let st = Store::open(&d, opts(Durability::Os))?;
+    assert_eq!((st.health(), st.span_count()), (Health::Ok, 19));
+    assert_eq!(st.purge_deleted()?.segments_with_deleted, 0);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 #[path = "shared/disk_image.rs"]
 mod disk_image;

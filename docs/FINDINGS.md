@@ -13648,12 +13648,13 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 
 **The review** (another model) found the case that the new order alone made worse: `meta.json` gets its new name, and the flush of the folder after it fails. The caller gets an error, the lists in memory are the old ones, and the file on the disk is the new one. A merge that ended then removed segments that the new file names, and a reader could not open (its run with our Tantivy alone; the test is not in this repo).
 
-**The second change.** After such a save, the folder of the core (`IndexDir`) closes the fence of its store: nothing of that store deletes, makes or replaces a file of its folders any more. The next open reads what the disk has.
+**The second change.** After such a save, the folder of the core (`IndexDir`) closes the fence of its store: nothing of that store deletes, makes or replaces a segment file or a `meta.json` of its two index folders any more. The writer has failed from that moment, also when the save was the end of a merge. The next open reads what the disk has.
 
 | Test of the core | Without the fence | Now |
 |---|---|---|
 | `a_save_that_may_or_may_not_be_there_ends_the_changes_of_its_store` (`dir.rs`) | a file is deleted after the save | refused |
 | `a_commit_whose_folder_flush_fails_loses_and_repeats_nothing` (traces index, span index) | not run | every span one time after the open |
+| `a_purge_whose_merge_cannot_flush_its_folder_is_an_error` (the fault at the end of a merge of a purge) | with the fence alone: the purge says `Ok` | an error, and the writer has failed |
 
 **A second test of that run** failed most likely for a reason of the test: `the_room_check_of_an_upgrade_reads_the_volume_of_the_store` read the size of the store while it was open, when a merge can make it larger for a moment. It now reads it with the store closed.
 
