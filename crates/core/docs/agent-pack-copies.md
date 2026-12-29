@@ -4,7 +4,8 @@ Read `pack-design.md` first: 3.12, 3.14, sections 4, 5.4, 5.5, 9, 10, 12 and 13.
 and `agent-pack-purge.md` (gate 8). This page has what gate 9a builds, its decisions, the facts of its code, and at
 its end the Report.
 
-All of it is only in a build with the test feature `test-next-format`. A normal build writes the bytes of before.
+Gate 9a built all of it in the test format (the feature `test-next-format`). Since the format step (gate 10) it is
+in every build, and packs are off by default.
 
 Gate 9b is the S3 part (`crates/s3`), by another builder on another branch. Nothing of it is here.
 
@@ -34,8 +35,8 @@ Gate 9b is the S3 part (`crates/s3`), by another builder on another branch. Noth
 `CommitPoint::packs` gives (id, generation, file).
 
 - **A name is checked** before it is given: `<id>-<generation>-<16 hex digits>.pack`. Another form is an error.
-- **A payload that cannot be read** is an error of both calls: a copy without its packs must not pass in silence. In a
-  normal build it names no pack, and the files are those of Tantivy, as before.
+- **A payload that cannot be read** is an error of both calls: a copy without its packs must not pass in silence. Since the
+  format step that is so in every build.
 - **A pack that is made again** has a new name. The commit names the new file, never the old one.
 
 ## The backup
@@ -139,7 +140,7 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
 |---|---|---|---|
 | D-pack-9a-1 | Where do the packs stand in `CommitPoint::files`? | After the segment files, as `packs/<file>` | A caller that copies the list in order has the files of `meta.json` first, as before |
 | D-pack-9a-2 | A caller needs the id and the generation | A second call, `CommitPoint::packs` | `files` gives paths. The S3 part needs (id, generation, file) |
-| D-pack-9a-3 | A payload that cannot be read as a store's | An error in a build with packs. In a normal build no pack and no error | An uploader would get a list that lacks the packs. A normal build must not get a new error |
+| D-pack-9a-3 | A payload that cannot be read as a store's | An error. At gate 9a only in a build with packs; since the format step in every build | An uploader would get a list that lacks the packs. At gate 9a a normal build had to get no new error |
 | D-pack-9a-4 | What does `disk_bytes` count in `packs/`? | The named files, by the length in the commit | A file in work comes and goes inside one job. The status of the packs has their bytes too |
 | D-pack-9a-5 | How does a packed span reach the new store? | Through the write path of the build store, as a span with no text | The summaries, the saved sums and the session rows come from the facts, as for every span |
 | D-pack-9a-6 | Where do the kept texts of a summary come from? | From the summary of the source. From the rows only when the source stopped between its commits | "No text is read." A read of the rows unpacks nearly every frame of every pack |
@@ -153,13 +154,13 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
 | D-pack-9a-14 | What does `verify` compare of a pack? | The list (generation, file, length, checksum, emptied rows) and the next id | The file is the same file, or a copy with its length. A reader checks the footer at the first read |
 | D-pack-9a-15 | The step list of a store with no pack | The same as before | `carry-packs` runs only with a carried pack. The tests of the old steps count them |
 | D-pack-9a-16 | The counts of an upgrade with packs | `testing::UPGRADE_PACKS`, no field of `UpgradeReport` | No public API changes before gate 10 (D-pack-5-16) |
-| D-pack-9a-17 | `packs/` in the old copy | Only in a build with packs | A normal build passed over a folder of that name. It still does |
+| D-pack-9a-17 | `packs/` in the old copy | At gate 9a only in a build with packs. Since the format step every build has packs | At gate 9a a normal build passed over a folder of that name |
 | D-pack-9a-18 | A pack that is not carried and the threads of the walk | One thread | Its rows are read through one reader of packs, in the order of the walk. As for a store with pieces |
 
 ## Facts of the code, for whoever changes it
 
-- **`CommitPoint::files` is used by other crates** (`crates/s3`, the bench). In the test format they now get
-  `packs/` names. A caller that takes only names of one form must take this form too, or skip it on purpose.
+- **`CommitPoint::files` is used by other crates** (`crates/s3`, the bench). They get
+  `packs/` names, in every build since the format step. A caller that takes only names of one form must take this form too, or skip it on purpose.
 - **A new kind of file of a store** goes into `CommitPoint::files`. The backup copies exactly that list.
 - **`Named` goes over whole** in `open_carrying`. A new field of `Named` is carried with no change here.
 - **The build store must never open without its list** once the links are made: its open would remove them
@@ -186,7 +187,7 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
   gives (id, generation, file). The names are checked there.
 - **A copy from before a purge** holds the old generation with the deleted text. This gate changes nothing of that.
 - **Gate 10 (the real format step):** a source of a format with no packs names none, and nothing is carried. The
-  step `carry-packs` does not run.
+  step `carry-packs` does not run. Built: the step from format 14 to 15 is a relink (`tests/upgrade_relink.rs`).
 - **A later format step** adds its number to `pack::format::SCHEMAS` (3.12). A carried file keeps the number of the
   build that wrote it, and the reader takes every number of the list.
 - **A step that changes the tokenizer** needs nothing here: the pack is carried, and the thread makes it again
@@ -195,6 +196,10 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
   caller says.
 
 ## Report
+
+The report is of gate 9a, before the format step (gate 10). Then "the test format" was format 15, the feature
+`test-next-format`, and a normal build (format 14) had no packs. Since the format step the normal build is format 15
+and has the packs, and every pack test runs in every build.
 
 GATE 9A DONE c532edba
 
@@ -231,8 +236,8 @@ came after it.
 | `tests/pack_copies.rs` | 14 | one test for each row of section 10, and the refusals of an upgrade |
 | `tests/pack_copies_stops.rs` | 2, and the child | an upgrade, its undo and its finalize stopped at each step; a source between its two commits |
 | `tests/pack_copies_race.rs` | 1 | backups while publishes, rounds of packs made again and purges run |
-| `tests/pack_copies_normal.rs` | 1, in a normal build | a payload that cannot be read is no error there |
-| `tests/pack_copies_fixes.rs` | 10, and a child | the repairs after the review: `review/pack-fixes-9a.md` |
+| `tests/pack_copies_normal.rs` | 1, in a normal build | a payload that cannot be read was no error there. Deleted at the format step: it is an error in every build |
+| `tests/pack_copies_edges.rs` | 10, and a child | the repairs after the review: `review/pack-fixes-9a.md` |
 | `tests/model.rs` | `model_packs` | changed: its look at a commit point on folders runs with packs too |
 
 **The store of the tests** (`pack_copies_support/common.rs`, `fill`) has two packs: one of generation 1 with

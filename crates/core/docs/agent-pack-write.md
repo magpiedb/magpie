@@ -1,7 +1,8 @@
 # The writer of a pack file and its check (ANU-157, gate 2)
 
 Read `pack-design.md` first: section 3 is the format, 5.2 the job, 5.3 the check. This page has the facts of the code.
-No store uses the module yet. The file format of a store is unchanged.
+At gate 2 no store used the module. Since gate 5 the pack job of a store writes and checks with it, in every build
+since the format step (gate 10).
 
 ## Files
 
@@ -161,7 +162,9 @@ cargo test --release -p magpiedb --test pack_write -- --ignored --nocapture --te
 ## The bytes of the trial
 
 `the_bytes_of_the_trial` holds the SHA-256 of the files that the trial's writer made of three made-up stores
-(`CORPORA`). This writer makes the same bytes. To make the numbers again:
+(`CORPORA`). This writer makes the same bytes, but the schema number of the footer: the trial wrote 14, this build
+writes 15 (D-pack-fs-6). The test puts 14 back and compares every byte. How the numbers were made, when the trial
+was in the repo:
 
 ```sh
 PACK_TRIAL_DIR=/tmp/t cargo test --release -p magpiedb --test pack_write -- --ignored sources
@@ -170,9 +173,10 @@ gate0 packs /tmp/t/lines/trial /tmp/t/lines/trial/c           # a harness line a
 sha256sum /tmp/t/lines/trial/c/0.pack
 ```
 
-- **The trial does not build in the repo.** `main.rs` names `../crates/core/src/contains.rs` from `src/`. Build a copy
-  with a link `pack-trial/crates` to `crates`, and absolute paths in its `Cargo.toml`.
-- `packs` is not in the trial. It calls `build::plan(&runs, 0, 0)` and then `write::write` with `SHAPE` for each pack.
+- **The trial is not in the repo any more** (its Rust sources left with `pack-trial/`). It did not build in the
+  repo: `main.rs` named `../crates/core/src/contains.rs` from `src/`. A copy with a link to `crates` and absolute
+  paths in its `Cargo.toml` did.
+- `packs` was not in the trial. It called `build::plan(&runs, 0, 0)` and then `write::write` with `SHAPE` for each pack.
 - **Where the page fixes the bytes:** the plain bytes of every block, once the choices above are made.
 - **Where it does not:** the packed bytes. They are those of zstd 1.6.0 at level 19 (`zstd-sys` 2.2.0).
 

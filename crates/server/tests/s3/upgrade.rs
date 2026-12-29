@@ -16,18 +16,15 @@ fn old_bin() -> Option<PathBuf> {
     std::env::var_os("MAGPIE_OLD_BIN").map(PathBuf::from).filter(|p| p.is_file())
 }
 
-/// Err: why these tests cannot run here. (With `S3_TESTS=require` in a build with the test format: an end of the run.)
+/// Err: why these tests cannot run here. They are then NOT RUN, also with `S3_TESTS=require`: the run with the old
+/// server is a run of its own (the job `upgrade` of ci.yml), and `.github/s3-results.py` fails when a test passed in
+/// no run.
 pub fn can_run(can_proxy: bool) -> Result<(), String> {
-    let why = match () {
-        () if !can_proxy => return Err("the fault proxy needs a plain http:// endpoint".into()),
-        () if old_bin().is_none() => "MAGPIE_OLD_BIN names no server of format 14 (a release from 0.2.1 to 0.4.0)",
-        () => return Ok(()),
-    };
-    if std::env::var("S3_TESTS").is_ok_and(|v| v == "require") {
-        println!("{why} (S3_TESTS=require)");
-        std::process::exit(1);
+    match () {
+        () if !can_proxy => Err("the fault proxy needs a plain http:// endpoint".into()),
+        () if old_bin().is_none() => Err("MAGPIE_OLD_BIN names no server of format 14 (a release from 0.2.1 to 0.4.0)".into()),
+        () => Ok(()),
     }
-    Err(why.into())
 }
 
 fn text(p: &Path) -> String {

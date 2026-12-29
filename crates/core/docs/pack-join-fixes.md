@@ -5,7 +5,7 @@ Branch `claude/pack-join-fixes`, from `claude/pack-join` (`b269798`). The review
 - All five "must fix now" findings were seen to fail, then fixed. None was wrong.
 - The most memory on ten worst cases: 197 MiB of Rust in the check, 264 MiB resident for the process. The stop rule is 512 MiB.
 - The reader and the check say the same of 100,000 changed files. 26 planted bugs are caught.
-- No store uses the module. No byte of the format changed: `the_bytes_of_the_trial` still passes.
+- No store used the module then. No byte of the format changed: `the_bytes_of_the_trial` still passes.
 - `pack-design.md` is not changed here. What is unclear in it: the section near the end.
 
 ## In short, for the builders of the store part
@@ -22,7 +22,7 @@ Branch `claude/pack-join-fixes`, from `claude/pack-join` (`b269798`). The review
 
 ## The five findings
 
-Each was seen to fail first, on the code of `b269798`, with the reviewer's test moved into `tests/pack_review.rs`.
+Each was seen to fail first, on the code of `b269798`, with the reviewer's test moved into `tests/pack_file_findings.rs`.
 
 ```sh
 cargo test --release -p magpiedb --test pack_file_findings -- --nocapture --test-threads=1 <name>

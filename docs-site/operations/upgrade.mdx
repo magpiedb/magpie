@@ -10,11 +10,11 @@ magpie-server upgrade --check --dir traces
 ```
 
 ```text
-magpie-server upgrade: needs an upgrade: traces has format version 14, and this build works with 15 (a rebuild: 1 MB of files, 1 MB of write log with 2 records to apply). It needs 1025 MB free on the volume of the store, and 104658 MB are free: enough room. Now: stop the server on this store, then run `magpie-server upgrade --dir traces`. Nothing was changed.
+magpie-server upgrade: needs an upgrade: traces has format version 14, and this build works with 15 (a relink: 1 MB of files, 1 MB of write log with 2 records to apply). It needs 1025 MB free on the volume of the store, and 49731 MB are free: enough room. Now: stop the server on this store, then run `magpie-server upgrade --dir traces`. Nothing was changed.
 ```
 
 <Note>
-Release 0.2.0 reads the same format as 0.1.0 (14), so it has nothing to upgrade, and `--check` says "no upgrade needed". The command does its work at the first release that changes the format. It was tested with a test format (15) on stores that the code of 0.1.0 made.
+Releases 0.1.0 to 0.4.0 have store format 14, so between them `--check` says "no upgrade needed". From the next release the format is 15, for the [tight pack](/operations/tight-pack), and a store of 0.4.0 needs this upgrade once.
 </Note>
 
 If your server has its own `--min-free-mb`, give `--check` and `upgrade` the same value: the room they ask for includes it.
@@ -36,10 +36,14 @@ magpie-server upgrade --dir traces
 ```
 
 ```text
-magpie-server upgrade: upgraded: traces now has format version 15 (it had 14): 10 spans and 5 scores of the old files were written again and checked against them, then 2 records of the write log were applied. Now: start the server of this build. The old files are kept as the old copy (1 MB): when you are sure, free them with `magpie-server upgrade --finalize --dir traces`; to go back, run `magpie-server upgrade --undo --dir traces`. An older release of Magpie now refuses this store.
+magpie-server upgrade: upgraded: traces now has format version 15 (it had 14): 10 spans and 5 scores are in the files of before, which were kept as they are, then 2 records of the write log were applied. Now: start the server of this build. The old files are kept as the old copy (1 MB, the same files on the disk under their old names: it takes no room of its own until the store writes them again): when you are sure, free them with `magpie-server upgrade --finalize --dir traces`; to go back, run `magpie-server upgrade --undo --dir traces`. An older release of Magpie now refuses this store.
 ```
 
-It writes every span and score again into a new folder inside the store folder and checks them. Then the store moves there in one step. Until that step the store is as it was: after a kill, a full disk or Ctrl-C, run the command again.
+The upgrade from 0.4.0 copies no span. It gives every file of the store a second name in a new folder inside the store folder. Then the store moves there in one step.
+
+Until that step the store is as it was: after a kill, a full disk or Ctrl-C, run the command again.
+
+An upgrade of a later format can write every span and score again (the line says "a rebuild"). The commands and the way back are the same.
 
 When you are sure of the new release, remove the old copy:
 
@@ -85,7 +89,7 @@ magpie-server --dir traces --upgrade auto
 The ports are open at once, and the log says what runs:
 
 ```text
-magpie-server: the store traces needs an upgrade: an older release of Magpie wrote it (format version 14; this build works with 15). Its upgrade starts now (--upgrade auto): 90 KB of files are read and written again, then 2 records of the write log are applied. No old copy is kept. Until it is done every request gets 503 (http://127.0.0.1:4318 and gRPC 127.0.0.1:4317), and GET /healthz says how far it is. Then the server goes on by itself. Ctrl-C stops it and leaves the store as it was.
+magpie-server: the store traces needs an upgrade: an older release of Magpie wrote it (format version 14; this build works with 15). Its upgrade starts now (--upgrade auto): its files (116 KB) are kept as they are, then 0 records of the write log are applied. No old copy is kept. Until it is done every request gets 503 (http://127.0.0.1:4318 and gRPC 127.0.0.1:4317), and GET /healthz says how far it is. Then the server goes on by itself. Ctrl-C stops it and leaves the store as it was.
 ```
 
 Ask it how far it is:
@@ -95,13 +99,13 @@ curl localhost:4318/healthz
 ```
 
 ```text
-the store is being upgraded, step 2 of 5 (copying the spans and scores), 41% of it done
+the store is being upgraded, step 4 of 5 (applying the write log), 0% of it done
 ```
 
 Then the server goes on by itself:
 
 ```text
-magpie-server: the store is upgraded to format version 15 in 14 s: 809,982 spans and 0 scores were written again and checked against the old files, and 0 records of the write log were applied. The old files are removed.
+magpie-server: the store is upgraded to format version 15 in 0.03 s: 16 spans and 7 scores are in the files of before, which were kept as they are, and 0 records of the write log were applied. The old files are removed.
 ```
 
 - **Your apps** get `503` with `Retry-After` (gRPC `UNAVAILABLE`). An OpenTelemetry SDK or Collector sends the same spans again, but only for a limited time (a Collector: 5 minutes by default). For a longer upgrade put a Collector in front, with a queue on its disk (`sending_queue.storage`) and no end of the retries (`retry_on_failure.max_elapsed_time: 0`).
@@ -113,7 +117,9 @@ The health checks of the Helm chart and of the Docker image do not stop a long u
 
 ## How long it takes
 
-Measured on one AWS machine (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk), with a test format and a cold disk. During this time the store takes no writes and no reads.
+The upgrade from 0.4.0 copies no span, so its time does not grow with the text of the store. It was not timed on a large store yet. It needs 1 MB of free disk, 3 times the write log, and the reserve (`--min-free-mb`).
+
+The numbers below are of an upgrade that writes every span again (a rebuild). Measured on one AWS machine (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk), with a test format and a cold disk. During this time the store takes no writes and no reads.
 
 | The store | Its files | Time | Memory |
 |---|---|---|---|
@@ -121,7 +127,7 @@ Measured on one AWS machine (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk), w
 | 0.13 million spans with long texts | 1.6 GB | 17 s | 1.6 GB |
 | 12 million spans of 5 KB | 21 GB | 5 minutes | 3.0 GB |
 
-- It needs free disk for 2 times the files of the store, 3 times its write log, and the reserve (`--min-free-mb`). It asks before it writes the first byte.
+- A rebuild needs free disk for 2 times the files of the store, 3 times its write log, and the reserve (`--min-free-mb`). It asks before it writes the first byte.
 - With fewer than 4 CPUs or less than about 5 GB of memory the work runs on one thread. Then it takes about five times as long. Tenants, and a store that ever had pieces (`--pieces`, on by default), also use one thread.
 - An upgrade to a new store format does not follow `--pieces off`. A store that ever had pieces is written with pieces again, and may share other texts than before. Every text reads back the same.
 - It ran in 1 GB of memory. The store of 21 GB needed 2 GB, and so did one with 0.5 GB of write log.
@@ -135,6 +141,8 @@ Measured on one AWS machine (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk), w
    ```text
    magpie-server: the upgraded store is in s3://my-bucket/traces (manifest 9, 310 MB uploaded). Now upgrade and restart the read-only servers of this bucket: a server of the older release answers from the old files for 30 min more (--s3-gc-grace), then its queries fail.
    ```
+
+   The upgrade from 0.4.0 keeps the files of the store, so the writer uploads only what is new, and the line shows few MB. Update the read-only servers all the same: an older one refuses every newer state of the bucket.
 
 3. When you see that line, update and restart the read-only servers. A new read-only server that starts too early stops, and says `Upgrade the writer first`.
 

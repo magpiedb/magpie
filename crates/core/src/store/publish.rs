@@ -408,7 +408,7 @@ impl Writer {
         self.packer.swaps[0].fetch_add(1, Relaxed);
         self.packer.swaps[2].store(self.bulk.settled, Relaxed);
         step(9);
-        // 8. The old text leaves the disk (5.6, D-pack-fs-4): a segment that this swap took documents out of, and
+        // 8. The old text leaves the disk (5.6, D-pack-fs-8): a segment that this swap took documents out of, and
         // that is now more than 30% dead, is written again alone, in the background. The merge rule would let it
         // wait for 8 neighbours, which never come in a store with no more writes. An error here loses nothing: the
         // pack is published, and the segment waits for the rule or for a purge.

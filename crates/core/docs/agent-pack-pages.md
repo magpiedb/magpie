@@ -129,6 +129,10 @@ large rows. So nearly each row opens its frame again. The rows of that store are
 
 ## Report
 
+The report is of gate 4, before the format step (gate 10). Then "the test format" was format 15, the feature
+`test-next-format`, and a normal build (format 14) had no packs. Since the format step the normal build is format 15
+and has the packs, and every pack test runs in every build.
+
 GATE 4 DONE 822b4f6b
 
 That is the last commit of code. The commits after it change pages and result files only.
@@ -197,7 +201,7 @@ larger, because each cut run writes its history again. Its size was not measured
 
 ### Tests
 
-`tests/pack_pages.rs`, 15 tests (14 at the report, one after the review), only with `test-next-format`:
+`tests/pack_pages.rs`, 15 tests (14 at the report, one after the review), in every build since the format step:
 
 | test | what it holds |
 |---|---|

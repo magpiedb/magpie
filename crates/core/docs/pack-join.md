@@ -3,7 +3,7 @@
 Gate 1 (the reader) and gate 2 (the writer and its check) were built side by side, each from `pack-design.md` alone.
 This page says what they had in two ways, which way stands, and why. Read it after `agent-pack.md` and `agent-pack-write.md`.
 
-Branch `claude/pack-join`, from `t3/pack-base` (`eb330b7e`), with both builders merged in. No store uses the module.
+Branch `claude/pack-join`, from `t3/pack-base` (`eb330b7e`), with both builders merged in. No store used the module then.
 
 ## What is joined
 
@@ -13,7 +13,7 @@ Branch `claude/pack-join`, from `t3/pack-base` (`eb330b7e`), with both builders 
 | `src/pack/util.rs` | varints, `cut`, `upto`, `zig`, `zag`, the error `Fault`, `Bits` | the reader |
 | `src/pack/read.rs` | the reader | gate 1 |
 | `src/pack/write.rs`, `check.rs` | the writer, the check before a publish | gate 2 |
-| `tests/pack_join.rs` | the tests of the join | new |
+| `tests/pack_read_write.rs` | the tests of the join | new |
 | `results/pack-join/` | the planted bugs of the join | new |
 
 `format.rs` gives `util.rs` on (`pub use`). So `use super::format::*` is enough for each side.
@@ -124,7 +124,7 @@ The 10 files are named in `pack_read_write.rs` (`WRONG_IN_FACT`).
 
 ## Part 3: the tests of the join
 
-All in `tests/pack_join.rs`, but (b) and one of (c), which need the tools of `pack_read.rs`.
+All in `tests/pack_read_write.rs`, but (b) and one of (c), which need the tools of `pack_read.rs`.
 
 | test | what it holds |
 |---|---|
@@ -177,8 +177,8 @@ The lists of each side alone still stand: `results/pack-gate1/plant.py` (63 bugs
 |---|---|
 | The seven proposed texts of part 2 are not in `pack-design.md`. The code follows them already | the owner of the design |
 | `TOKENIZER` is a constant of `format.rs`. 3.12 puts it in `tokenizer.rs`, with a hash of the toolchain's tables. Both builders left it | gate 8 |
-| The first schema with packs: `SCHEMAS` is `[14]` (D-pack-5) | gate 10 |
+| The first schema with packs: `SCHEMAS` was `[14]` (D-pack-5). Done at gate 10: `[15]` (D-pack-fs-6) | gate 10 |
 | A key that is not common, named in a run where no row has both parts: by fact only (part 2, D) | the design |
 | `results/pack-gate1/plant.py` was not run again on the joined code | the next builder |
 | No time is measured here. No real data set was read | gates 0, 2, 3 |
-| `pack-trial/` is on this branch. It leaves before a merge to `main` | the merge |
+| `pack-trial/` was on this branch. It left at the format step: `writer.py`, `spec.py` and `review3_writer.py` are in `testdata/packs/` now | the merge |

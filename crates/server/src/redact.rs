@@ -132,6 +132,9 @@ const FIXED_START: &[&str] = &[
     "delete: the filter is nested deeper than ",
     "text: a phrase with ",
     "text: the pieces of a `contains` or `prefix` text match more than ",
+    // The work limit of a text search in packs (`packs/ask.rs` of the engine): two sizes and the advice.
+    "text: this search must read ",
+    "text: this search read ",
     // Step search (`steps.rs`): two bounds, with only the bound and the advice after them.
     "steps: the steps meet more than ",
     "steps: the check of the steps needs more than ",

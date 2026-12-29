@@ -106,11 +106,9 @@ pub fn look(dir: &Path, opts: &Options) -> Result<Option<String>, String> {
     if let (Some(need), Some(free), false) = (c.need_bytes, c.free_bytes, c.enough_room) {
         return Err(format!("the server did not start: {needs}, and the disk has NOT ENOUGH ROOM for it: it needs {} MB free on the volume of the store, and {} MB are free. Nothing was changed. Free {} MB, then start the server again.", mb(need), mb(free), mb(need - free)));
     }
-    Ok(Some(format!(
-        "{needs}. Its upgrade starts now (--upgrade auto): {} of files are read and written again, then {} of the write log are applied. No old copy is kept.",
-        say::size(c.source_bytes),
-        say::count(c.tail_records, "record")
-    )))
+    // A relink copies no span: the files of the store stay as they are, under a new list.
+    let work = if c.kind == "relink" { format!("its files ({}) are kept as they are", say::size(c.source_bytes)) } else { format!("{} of files are read and written again", say::size(c.source_bytes)) };
+    Ok(Some(format!("{needs}. Its upgrade starts now (--upgrade auto): {work}, then {} of the write log are applied. No old copy is kept.", say::count(c.tail_records, "record"))))
 }
 
 /// What a call of `upgrade` came to.
@@ -246,8 +244,9 @@ pub(crate) fn run(what: &str, dir: &Path, opts: &Options, progress: &UpgradeProg
 }
 
 fn upgraded(what: &str, r: &UpgradeReport, time: Duration) -> String {
+    let work = if r.kind == "relink" { "are in the files of before, which were kept as they are" } else { "were written again and checked against the old files" };
     format!(
-        "{what} is upgraded to format version {} in {}: {} and {} were written again and checked against the old files, and {} of the write log were applied. The old files are removed.",
+        "{what} is upgraded to format version {} in {}: {} and {} {work}, and {} of the write log were applied. The old files are removed.",
         r.to,
         say::took(time),
         say::count(r.spans, "span"),
@@ -335,6 +334,10 @@ mod tests {
         assert_eq!(
             upgraded("the store", &r, Duration::from_secs(200)),
             "the store is upgraded to format version 15 in 3 min 20 s: 1,234 spans and 1 score were written again and checked against the old files, and 2 records of the write log were applied. The old files are removed."
+        );
+        assert_eq!(
+            upgraded("the store", &UpgradeReport { kind: "relink".into(), ..r.clone() }, Duration::from_secs(2)),
+            "the store is upgraded to format version 15 in 2.00 s: 1,234 spans and 1 score are in the files of before, which were kept as they are, and 2 records of the write log were applied. The old files are removed."
         );
         assert_eq!(not_run("the store", &r), None);
         let one = not_run("the store of tenant \"acme\"", &UpgradeReport { deletes_not_run: 1, ..r.clone() }).unwrap();

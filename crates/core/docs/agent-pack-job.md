@@ -3,8 +3,8 @@
 Read `pack-design.md` first: sections 5, 6, 9, 11 and 13. Then `agent-pack-docs.md` (gate 3) and `pack-join-fixes.md`.
 This page has what gate 5 builds, its decisions, the facts of its code, and at its end the Report.
 
-All of it is only in a build with the test feature `test-next-format`. The option is off. A normal build has no
-line of it.
+Gate 5 built all of it in the test format (the feature `test-next-format`). Since the format step (gate 10) it is
+in every build. The option is off by default.
 
 ## What gate 5 builds
 
@@ -16,7 +16,7 @@ line of it.
 | the check | steps 1 to 5 of 5.3 against the texts that the job read, and step 6 | `pack/check.rs` (gate 2), `store/pack_job.rs` (`check_segment`, `Facts`) |
 | the swap | one delete, one ready segment, one commit of the span index (5.4) | `store/publish.rs` (`Writer::pack_publish`), `bulk.rs` (`add_ready`) |
 | the clean-up | at the open of a writer, each file of `packs/` that no commit names goes (5.5) | `store/publish.rs` (`clean_packs`) |
-| the status | packs, bytes, rows, jobs, the last error (section 11) | `store/pack_job.rs` (`Ctx::status`), `testing::pack_status` |
+| the status | packs, bytes, rows, jobs, the last error (section 11) | `store/pack_job.rs` (`Ctx::status`), `testing::pack_status`; since gate 10 `Store::pack_status()` |
 | the option | `Options::pack_after`, default off | `store.rs` |
 
 ## How one job runs
@@ -62,7 +62,7 @@ The numbers are of this branch. Each row says where the design allows two readin
 
 | id | the question | taken | why |
 |---|---|---|---|
-| D-pack-5-1 | Where is `Options::pack_after`? | A field that only a build with `test-next-format` has | A normal build must not change. Gate 10 makes the public option |
+| D-pack-5-1 | Where is `Options::pack_after`? | At gate 5: a field that only a build with `test-next-format` had. Since gate 10: a public option of every build, default None (D-pack-fs-7) | A normal build must not change. Gate 10 makes the public option |
 | D-pack-5-2 | Who finds the candidates? | The job, in its own snapshot. The writer confirms: "this is the snapshot I show, and I have no later one" (`SearcherGeneration::generation_id`) | The job never holds the writer (5.2). A stale snapshot is taken again, up to 8 times |
 | D-pack-5-3 | What does the writer watch? | The numbers AND the ids of the candidates | `delete_trace` knows only the id. Writes and deletes by a filter know the number |
 | D-pack-5-4 | "No write for one hour" (5.1) | The writer keeps the time of the last write of each trace number, in memory (changed: D-pack-5-23). A write that waits for a commit is seen in `pending` | The design says "this process saw". A new process knows no write: a trace is a candidate at once |
@@ -77,7 +77,7 @@ The numbers are of this branch. Each row says where the design allows two readin
 | D-pack-5-13 | Too little text for a pack | No pack. REPLACED by D-pack-5-21: the count alone stopped the jobs for ever | Else a small store reads all its old texts every minute |
 | D-pack-5-14 | The order of the candidates | By the start of the first document that is not packed, then by number. At most 65,536 in one job, and a bound for their documents (D-pack-5-24) | "The oldest come first" (5.1). The limit bounds the list that the writer watches |
 | D-pack-5-15 | The clean-up at the open | Every file AND folder of `packs/` that the commit does not name. A name that cannot be removed is an error of the open | The pack writer and the check make folders there. Such a file holds text of users (as D106 for the spool) |
-| D-pack-5-16 | The status | `testing::pack_status` only. No public call, no server route | No public API changes before gate 10 |
+| D-pack-5-16 | The status | At gate 5: `testing::pack_status` only, no public call, no server route. Since gate 10: `Store::pack_status()`, and `packs` in `GET /v1/storage` | No public API changes before gate 10 |
 | D-pack-5-17 | A drop, a purge | A drop that drops a span cancels. A purge cancels at its first round. A delete of traces cancels when it takes a candidate | 5.2 and section 9, step 1 |
 | D-pack-5-18 | The thread | One thread `magpie-pack` for a store with the option. A job every 60 s. No priority is set | The standard library has no thread priority. "Low priority" is not built |
 | D-pack-5-19 | Free disk before a job (section 11) | The job asks `Space::low`: the reserve and what waits. Not the size of its own files. It asks again while it writes (D-pack-5-25) | That size is not known before the read |
@@ -85,7 +85,7 @@ The numbers are of this branch. Each row says where the design allows two readin
 
 ### After the review (2026-12-28)
 
-The review is `review/pack-gate5.md`, the repairs are `review/pack-fixes-45.md`. The tests: `tests/pack_job_fixes.rs`
+The review is `review/pack-gate5.md`, the repairs are `review/pack-fixes-45.md`. The tests: `tests/pack_job_edges.rs`
 and `tests/pack_job_memory.rs`.
 
 | id | the question | taken | why |
@@ -111,7 +111,8 @@ traces with a late write.
 - **F6.** A job that makes `packs/` and does not publish leaves the store folder unflushed, and the next job does not
   flush it. The swap commit does it today (Tantivy, `segment_updater.rs`). No test can see it.
 - **F8.** The compatibility number 15 names two formats: the test format of `main` with no packs, and this one. No
-  release has it. At gate 10 the packs need a number of their own.
+  release has it. At gate 10 the packs need a number of their own. Done: 15 is the format with packs, the test
+  format is 16.
 - **The memory of the facts** is asked after each trace. One trace of 65,536 rows can go over it. On spans of real
   agents it was not measured.
 - **A trace over a limit** is asked again only when the count of its documents changes (D-pack-5-12). A replace with
@@ -146,6 +147,10 @@ traces with a late write.
   sets one has a file of its own, or sets it for every test of its file.
 
 ## Report
+
+The report is of gate 5, before the format step (gate 10). Then "the test format" was format 15, the feature
+`test-next-format`, and a normal build (format 14) had no packs. Since the format step the normal build is format 15
+and has the packs, and every pack test runs in every build.
 
 GATE 5 PARTLY 9d650c69
 
@@ -184,7 +189,7 @@ text: no test found one. It is PARTLY and not DONE for four reasons:
 | The swap of 5.4, with both guards of the old delete | `publish.rs` (`pack_publish`), `bulk.rs` (`add_ready`) | built |
 | The clean-up of `packs/` at the open | `publish.rs` (`clean_packs`) | built |
 | The status | `pack_job.rs` (`Ctx::status`), `testing::pack_status` | built, for tests only. Rows emptied: always 0 |
-| `Options::pack_after` | `store.rs` | only in the test format, default off |
+| `Options::pack_after` | `store.rs` | at gate 5 only in the test format; every build since the format step. Default off |
 
 **Kept from the test publish of gate 3:** the texts through `Texts::whole`; the check before the first change;
 `Set::open` before the commit that names the pack; the commit at the number of the last commit; `forget_nums`,
@@ -276,8 +281,8 @@ format have `--target-dir target/test-feature-test-next-format`.
   with a build of the base and with this branch. Result: `results/pack-gate5/bytes.txt`.
 - **Both pieces on and pieces off:** 27 of 27 segment files of the span index the same by SHA-256; both commit
   payloads the same; the names of all 58 files the same; 2,137,398 bytes of answers the same.
-- **By the code.** Every line of the job, the watch and the swap is behind `#[cfg(feature = "test-next-format")]`.
-  `Bulk::always` is false in a normal build. `SCHEMA_VERSION` and the format of a pack are not changed.
+- **By the code, at gate 5.** Every line of the job, the watch and the swap was behind
+  `#[cfg(feature = "test-next-format")]`. `Bulk::always` was false in a normal build. `SCHEMA_VERSION` and the format of a pack are not changed.
 - One input, one machine, as in gate 3: 336 spans in 48 traces.
 
 ### The text that is left after the merges
@@ -417,7 +422,8 @@ Four places where the design page says something else, or could say more:
 - **A pack with no live row** stays in the commit. Dead rows are never removed (gate 8). `rows_emptied` is 0.
 - **Copies** (gate 9): backup, `CommitPoint::files`, S3, `disk_bytes`, the upgrade in place. `model_packs` leaves
   out the rebuild of the whole store and the copy of a commit point.
-- **The status** has no public call and no route of the server. The option has no flag `--pack-after`.
+- **The status** has no public call and no route of the server. The option has no flag `--pack-after`. (Done at
+  gate 10: `Store::pack_status()`, `packs` in `GET /v1/storage`, `--pack-after 7d`.)
 - **The whole runs on the last commit.** See "Which code" above.
 - **Not run here:** the S3 tests (no MinIO), the Node and Python packages, `bench/magpie/run.sh`, the crash test
   (`magpie-stress`), a debug build, the suites with `test-record-blocks` and with the generation layout.

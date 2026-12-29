@@ -9,7 +9,7 @@ Branch `claude/pack-gate3`, from `claude/pack-join` with `main` (0.4.0, pieces o
 
 | part | what | where |
 |---|---|---|
-| the two columns | `pk_pack`, `pk_row`: number columns of a span, in the test format only | `span.rs` |
+| the two columns | `pk_pack`, `pk_row`: number columns of a span, the last two fields of the schema. Gate 3 built them in the test format; since the format step (gate 10) they are in every build | `span.rs` |
 | the payload | `packs` and `next_pack` in the commit payload of the span index | `store.rs` (`CommitInfo`), `packs.rs` (`Named`) |
 | a snapshot | the searcher and the packs of its commit, changed in one step | `store.rs` (`Snapshot`, `Store::spans`), `packs.rs` (`Set`) |
 | `Texts` with packs | a document with `pk_row` gives its two texts from its pack | `owners.rs` |
@@ -65,8 +65,8 @@ The numbers are of the work branch. Each row says where the design allows two re
 
 | id | the question | taken | why |
 |---|---|---|---|
-| D-pack-3-1 | "The test format": a cargo feature, or a switch at run time? | The feature `test-next-format` (format 15) | Section 13 names it. A switch at run time would make a store with the number 14 and another schema. No option reaches a feature |
-| D-pack-3-2 | Where are the two columns in the schema? | Right after `x_next`, as `u64` columns with no terms | The design says only "two number columns". The fields of pieces stay the last ones |
+| D-pack-3-1 | "The test format": a cargo feature, or a switch at run time? | The feature `test-next-format` (then format 15). Since the format step (gate 10) the normal build is format 15 and has the packs | Section 13 names it. A switch at run time would make a store with the number 14 and another schema. No option reaches a feature |
+| D-pack-3-2 | Where are the two columns in the schema? | At gate 3: right after `x_next`. Since the format step (D-pack-fs-1): the LAST two fields. `u64` columns with no terms | The design says only "two number columns". At gate 3 the fields of pieces stayed the last ones |
 | D-pack-3-3 | The payload of a store with no pack | `packs` and `next_pack` are left out when empty and 0 | The payload of a store with no pack keeps its bytes, also in format 15 |
 | D-pack-3-4 | What the payload holds as "file name" | The name inside `packs/`, never a path | A name is a path in a download (section 10). Another form than `<id>-<generation>-<16 hex>.pack` is refused |
 | D-pack-3-5 | Who makes the pack list of a writer's snapshot? | The writer thread, from the list that it puts into its payloads | It wrote those bytes. A read-only store reads the list from the pinned `meta.json` |
@@ -85,8 +85,8 @@ The numbers are of the work branch. Each row says where the design allows two re
 
 ## How the test-only publish works
 
-It is `testing::publish_packs(&store, &trace_ids, shape)`, in `store/publish.rs`. It exists only in a build with
-`test-next-format`. `shape`: the choices of the pack writer; the tests take small frames, so a trace lies in several.
+It is `testing::publish_packs(&store, &trace_ids, shape)`, in `store/publish.rs`. It exists in every build
+since the format step (gate 10). `shape`: the choices of the pack writer; the tests take small frames, so a trace lies in several.
 
 1. The writer commits what waits.
 2. It reads every live document of each trace that has no `pk_row`, with its whole texts through `Texts`.
@@ -101,7 +101,7 @@ A trace over a limit of the writer stays live. A failure before step 5 removes t
 ## Changes in the files of gates 1 and 2
 
 - `src/pack/`: no change. `read.rs`, `write.rs`, `format.rs`, `check.rs` and `util.rs` are those of the join.
-- `tests/pack_join.rs`, `tests/pack_write.rs`: one expectation each now knows the test format. A pack file holds
+- `tests/pack_read_write.rs`, `tests/pack_write.rs`: one expectation each now knows the test format. A pack file holds
   the schema number of its build, and that is 15 there. Both tests failed in that build before, on the code of the join.
 
 ## Facts of the code, for whoever changes it
@@ -113,11 +113,12 @@ A trace over a limit of the writer stays live. A failure before step 5 removes t
 - **`Texts::apart(seg, doc)`** says "a text of this document is not all in it": a pointer, or a pack. Ask it, not
   `pointed`, before a read that skips `whole`. `pointed` stays the question of the scan: a packed span is no candidate.
 - **A packed document** is read by `whole`, `start` and `text`. Each asks `packed` first. A segment with no packed
-  document is asked once; a schema with no packs is never asked (`Fields::pk` is None).
+  document is asked once. A segment of format 14 has neither column: every read of the two goes through `packs::column`,
+  never `fast_fields().u64(..)` (D-pack-fs-2).
 - **The writer** has `packs`, `next_pack` and `pack_set`. `span_payload` writes the list, `payload` (the traces
   index) never does. `Writer::show` is the one place that shows a new snapshot.
 - **A delete of the span index** that must leave packed documents is wrapped in `packs::Unpacked`: the rebuild of an
-  hour and the test publish. Never wrap in a build with no packs: the column is not there.
+  hour and the test publish. A segment of format 14 has no such column: read it through `packs::column`.
 - **`testing::publish_wrong(n)`** makes the test publish write documents against I4. It is for the whole process:
   only `tests/pack_rule.rs` sets it.
 - **Errors.** A lost file: `Error::Io`, `NotFound`, "pack file packs/<name> is not there". Damage: `Error::Io`,
@@ -126,31 +127,35 @@ A trace over a limit of the writer stays live. A failure before step 5 removes t
 
 ## Report
 
+The report is of gate 3, before the format step (gate 10). Then "the test format" was format 15, the feature
+`test-next-format`, and a normal build (format 14) had no packs. Since the format step the normal build is format 15
+and has the packs, and every pack test runs in every build.
+
 Gate 3 is built on the branch `claude/pack-gate3`. Its stop rule is one empty or wrong text: no test found one.
 
 ### What is built
 
 | what | where | state |
 |---|---|---|
-| The two columns `pk_pack`, `pk_row` | `span.rs` (`f::PK_PACK`, `Fields::pk`) | only with `test-next-format` |
+| The two columns `pk_pack`, `pk_row` | `span.rs` (`f::PK_PACK`, `Fields::pk`) | at gate 3 only with `test-next-format`; every build since the format step |
 | The pack list of the commit | `store.rs` (`CommitInfo::packs`, `next_pack`), `packs.rs` (`Named`) | written only when a pack exists |
 | A snapshot with its packs | `store.rs` (`Snapshot`, `Store::spans`, `Writer::show`, `Follow`) | every build; the set is empty with no pack |
 | `Texts` with packs | `owners.rs` (`packed`, `apart`, `whole`, `texts_of`, `start`, `text`, `read_trace`) | every reader of 7.2 gets its packs |
 | The rebuild leaves packed spans | `store.rs` (`Writer::rebuild`), `packs.rs` (`Unpacked`) | 6.2, step 8 |
-| The test-only publish | `store/publish.rs`, `testing::publish_packs` | only with `test-next-format` |
+| The test-only publish | `store/publish.rs`, `testing::publish_packs` | at gate 3 only with `test-next-format`; every build since the format step |
 | Rule I4 | `packs.rs` (`rule`), `testing::pack_rule` | reads every word list: for tests and a check tool |
 | A lost and a damaged file | `packs.rs` (`Set::open`, `Open::pack`, `Set::texts`) | an error with the name of the file |
 
 ### The tests
 
-All are in `tests/pack_docs.rs` (15 tests) and `tests/pack_rule.rs` (1 test). They build only with `test-next-format`.
+All are in `tests/pack_docs.rs` (15 tests) and `tests/pack_rule.rs` (1 test). They run in every build since the format step.
 
 | test | what it holds |
 |---|---|
 | `every_reader_gives_the_bytes_of_the_control` | The property test. 24 seeds: pieces on and off, every text cut or the rule of the product. Two packs, writes to packed traces, a merge, two reopens, a read-only store |
 | `a_packed_document_has_its_two_numbers_and_no_text` | Section 4: the document, the file name, the payload. Filters of facts and sums as the control |
 | `every_later_commit_names_the_packs` | The list goes on over commits, a reopen and a delete. The next pack gets the next id |
-| `a_store_with_no_pack_has_no_new_file_and_no_new_byte_in_its_payload` | Packs off in the test format |
+| `a_store_with_no_pack_has_no_new_file_and_no_new_byte_in_its_payload` | Packs off |
 | `a_rebuild_of_an_hour_leaves_its_packed_spans` | Reader 12, step 8 of 6.2 |
 | `a_packed_span_that_is_replaced` | Reader 11, step 7 of 6.2: the same text, another text, none |
 | `a_span_with_the_old_prompt_right_after_the_publish_owns_its_text` | Step 5 of 6.2 |

@@ -267,8 +267,14 @@ fn done_line(action: Action, dir: &Path, r: &UpgradeReport) -> String {
             } else {
                 String::new()
             };
+            // A relink copies no span: the new store has the files of the old one under a second name.
+            let (work, copy) = if r.kind == "relink" {
+                ("are in the files of before, which were kept as they are", ", the same files on the disk under their old names: it takes no room of its own until the store writes them again")
+            } else {
+                ("of the old files were written again and checked against them", "")
+            };
             format!(
-                "upgraded: {} now has format version {} (it had {}): {} spans and {} scores of the old files were written again and checked against them, then {} records of the write log were applied.{not_run} Now: start the server of this build. The old files are kept as the old copy ({} MB): when you are sure, free them with {}; to go back, run {}. An older release of Magpie now refuses this store.",
+                "upgraded: {} now has format version {} (it had {}): {} spans and {} scores {work}, then {} records of the write log were applied.{not_run} Now: start the server of this build. The old files are kept as the old copy ({} MB{copy}): when you are sure, free them with {}; to go back, run {}. An older release of Magpie now refuses this store.",
                 dir.display(),
                 r.to,
                 r.from,

@@ -2,7 +2,7 @@
 //! into `testdata/stores/`, and the tests that every later build must pass on them. Made-up data only.
 //!
 //! Two formats have fixtures: `v14-*` (releases 0.1.0 to 0.4.0) and `v15-*` (release 0.5.0, the tight pack; made by
-//! this file at the format step, D-pack-fs-2). The same writes made both, so their expected files are byte for byte
+//! this file at the format step, D-pack-fs-5). The same writes made both, so their expected files are byte for byte
 //! the same, but the `format` of `seed.json`. A build of 15 upgrades a `v14` fixture in place at its open (a relink);
 //! a build of the test format 16 upgrades both (a rebuild).
 //!

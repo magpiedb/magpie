@@ -3,8 +3,9 @@
 
     .github/s3-results.py <normal.json> ... <upgrade.json>
 
-<normal.json> ...: S3_TEST_RESULT of `cargo test -p magpie-server` (the normal build; the tests of an upgrade and of packs
-print NOT RUN there), in one file or, when jobs share the tests, one for each job. <upgrade.json>, the last: S3_TEST_RESULT of the build with `magpiedb/test-next-format`, `--test s3 -- upgrade pack_`.
+<normal.json> ...: S3_TEST_RESULT of `cargo test -p magpie-server --test s3` (the tests of an upgrade and of packs
+print NOT RUN there), in one file or, when jobs share the tests, one for each job. <upgrade.json>, the last:
+S3_TEST_RESULT of `--features test-pack-thread --test s3 -- upgrade pack_` with `MAGPIE_OLD_BIN` (the released 0.4.0).
 The list of tests comes from `const TESTS` in crates/server/tests/s3.rs: a test that neither run passed is a failure,
 also a new one. The last line says OK or FAIL; the exit code is 0 or 1.
 """
@@ -59,7 +60,7 @@ def main():
         upgrade_ok, upgrade_not_run = upgrade
         normal_ok, normal_not_run = (set().union(*sets) for sets in zip(*parts))
         if upgrade_not_run:
-            errors.append(f"the run with the test format did not run: {', '.join(sorted(upgrade_not_run))}")
+            errors.append(f"the run with the old server did not run: {', '.join(sorted(upgrade_not_run))}")
         if not upgrade_ok:
             errors.append("the run with the test format passed no test")
         if normal_not_run != upgrade_ok:
@@ -79,7 +80,7 @@ def main():
     if errors:
         print("FAIL: the S3 tests did not all pass against MinIO")
         sys.exit(1)
-    print(f"OK: all {passed} S3 tests of const TESTS passed against MinIO ({len(normal_ok)} normal, {len(upgrade_ok)} with the test format)")
+    print(f"OK: all {passed} S3 tests of const TESTS passed against MinIO ({len(normal_ok)} normal, {len(upgrade_ok)} with the old server)")
 
 
 if __name__ == "__main__":

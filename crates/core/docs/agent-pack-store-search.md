@@ -4,7 +4,8 @@ Read `pack-design.md` first: sections 4, 7, 8, 9 and 13. Then `agent-pack-docs.m
 `agent-pack-search.md` (the search inside packs, gate 6a). This page has the facts of the code of gate 6b, its
 decisions, and at its end the report.
 
-Packs exist only in a build with the feature `test-next-format`. No public option makes a pack.
+Gate 6b was built in the test format (the feature `test-next-format`). Since the format step (gate 10) packs are in
+every build, off by default: the public option `Options::pack_after` makes them.
 
 ## What is built
 
@@ -17,7 +18,7 @@ something by such a filter gives the answer of the control: the same writes into
 | `src/query.rs` | `Store::build` takes the snapshot and joins the two answers; `build_live` is the query of before |
 | `src/store/delete.rs` | the delete by a filter builds its filter for the packs of its commit (finding L1) |
 | `tests/pack_store_search.rs` | the tests of this page |
-| `tests/pack_store_search_l1.rs` | the test of the reviewer for finding L1, and the same delete at a replay |
+| `tests/pack_delete_not_text.rs` | the test of the reviewer for finding L1, and the same delete at a replay |
 
 **Not here:** the work limit (8.4), the memory account (8.6), lists that stop early over packs, change (b) of 8.7.
 They are gate 7.
@@ -84,7 +85,8 @@ more place: `why` (below).
 `delete_session`, the saved sums (`rollup_query`: `kind` and `model` only).
 
 **The server** has no query path of its own. A search of `crates/server/src` found only the public calls above and
-`internals::TraceReader`. The server crate has no feature for the test format, so no server test ran with a pack.
+`internals::TraceReader`. At gate 6b the server crate had no feature for the test format, so no server test ran with a pack. Since gate 9b
+its S3 tests run with packs (`crates/s3/docs/agent-pack-bucket.md`).
 
 **No caller refuses.** The task allowed a clear refusal for a caller that could not be made right. None was needed.
 
@@ -159,8 +161,8 @@ more place: `why` (below).
 
 ## Tests
 
-`cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_store_search --test pack_delete_not_text -- --nocapture`
-prints every count below. Made-up text only. The files build only with the test format.
+`cargo test --release -p magpiedb --test pack_store_search --test pack_delete_not_text -- --nocapture`
+prints every count below. Made-up text only. The files run in every build since the format step.
 
 | test | what it holds | counts of one run |
 |---|---|---|
@@ -205,7 +207,7 @@ prints every count below. Made-up text only. The files build only with the test 
 - Then the count again with 1 to 8 threads in another order of the packs.
 
 **Pieces on and off:** every third seed has pieces off, every second one cuts every text (`testing::CUT_ALL`). And
-the whole file runs in the two test-format modes.
+the whole file runs in both modes of the build: pieces on, and `--features pieces-off-default`.
 
 ### The test of L1 was seen to fail
 
@@ -233,6 +235,10 @@ The report below is of the day when the gate was done. Later work changed these 
 
 ## Report
 
+The report is of gate 6b, before the format step (gate 10). Then "the test format" was format 15, the feature
+`test-next-format`, and a normal build (format 14) had no packs. Since the format step the normal build is format 15
+and has the packs, and every pack test runs in every build.
+
 GATE 6B DONE fc8ffb80
 
 - `fc8ffb80` is the last commit of code and tests. The commits after it change this page and result files only.
@@ -248,7 +254,7 @@ GATE 6B DONE fc8ffb80
 - 90 minutes after the start of this work `review/pack-search-fixes.md` was not on that branch. So its head of
   then (`7b2083c4`: a page and a plant script) was merged in, and the work went on.
 - The page came later (`SEARCH FIXES DONE 1aaf65b8`). The head with it, `ce0e8c0a`, is merged in too.
-- **No library code came with the two merges:** one assertion of `tests/pack_search_review.rs`, pages, a script,
+- **No library code came with the two merges:** one assertion of `tests/pack_search_control.rs`, pages, a script,
   a result file. The test runs of this report were made before the second merge.
 - **After the second merge** two files ran again in the test format: `pack_search_control` (14 passed, 2
   ignored) and `pack_delete_not_text` (2 passed). The four modes did not run again.

@@ -3,8 +3,11 @@
 **For the builders of the product code (Linear ANU-157).** This page stands alone. It takes the place of revision 3.
 Revision 2 is `DESIGN-PACK.md`, kept as it was. Date: 2026-12-28. Engine: main `40b82acd`, schema 14.
 
-Nothing of this is in the product. The file format is proven in a trial program, `pack-trial/` on the work branch (not for main)
-(`REPORT-0.md`, `REPORT-0B.md`, `REPORT-0C.md`). Section 3 is the format, and it is the only copy of that page.
+Gates 1 to 10 of section 13 are built: the product has the packs since the format step (format 15, `docs/PLAN.md`
+D-pack-fs-1 to D-pack-fs-11, F231). The feature is off by default.
+
+The file format was proven first in a trial program, `pack-trial/` (`REPORT-0.md`, `REPORT-0B.md`, `REPORT-0C.md`). The
+trial is not in the repo any more; its `spec.py` and `writer.py` are in `testdata/packs/`. Section 3 is the format, and it is the only copy of that page.
 
 **How to read a claim.** A number has its source next to it. "Proposal" = nobody built it. "OPEN" = nobody knows yet.
 Code places (`store.rs:3420`) are of main `40b82acd`.
@@ -103,7 +106,7 @@ takes at most 1.2 times the time without the feature.
 
 ## 3. The format, version 1
 
-**This section is enough to write a file and to read one.** A second reader (`pack-trial/spec.py`) and a second writer
+**This section is enough to write a file and to read one.** A second reader (`testdata/packs/spec.py`) and a second writer
 (`writer.py`) are made from it. What only the tokenizer knows, the words of a text, is not here: 3.12.
 
 ### 3.1 Words and signs
@@ -503,6 +506,8 @@ Only when the segments that held it are written again. The merge rule does that 
 - The new segment covers old times, next to old segments that cover the same times. The merge rule joins neighbours in time
   only. **Measure:** how many segments cover one moment after 20 packs.
 - Its documents are small (facts only). The merge cap uses the mean size of the last written spans. Measure if such segments join.
+- **Built at gate 10 (D-pack-fs-8):** right after a swap the writer rewrites, alone, each segment that the swap left more than
+  30% dead (`CappedMerges::dead_alone`, `merge.rs`). So the old text also leaves a store with no more writes. Test: `tests/pack_dead_text.rs`.
 
 ## 6. Pieces: what happens to owners and pointers
 
@@ -756,9 +761,11 @@ of both: gate 10, by a new timed run. **No time of 8.7 is measured.**
 
 ## 11. Settings and status
 
+- Built at gate 10 (D-pack-fs-7), in every build.
 - `Options::pack_after: Option<Duration>`, `--pack-after 7d`. Default: off. Off again: no new pack, old ones stay readable.
+- In the packages: `packAfterMs` (Node), `pack_after_ms` (Python).
 - `Options::pack_scan_bytes` (8.4).
-- Status: packs, their bytes, rows live, dead and emptied, traces over a limit, jobs done, cancelled and failed, the last error, the
+- Status (`Store::pack_status()`, and `packs` in `GET /v1/storage` of the server): packs, their bytes, rows live, dead and emptied, traces over a limit, jobs done, cancelled and failed, the last error, the
   time of the last pack.
 - A job needs free disk: its pack, its temporary file and its segment. It asks `min_free_bytes` first, and does not start without room.
 
@@ -780,8 +787,9 @@ over a limit stays live. The list of packs is in every commit: about 120 bytes f
 
 ## 13. The gates of the product build
 
-**`main` can ship after each gate.** The two columns and the payload field exist only in the test format (the feature
-`test-next-format`), as schema steps do today. The option is off. Gate 10 alone makes the real format step.
+**`main` can ship after each gate.** Until gate 10 the two columns and the payload field existed only in the test format
+(the feature `test-next-format`), as schema steps do. Gate 10 alone made the real format step: since it the normal build
+is format 15 and has the packs, and the test format is 16. The option is off by default.
 
 Each gate is work for one builder, with one review by somebody else. A gate that fails its stop rule stops the work after it.
 "The control" = the same writes into a store with no packs.
@@ -790,7 +798,7 @@ Each gate is work for one builder, with one review by somebody else. A gate that
 |---|---|---|---|
 | **0. Times** | the timed run of the trial, on a quiet machine. **Run: section 0.1** | the timed run of the trial (run by the main session): 936 questions, 3 kinds, live store next to it | the rule below the table (revision 4). Then the design changes first |
 | **1. Reader** | `crates/core/src/pack/`: footer, tables, frames, lists of one file. No store uses it | every file of `writer.py cases` in `testdata/packs/` (73 files, 1.2 MB); 3,000 changed bits; cuts; an allocator that counts | one file that must be refused opens; a panic; more memory than the limits say |
-| **2. Writer and check** | texts -> file, with bounded memory; the check of 5.3; a tool `check` | the made-up texts of `synth.rs`; the planted bugs of the writer; the bytes of the trial for the same input and the same choices | over 512 MiB and no smaller pack holds 88x; a planted bug that the check does not see |
+| **2. Writer and check** | texts -> file, with bounded memory; the check of 5.3; a tool `check` | the made-up texts of `synth.rs` (of the trial, not in the repo any more); the planted bugs of the writer; the bytes of the trial for the same input and the same choices | over 512 MiB and no smaller pack holds 88x; a planted bug that the check does not see |
 | **3. Reading documents** | the two columns and the payload in the test format; `Texts` with packs; snapshots; a test-only publish into a store with no traffic | each reader of 7.2 against the control; rule I4; a lost and a damaged file | one empty or wrong text |
 | **4. Pages** | `get_trace` and lists of packed spans, frames kept between rows | counts of frames for a trace, a page of 50, an export | a page over the rule of gate 0: then previews as a new part first |
 | **5. Job and publish** | candidates, job on a thread, touched rule, the swap of 5.4, clean-up at the open, status | the table of 6.2, one test for each step; stops at each step of 5.4; the test of the old delete; the model test with packs | one lost text; p99 of writes during a publish over 1.2 times without; live text left after the merges over 10% of what was packed (the 10% is a proposal) |
@@ -798,7 +806,7 @@ Each gate is work for one builder, with one review by somebody else. A gate that
 | **7. Search: lists, limits** | newest spans, trace lists, pages; the work limit; the memory of 8.6; change (a) of 8.7 for lists and change (b) | the same questions, all pages, the same page in every order of the packs; 200 packs with room for 5; a filter delete over the limit, live and at a replay; a count of the frames that a call opens, the same in every run | one wrong page; memory over the limit; a call that never ends; a refusal that depends on the threads |
 | **8. Purge and again** | packs made again, purge, drop of whole packs; a pack with an old tokenizer number | plant a text, delete, purge: unpack every part of every file; a purge that races with a job and with a delete | the planted text in any file |
 | **9. Copies** | backup, `disk_bytes`, S3, upgrade, undo | the table of section 10, with MinIO; an upgrade that is stopped at each step | a copy that does not open, or has another text |
-| **10. Format step, measure** | the real schema step (one step, together with the other changes that wait for one), the options, the pages for users | quiet machine, all data sets, against `main` with packs off and on | packs off: any change of size or time; packs on: the rules of gate 0, by a new timed run with the two changes of 8.7 |
+| **10. Format step, measure** | the real schema step (one step, together with the other changes that wait for one), the options, the pages for users. **Built:** D-pack-fs-1 to D-pack-fs-11 (`docs/PLAN.md`), F231. The timed run is OPEN (D-pack-fs-11) | quiet machine, all data sets, against `main` with packs off and on | packs off: any change of size or time; packs on: the rules of gate 0, by a new timed run with the two changes of 8.7 |
 
 **The stop rule of gate 0 (revision 4).** The three kinds are: the newest 50 spans, a count, a list of traces. The
 design stops when one of these is true:
@@ -827,5 +835,5 @@ the limit is not tested. The trial had this fault (REPORT-0C, section 5).
 `writer.py cases` makes a pair for each limit of 3.10, with right numbers: once at the limit and once over it. The pairs for a page and
 for a table are only near the limit.
 
-**For the tests of every gate:** the made-up stores of the trial (`synth.rs`) have the hard cases: replaced spans, two copies of one id,
+**For the tests of every gate:** the made-up stores of the trial (`synth.rs`, not in the repo any more) have the hard cases: replaced spans, two copies of one id,
 words after `\n`, long words, runs that are cut, traces over a limit, dead rows, a purge. Copy the cases, not the code.

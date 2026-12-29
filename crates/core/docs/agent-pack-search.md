@@ -1,7 +1,9 @@
 # The search inside packs, with no store (ANU-157, gate 6a)
 
 Read `pack-design.md` first: section 8 is the search. Then `agent-pack.md` (the reader). This page has the facts
-of the code. No store uses the module. The file format of a store is unchanged.
+of the code. At gate 6a no store used the module. Since gate 6b a store asks its packs through it
+(`agent-pack-store-search.md`), in every build since the format step (gate 10). The module itself changes no file
+format.
 
 ## What is built
 
@@ -128,7 +130,7 @@ the part has more words. Their text says it for less. The trial had the same rul
 ## Tests
 
 `cargo test --release -p magpiedb --test pack_search -- --nocapture` prints every count below. Made-up text only.
-The counts are of the code before the fixes of the review. The tests of the review: `tests/pack_search_review.rs`.
+The counts are of the code before the fixes of the review. The tests of the review: `tests/pack_search_control.rs`.
 
 | test | what it holds | counts of one run |
 |---|---|---|
@@ -163,7 +165,7 @@ took 220 s on a cloud machine that was not quiet: not a result.
 ## After the review (the fixes, `review/pack-search-fixes.md`)
 
 The review is `review/pack-search.md` on the branch `claude/review-pack-search`. Its tests are in
-`tests/pack_search_review.rs`. What changed in the code:
+`tests/pack_search_control.rs`. What changed in the code:
 
 | what | now |
 |---|---|
@@ -311,4 +313,4 @@ reading of the code, not a proof:
   or two. They are under `Limits::sets`, but for a fact or a time range under `or` or `not`. `look` holds one
   unpacked frame and the kept states (`Limits::states`).
 - **Measure before a promise.** The look at texts makes every word. If a timed run is over the stop rule, the
-  needle search of the trial (`pack-trial/src/scan.rs`, `Anchor`) is the known way to less work.
+  needle search of the trial (`scan.rs`, `Anchor`; not in the repo any more) is the known way to less work.

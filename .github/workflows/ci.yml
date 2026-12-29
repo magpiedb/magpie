@@ -202,11 +202,10 @@ jobs:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: cargo test --release --locked -p magpie-s3 -p magpie-s3-fault
-      # The packs of a store in a bucket (src/packs_tests.rs) exist only in the test format (ANU-157). The same folder: this
-      # machine makes no release. In a normal build most of them say NOT RUN and pass: here that is a failure (PACK_TESTS).
+      # The same tests with the test format of the engine (format 16: a store of the release is an older store there).
+      # The packs of a store in a bucket (src/packs_tests.rs) run in both builds. The same folder: this machine makes
+      # no release.
       - run: cargo test --release --locked -p magpie-s3 --features magpiedb/test-next-format
-        env:
-          PACK_TESTS: require
   # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API. Two machines share
   # its test files (.github/server-tests.py). tests/s3.rs needs a MinIO: the job `s3` runs it.
   server:
@@ -233,8 +232,8 @@ jobs:
       - if: matrix.part == 1
         run: cargo test --release --locked -p magpie-server --doc
   # Every S3 test of tests/s3.rs against a local MinIO (S3_TESTS=require: a missing MinIO fails).
-  # The tests of an upgrade print NOT RUN in the normal build: they run in the build with the test format, against
-  # the server of the normal build. The job `s3_results` checks that each test of the list passed in one of the two.
+  # The tests of an upgrade and of packs print NOT RUN in the jobs `normal` and `sync`: they run in the job `upgrade`,
+  # with the released server of 0.4.0 as the old side. The job `s3_results` checks that each test passed in one job.
   s3:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.server != 'false' }}
@@ -260,8 +259,9 @@ jobs:
           minio=$(.github/minio.sh "$RUNNER_TEMP/minio")
           echo "MINIO_BIN=$minio" >> "$GITHUB_ENV"
       # Two tests compare this build with the release before `--s3-ack` (`ack_off_is_as_the_release_before`,
-      # `ack_an_older_server_is_refused`). They need the real server of 0.4.0, checked by its SHA-256.
-      - if: matrix.build == 'normal'
+      # `ack_an_older_server_is_refused`), and the tests of an upgrade take a store that the release wrote (format 14).
+      # They need the real server of 0.4.0, checked by its SHA-256.
+      - if: matrix.build == 'normal' || matrix.build == 'upgrade'
         run: |
           name=magpie-server-0.4.0-linux-x64
           cd "$RUNNER_TEMP"
@@ -279,15 +279,17 @@ jobs:
         run: |
           unset S3_TEST_BUCKET S3_TEST_ENDPOINT
           S3_TEST_RESULT="$RUNNER_TEMP/s3-sync.json" cargo test --release --locked -p magpie-server --test s3 -- sync_ copy_
+      # The upgrade of a store in a bucket, and the packs in a bucket. The old side of an upgrade is the released server
+      # of 0.4.0 (format 14, the step above). The new side is the normal build (format 15, a relink) and then a build
+      # with the test format (16, a rebuild). The pack tests need the switch of the server for its pack thread (the
+      # feature `test-pack-thread`). The second and third build are in the same folder and compile only our crates
+      # again. (This machine makes no release, and saves no cache: anywhere else a test feature needs a target folder
+      # of its own.)
       - if: matrix.build == 'upgrade'
         run: |
           unset S3_TEST_BUCKET S3_TEST_ENDPOINT
-          # The old server is the one of the job `normal` (`cargo test` builds it), so the cache fits. It is copied away: the
-          # second build is in the same folder, and compiles only our crates again. (This machine makes no release, and
-          # saves no cache: anywhere else a test feature needs a target folder of its own.)
-          cargo test --release --locked -p magpie-server --test s3 --no-run
-          cp target/release/magpie-server "$RUNNER_TEMP/magpie-server-old"
-          MAGPIE_OLD_BIN="$RUNNER_TEMP/magpie-server-old" S3_TEST_RESULT="$RUNNER_TEMP/s3-upgrade.json" cargo test --release --locked -p magpie-server --features magpiedb/test-next-format --test s3 -- upgrade pack_
+          MAGPIE_OLD_BIN="$MAGPIE_RELEASE_BIN" S3_TEST_RESULT="$RUNNER_TEMP/s3-upgrade.json" cargo test --release --locked -p magpie-server --features test-pack-thread --test s3 -- upgrade pack_
+          MAGPIE_OLD_BIN="$MAGPIE_RELEASE_BIN" S3_TEST_RESULT="$RUNNER_TEMP/s3-upgrade-next.json" cargo test --release --locked -p magpie-server --features magpiedb/test-next-format,test-pack-thread --test s3 -- upgrade pack_
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: s3-${{ matrix.build }}

@@ -4,7 +4,8 @@ Read `pack-design.md` first: sections 7, 8 and 13. Then `agent-pack-search.md` (
 `agent-pack-store-search.md` (gate 6b). This page has the facts of the code of gate 7, its decisions, and at its
 end the report.
 
-Packs exist only in a build with the feature `test-next-format`. No public option makes a pack.
+Gate 7 was built in the test format (the feature `test-next-format`). Since the format step (gate 10) packs are in
+every build, off by default: the public option `Options::pack_after` makes them.
 
 ## What is built
 
@@ -95,7 +96,7 @@ change it. A delete or an update does, as it changes the answer.
 
 ## The work limit (8.4)
 
-- **The option:** `Options::pack_scan_bytes` (test format only). Start value `PACK_SCAN_BYTES`, 2 GiB.
+- **The option:** `Options::pack_scan_bytes` (a public option of every build since the format step). Start value `PACK_SCAN_BYTES`, 2 GiB.
 - **What it counts:** the plain bytes of the frames that one call opens to look at text. Nothing else.
 - **A call with several conditions** (a trace filter) has ONE limit for all of them (D-pack-fix78-3). A condition
   waits for the first round of those that began before it, and has what they left.
@@ -239,7 +240,7 @@ When they fill it, every later call works alone in the lane, one at a time, unti
 ## Facts of the code, for whoever changes it
 
 - **Nothing that outlives the lane may hold bytes of the floor.** `State::floor_held` is 0 with no call at work, and
-  `open_exports_hold_no_byte_of_the_floor` (`tests/pack_fixes78.rs`) holds it.
+  `open_exports_hold_no_byte_of_the_floor` (`tests/pack_lists_purge_edges.rs`) holds it.
 - **`Found` has two forms:** rows of each pack with a lease, or documents of each segment with none
   (`Found::into_docs`). Read it through `Found::docs_of` only.
 - **A condition takes its place** (`At::turn`) where it begins: `PackRows::start`, on the thread of the call. It
@@ -290,7 +291,7 @@ When they fill it, every later call works alone in the lane, one at a time, unti
 
 ## Tests
 
-`cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_lists --test pack_lists_memory -- --nocapture`
+`cargo test --release -p magpiedb --test pack_lists --test pack_lists_memory -- --nocapture`
 prints every count below. Made-up text only. One cloud machine, 4 CPUs, as root. Counts, no times.
 
 | test | what it holds | counts of one run |
@@ -407,6 +408,10 @@ No time is measured in this gate. These decide numbers that are OPEN:
 | a page of 50 with a filter that finds few rows | the groups grow to 32: how many packs a rare text asks before it stops |
 
 ## Report
+
+The report is of gate 7, before the format step (gate 10). Then "the test format" was format 15, the feature
+`test-next-format`, and a normal build (format 14) had no packs. Since the format step the normal build is format 15
+and has the packs, and every pack test runs in every build.
 
 GATE 7 DONE 2e14aaa6
 

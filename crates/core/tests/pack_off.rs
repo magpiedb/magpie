@@ -1,6 +1,6 @@
 //! The tight pack is OFF by default, and a store with the option off and no pack does the work it did before the
 //! packs: no pack thread, no folder `packs/`, no word of a pack in its commits (docs/pack-design.md section 11,
-//! D-pack-fs-3). With the option on, the thread is there, and the folder comes with the first pack.
+//! D-pack-fs-7). With the option on, the thread is there, and the folder comes with the first pack.
 //!
 //! `cargo test --release -p magpiedb --test pack_off`
 

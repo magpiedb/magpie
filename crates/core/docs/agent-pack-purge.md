@@ -4,7 +4,8 @@ Read `pack-design.md` first: 3.12, 3.14, sections 5, 6, 9, 11 and 13. Then `agen
 `agent-pack-job.md` (gate 5). This page has what gate 8 builds, its decisions, the facts of its code, and at its
 end the Report.
 
-All of it is only in a build with the test feature `test-next-format`. A normal build writes the bytes of before.
+Gate 8 built all of it in the test format (the feature `test-next-format`). Since the format step (gate 10) it is
+in every build, and packs are off by default.
 
 ## What gate 8 builds
 
@@ -114,7 +115,7 @@ Placeholder names. Each row says where the design allows two readings, or says n
 | D-pack-8-14 | Who makes an old pack again? | The rule of the background. A purge only when it has a dead row | 3.12: "in the background" |
 | D-pack-8-15 | When does the background look? | After each job of the thread, one round for every pack that is due | One thread, one pack work at a time (5.2) |
 | D-pack-8-16 | What the rule reads | The footer of each pack (rows, tokenizer) and the kept counts of live rows by segment | It must not load 200 packs or read every packed row each minute |
-| D-pack-8-17 | `PurgeReport` and the status | New fields only in the test format | No public API changes before gate 10 (D-pack-5-16) |
+| D-pack-8-17 | `PurgeReport` and the status | At gate 8: new fields only in the test format. Since gate 10: in every build | No public API changes before gate 10 (D-pack-5-16) |
 | D-pack-8-18 | A drop that an open finishes (`finish_drop`) | It lets no pack go. The next round or purge does | The repair knows the cutoff alone. A named pack with no live row is read by nobody |
 | D-pack-8-19 | The test number of "an older tokenizer" | `TOKENIZER - 1`, written by a test switch of the pack writer | No build ever wrote another number. The reader's rule is "lower" |
 
@@ -133,7 +134,7 @@ Placeholder names. Each row says where the design allows two readings, or says n
 - **The sweep of a purge needs the turn.** Without it a job has files in `packs/` that no commit names yet. A
   purge from inside a job (a test) has no turn and does not sweep.
 - **Never remove a file of `packs/` by the memory after a commit that failed.** Ask `Ctx::unsure`. The tests:
-  `tests/pack_int5.rs`, with `testing::FAIL_FOLDER_FLUSH`.
+  `tests/pack_half_saved_commit.rs`, with `testing::FAIL_FOLDER_FLUSH`.
 - **A new name in `packs/`** must be made under the turn (`Ctx::turn`, `Ctx::alone`), or a purge removes it.
 - **The wait of the thread** is a thread-local of `tick` (`WAIT`): one thread of jobs for a store.
   `testing::PACK_AGAIN_WAIT_MS` sets its first length.
@@ -161,6 +162,10 @@ Placeholder names. Each row says where the design allows two readings, or says n
   (`pack_job.rs`, `INSIDE`).
 
 ## Report
+
+The report is of gate 8, before the format step (gate 10). Then "the test format" was format 15, the feature
+`test-next-format`, and a normal build (format 14) had no packs. Since the format step the normal build is format 15
+and has the packs, and every pack test runs in every build.
 
 GATE 8 DONE 9ffe65eb
 

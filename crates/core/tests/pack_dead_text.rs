@@ -1,5 +1,5 @@
 //! The old text of packed spans leaves the disk in a store that gets no more writes (docs/pack-design.md 5.6,
-//! D-pack-fs-4).
+//! D-pack-fs-8).
 //!
 //! A pack job deletes the documents of the spans that it packed. A segment that is then more than 30% dead is written
 //! again, alone, by the writer right after the swap (`CappedMerges::dead_alone`): the merge rule lets an open segment

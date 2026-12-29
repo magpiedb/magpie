@@ -387,7 +387,7 @@ impl CappedMerges {
     }
 
     /// The segments among `touched` that are written again ALONE now, to drop their deleted documents (the tight pack,
-    /// docs/pack-design.md 5.6, D-pack-fs-4): each is more than `DEAD_RATIO` dead, is not on its way out by retention,
+    /// docs/pack-design.md 5.6, D-pack-fs-8): each is more than `DEAD_RATIO` dead, is not on its way out by retention,
     /// has a live document, and no merge holds it. `touched`: the segments that a pack job just took documents out of.
     ///
     /// Why not the rule itself: an open segment with an open neighbour waits for 8 neighbours (`merge_run`), also when

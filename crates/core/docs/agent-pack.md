@@ -1,6 +1,6 @@
 # The tight pack (ANU-157): facts for the next builder
 
-Read the root `AGENTS.md` and `crates/core/AGENTS.md` first. The design: `pack-design.md` in this folder. Section 3 is the file format, section 13 the gates. Decisions: `docs/PLAN.md`, `D-pack-1` and on.
+Read the root `AGENTS.md` and `crates/core/AGENTS.md` first. The design: `pack-design.md` in this folder. Section 3 is the file format, section 13 the gates. Decisions: `docs/PLAN.md`, `D-pack-1` and on. Its section "The tight pack: the format step, and where each decision is" says where the rows of each id are.
 
 ## The pages of the tight pack
 
@@ -23,10 +23,13 @@ Read `pack-design.md` first, then the page of your part.
 
 ## Status
 
-- Gate 1 is built: the reader of ONE pack file. No store uses it, and no byte of a store changed.
-- Gate 2 (the writer and its check) is built and joined: `agent-pack-write.md`. What the two had in two ways: `pack-join.md`.
-- Gate 3 (reading documents of a store with packs, in the test format) is built: `agent-pack-docs.md`.
-- Gates 4 to 9 are built, in the test format only: the table above. Gate 10 (the format step) is not built.
+- Gates 1 to 10 are built. The feature is off by default: `Options::pack_after` is None.
+- Gate 1: the reader of ONE pack file. At that gate no store used it, and no byte of a store changed.
+- Gate 2 (the writer and its check), joined with the reader: `agent-pack-write.md`. What the two had in two ways: `pack-join.md`.
+- Gate 3 (reading documents of a store with packs): `agent-pack-docs.md`. It was built in the test format.
+- Gates 4 to 9 were built in the test format only: the table above.
+- Gate 10 (the format step) is built: the normal build is format 15 and has the packs (`docs/PLAN.md`, D-pack-fs-1 to D-pack-fs-11; F231).
+- The test feature `test-next-format` is format 16 now. It gates no pack code: the pack tests run in every build.
 
 ## Files
 
@@ -93,7 +96,7 @@ Tests reach the module as `magpiedb::internals::pack`. It is not an API.
 ## When a rule of the format changes
 
 - Change the page (`pack-design.md`, section 3) first. It is the one copy.
-- Then `format.rs` and `read.rs`, `pack-trial/spec.py` and `writer.py`, the files (`make.py`), and the test that names the rule.
+- Then `format.rs` and `read.rs`, `testdata/packs/spec.py` and `writer.py`, the files (`make.py`), and the test that names the rule.
 - Plant the bug: `python3 results/pack-gate1/plant.py` plants each bug of its list and says which tests fail.
 
 ## Names that are not the names of the trial
@@ -105,7 +108,7 @@ Tests reach the module as `magpiedb::internals::pack`. It is not an API.
 | `MAX_FOOTER`, `HEAD`, `PIECE` private | `pub` | the tests cut files at these places |
 | `packed_bound` calls zstd | a `const fn` with the formula of 3.10 | a test compares it with zstd |
 | `format::longest_word`, `schemas`, `rows_of_a_run` | unit tests | `format::code` is there since the join |
-| `SCHEMAS` = `[14, 15]` | `[14]`, and `[14, 15]` with `test-next-format` | 3.12: a number after the build's schema is refused |
+| `SCHEMAS` = `[14, 15]` | `[15]`, and `[15, 16]` with `test-next-format` | 3.12: a number after the build's schema is refused |
 | `read::Pack::open(path, ..)` | `open(Box<dyn Source>, ..)` | 7.1: a map, a bucket, a test folder |
 | `scan::Parsed`, `Layout` | `read::Unpacked`, `Row` | no tree of nodes: that is the search (gate 6) |
 | `Pack::walk`, `take`, `Walk.key` | `Pack::page`, `Walk::take`, `Walk::pair()` | public, with the checks of a caller's sets |

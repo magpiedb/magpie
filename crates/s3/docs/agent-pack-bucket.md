@@ -3,8 +3,8 @@
 Read `crates/core/docs/pack-design.md` first: 3.2, 4, 7, 9, 10. Then `agent-pack-purge.md` there, "What gate 9 must
 know". This page has what gate 9b builds, the facts of its code, its decisions, and at its end the Report.
 
-Packs exist only in the test format (`--features magpiedb/test-next-format`). A normal build writes the bytes of before,
-and refuses a manifest that names a pack.
+Gate 9b was built in the test format (`--features magpiedb/test-next-format`). Since the format step (gate 10) packs are
+in every build, off by default, and every build takes a manifest that names a pack.
 
 ## What a pack is in a bucket
 
@@ -68,20 +68,25 @@ and refuses a manifest that names a pack.
 | id | the question | taken | why |
 |---|---|---|---|
 | D-pack-9b-1 | Where are the objects of packs? | Under `seg/<writer id>/packs/` | The cleanup, the permissions and the lifecycle rules know `seg/` |
-| D-pack-9b-2 | Does a normal build take the name of a pack? | No | "As before". Gate 10 takes the condition out |
+| D-pack-9b-2 | Does a normal build take the name of a pack? | At gate 9b: no. Since gate 10: yes, every build | "As before". Gate 10 took the condition out |
 | D-pack-9b-3 | How is an open one request? | The manifest has the length of the end (`FileAt::end`) | The end can be larger than a block. Without the number, a reader needs a first request to learn it |
 | D-pack-9b-4 | Is `end` written for other files? | No, it is left out | A manifest with no pack keeps its bytes |
 | D-pack-9b-5 | Who lists the packs of a commit? | `CommitPoint::files` of gate 9a, since the fourth integration (D-pack-int4-1) | One list for the backup and the uploader. `CommitPoint::pack_files` is gone |
 | D-pack-9b-6 | May `sync` delete in `packs/`? | Packs and files of a pack job, nothing else | The rule of `sync`: never a file that nobody here knows |
-| D-pack-9b-7 | How does a test make a server pack? | `MAGPIE_TEST_PACK_EVERY=<ms>`, only in the test format | The crates around the core cannot see its features. As `MAGPIE_UPGRADE_HOLD` |
+| D-pack-9b-7 | How does a test make a server pack? | `MAGPIE_TEST_PACK_EVERY=<ms>`. At gate 9b only in the test format. Since gate 10 only in a server built with its cargo feature `test-pack-thread` (D-pack-fs-10) | At gate 9b: the crates around the core cannot see its features. As `MAGPIE_UPGRADE_HOLD` |
 | D-pack-int5-2 | `sync`: the files of an old state that cannot be read | All of them stay until the switch | An error of `CommitPoint::files` was taken as "the old state has no file": they went before the room was asked |
-| D-pack-fixw-3 | Does a normal build look into `packs/`? | No: `ours` lists the folder only in the test format | The review of the whole, W2: a sweep of a normal build took names there that the build before the packs never touched |
+| D-pack-fixw-3 | Does a normal build look into `packs/`? | At that review: no, `ours` listed the folder only in the test format. Since gate 10: yes, the sync sweeps `packs/` in every build (there is no build with no packs) | The review of the whole, W2: a sweep of a normal build took names there that the build before the packs never touched |
 
 ## Facts for whoever changes it
 
-- **New functions in `crates/core/src/packs.rs`**, hidden from the docs: `Options::packs_for_a_test` and
-  `Store::pack_for_a_test`. They do nothing, or give an error, in a normal build.
-- **`PACK_TESTS=require`** makes a pack test of this crate that cannot run fail. The CI step with the test format sets it.
+- **Two functions for tests only**, in `magpiedb::testing` since gate 10 (D-pack-fs-10):
+  `testing::packs_for_a_test(opts, after, every)` and `testing::pack_for_a_test(&store, &traces)`. They work in every build.
+- **The pack tests of this crate run in every build** (`cargo test --release -p magpie-s3 --lib packs_tests`). The
+  variable `PACK_TESTS=require` and the "NOT RUN" of a pack test are gone.
+- **The server reads `MAGPIE_TEST_PACK_EVERY`** only with its feature `test-pack-thread`:
+  `cargo test --release -p magpie-server --features test-pack-thread --test s3 -- pack_`.
+- **The S3 upgrade tests of the server** have a released server of format 14 (0.4.0) as the old side (`MAGPIE_OLD_BIN`),
+  and the normal build as the new side.
 - **The joint tests** have one body, `tests/support/pack_bucket_joint.rs`: in memory here, on MinIO in `magpie-server`.
 - **A new part of a pack that an open reads** must be in the list of `packs::end_of`
   (`the_end_of_a_pack_is_what_its_open_reads`).
@@ -90,6 +95,10 @@ and refuses a manifest that names a pack.
 - **`magpie_s3::testing::read`** gives the bytes of an object to a test.
 
 ## Report
+
+The report is of gate 9b, before the format step (gate 10). Then "the test format" was format 15, the feature
+`test-next-format`, and a normal build (format 14) had no packs. Since the format step the normal build is format 15
+and has the packs, and every pack test runs in every build.
 
 GATE 9B DONE 8cb40ebf
 
@@ -110,11 +119,12 @@ The first line names the last commit of code and tests. This page came after it.
 
 ### The tests
 
-In memory, `crates/s3/src/packs_tests.rs` (15 tests: 8 of the gate, 4 of the integrations, 3 after the review of the whole):
+In memory, `crates/s3/src/packs_tests.rs` (15 tests at the report: 8 of the gate, 4 of the integrations, 3 after the review of the whole; 14 since the format
+step, which took the last row out):
 
 | test | part |
 |---|---|
-| `a_manifest_names_a_pack_by_its_exact_form_alone` (also in a normal build) | 1 |
+| `a_manifest_names_a_pack_by_its_exact_form_alone` | 1 |
 | `packs_go_up_and_come_down_and_files_in_work_do_not` | 1, 2 |
 | `a_folder_with_packs_follows_the_bucket` | 2 |
 | `a_question_reads_a_pack_with_the_same_requests_in_every_run`, `the_end_of_a_pack_is_what_its_open_reads` | 3 |
@@ -125,7 +135,7 @@ In memory, `crates/s3/src/packs_tests.rs` (15 tests: 8 of the gate, 4 of the int
 | `a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch` | 2, D-pack-int5-2 |
 | `a_file_that_is_here_and_not_whole_waits_for_the_switch_when_the_old_list_cannot_be_read` | 2, D-pack-int5-2 (W16) |
 | `a_download_into_a_folder_that_lost_its_list_leaves_no_file_of_before` | 2, the last sweep of a download (W17) |
-| `a_build_with_no_packs_leaves_the_folder_packs_alone` (ONLY in a normal build) | D-pack-fixw-3 (W2) |
+| `a_build_with_no_packs_leaves_the_folder_packs_alone` (was ONLY in a normal build; deleted at the format step: no build is without packs) | D-pack-fixw-3 (W2) |
 
 On MinIO with real servers, `crates/server/tests/s3/packs.rs` (5 tests):
 
