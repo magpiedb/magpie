@@ -234,6 +234,9 @@ fn a_store_its_copy_and_an_upgrade_of_a_copy_do_not_share_segments() {
     for to in &copies {
         p.packed().backup(to).unwrap();
     }
+    // Both open now, from the same files: so their next deletes have the same number (planted: with one table for the
+    // process and no new open here, this test passed).
+    p.reopen();
     let copy = Store::open(&copies[0], opts.clone()).unwrap();
     let over = AtomicBool::new(false);
     let asked = AtomicU64::new(0);
