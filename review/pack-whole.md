@@ -1,15 +1,15 @@
-REVIEW IN WORK
+VERDICT: FIX FIRST
+Reviewed commit: `f0359c07bb6725c88c4f0b7b31cd795be5bae9d5` (`origin/claude/pack-int5`; fetched again at the end: no new commit), against `origin/main` at `7f3e88ab`.
 
 # Review of the whole tight pack branch (ANU-157)
 
-Reviewed: `origin/claude/pack-int5` at `f0359c07bb6725c88c4f0b7b31cd795be5bae9d5`, against `origin/main` at `7f3e88a`.
+One MUST (M1, feature on, a failing test). One place where a normal build does not do what main does and can delete files (W2). The rest is SHOULD and LATER.
 
-Status: questions 1 and 4 are answered below. Question 3 has a first test. Question 2 (the joints, the planted bugs) is in work.
-
-## Findings so far
+## Findings
 
 | id | kind | where | what happens | how I saw it |
 |---|---|---|---|---|
+| M1 | MUST | `crates/core/src/store.rs:6093` (`Follow::load`), `crates/core/src/packs.rs:511` (`Set::open` takes `had.kept`), `crates/core/src/packs/ask.rs:370` | Feature on. A read-only store that stays open over a switch of its folder gives a wrong text answer from the packs: count 24 for 27, one trace missing. A new open of the same folder is right. The table `kept` is by segment id and delete number; two writer lines from one commit have both equal (D62, the hard case of `tests/switch.rs`). | `review/tests/review_switch_packs.rs` fails at the reviewed commit (run by me too). No test of the branch holds a reader open over a switch with packs. |
 | W1 | SHOULD | `crates/core/src/lib.rs:60,62,140` | The pack code is NOT behind the cargo feature. `mod pack`, `mod packs` (with `packs/ask.rs`, `packs/account.rs`) have no cfg: about 9,000 lines are in every build. `magpiedb::internals::pack::{check, format, read, search, util, write}` is public in a normal build. Only `store/pack_job.rs`, `publish.rs`, `pack_again.rs` are under cfg (`store.rs:56-61`). The gate is at run time: `Fields::pk` is None and no payload names a pack. | read; `grep` of every cfg line |
 | W2 | SHOULD | `crates/s3/src/sync.rs:403`, `:438`; `crates/s3/src/packs.rs:33-40` | A normal build deletes files that main never touched. `ours()` lists `packs/` in every build, and `is_ours` / `in_work` have no `NEXT_FORMAT` test (`is_name` has one). A sweep of `fill` or `switch` removes in `packs/` every `<n>-<n>-<16 hex>.pack`, `pack-*.tmp`, `*.source.tmp`, `*.part`, `*.waits`, and a folder of such a name with `remove_dir_all`. A normal store has no `packs/`, so it needs a folder left by a test build or made by hand. | read; not run |
 | W3 | SHOULD | `crates/server/openapi.json:8578-8602` | The public API page of a normal build has five fields of the purge answer (`packsMadeAgain` and four more). A normal server never sends them (`store/delete.rs:136-144`, under cfg). | diff, read |
@@ -26,7 +26,29 @@ Status: questions 1 and 4 are answered below. Question 3 has a first test. Quest
 | W14 | LATER | `results/pack-search/planted.json`, `results/pack-fixes-78`, `results/pack-gate6b` | Three older result files say bugs that no test caught (20 of 25, 22 of 24, 33 of 34). Not checked whether a later run closed them. | count |
 | W15 | LATER | `crates/core/src/lib.rs:199`; `crates/core/docs/pack-design.md` section 13 | Words that are not true any more: "No store uses it yet" (the test format does); "73 files, 1.2 MB" (`du` says 1.4 MB). | read |
 
-No MUST so far.
+| W16 | SHOULD | `crates/s3/src/sync.rs:709` | With an old list that cannot be read, a file of the manifest that is in the folder but not whole must wait as `<name>.waits`. The code does it; no test without MinIO holds it. | planted bug S-P1: 21 of 21 pass |
+| W17 | SHOULD | `crates/s3/src/sync.rs:652` | The last sweep of `fill` has no test without MinIO. `pack_a_catch_up_killed_at_each_step` (needs MinIO) compares `packs/`: read, not run. | planted bug S-P2: not caught here |
+| W18 | SHOULD | `crates/s3/docs/agent-pack-bucket.md`, Report | It says 8 tests and "no test had both"; `packs_tests.rs` has 12. | `--list` |
+| W19 | LATER | `crates/core/src/packs.rs:469` | `Set::none()` is one set for the process, with one `kept` and one `counts` for every store with no pack. `ask.rs:369` skips the table of an empty set, so nothing is shared today. | read |
+| W20 | LATER | `crates/s3/src/writer.rs:1114` | When `names(cp)` fails in the commit hook, a waiter on that commit waits to its timeout. Main has the line; with packs `files()` has one more way to fail (a damaged list of packs). | read |
+
+M1 in a few lines:
+
+- It needs two writer lines on one folder: a takeover, or a folder that follows a bucket and is switched to another line. Main holds this case with a test of its own, so I count it as a real path, not a file made by hand. It is rare.
+- It shows only when the deleted traces are the first or the last documents of a pack in the segment (`SegPack` keeps those two).
+- Repair, not made: when the folder was switched, open the set with `Set::none()` as `had`.
+- Not checked: whether the S3 reader (`Store::open_on`) carries `kept` over manifests of two lines too.
+- It is in code that only the test format reaches. A normal build has no pack and is not touched by it.
+
+## Why FIX FIRST
+
+Three small things, in this order:
+
+1. M1: one wrong answer with a failing test.
+2. W2: a normal build deletes names in `packs/` that main never looked at. One `NEXT_FORMAT &&` in `ours` ends it.
+3. W7: the branch does not say that its own full runs passed. I ran no whole suite, as told.
+
+Nothing else found stops the merge with the feature off. W1 is a decision for the owner: the task says "behind the cargo feature", the code gates at run time.
 
 ## Question 1: what a normal build compiles, group by group
 
@@ -87,6 +109,48 @@ W7 to W11, W14, W15 above. Also:
 - Every `uses:` is pinned. `Cargo.lock`: only `zstd` and `magpiedb-tantivy` as dev-dependencies of s3 and server.
 - `docs/img/architecture.py` has no box for packs.
 
-## Question 3, so far
+## Question 3
 
 `review/tests/pack_whole.rs` (copy it to `crates/core/tests/`; the command is at its top) passes at the reviewed commit, with pieces on and off. One store next to a control: write, two packs, text filters (words, contains, not, by trace), a packed span replaced, a backup, delete, purge, every file unpacked and searched for the planted words, a reader that follows, the backup opened as a writer and purged by itself, close and open, a third pack, a drop by time, the files of `packs/` against the commit.
+
+Answer to question 3: on the paths above I found no lost write, no deleted text after a purge that said Ok, and no store that does not open. One wrong answer: M1.
+
+## Question 2: the joints
+
+- (a) `Set`: each `Set::open` after no set makes its own `kept` and `counts`; `Set::apart` too. A store and its backup share nothing (my test opens and purges both). Over a switch of the folder `kept` goes on: M1.
+- (b) `store/upgrade.rs`: read as a diff. Carried packs are hard links or flushed copies. `verify` compares the list of packs and the next id. `packs/` is part of the old copy (planted bug C-P4 is caught).
+- (c) F230 with packs: a commit of packs that ends in an error fails the writer and sets `unsure`; old and new files stay, and no sweep runs. A drop fails the writer before `packs_gone`. The next open sweeps by what the disk says (`clean_packs`).
+- (d) F228 with packs: the purge takes the turn of the pack work, ends the job, runs `round(EveryDead)`, then sweeps `packs/` by the snapshot. A pack that was not made again, or a name that cannot be removed, is an error of the purge.
+- (e) the reader cache: blocks are by object key (writer id, `packs_`, the name with its 16 random digits), never by name alone. A pack made again is another object; its old blocks go at `show`/`keep` or at `close`.
+- (f) `switch` with no old list: nothing whole goes before the switch; the last sweep removes all that the manifest does not name. No order found that leaves a pack named and missing, or a purged pack in place after Ok.
+
+## Planted bugs (8, one at a time, in scratch copies, each taken out again)
+
+| bug | patch | caught by |
+|---|---|---|
+| C-P1 | `store.rs` `drop_old`: `packs_gone` before the `?` of `commit_inner` | `a_drop_that_half_saved_loses_no_pack_that_is_named` (`pack_int5`) |
+| C-P2 | `packs.rs` `Set::open`: takes the open file of `had` by id, not by the whole `Named` | 13 tests, among them `a_reader_over_a_purge_has_the_packs_of_its_commit` |
+| C-P3 | `pack_again.rs` `purge_packs`: `Which::Rule` for `Which::EveryDead` | 10 tests, among them `the_planted_text_is_in_no_file_after_a_purge` |
+| C-P4 | `upgrade.rs` `OldCopy`: `packs/` is not a part of the old copy | two tests of `pack_copies` |
+| S-P1 | `sync.rs:709`: nothing waits when the old list is None | NOT CAUGHT (W16) |
+| S-P2 | `sync.rs:652`: the last sweep of `fill` removed | NOT CAUGHT without MinIO (W17) |
+| S-P3 | `sync.rs:732`: the final sweep keeps old files when the old list is None | `packs_tests::a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch` |
+| S-P4 | `reader.rs:426`: `keep(&newest, true)` to `false` | `reader::tests::the_cache_lets_go_of_open_files_while_a_copy_answers` |
+
+## What ran
+
+- `review/tests/pack_whole.rs`: 2 tests, pass. `review/tests/review_switch_packs.rs`: fails (M1).
+- Unchanged branch, feature on: `pack_int5`, `pack_purge`, `pack_gate8_review`, `pack_int4`, `pack_copies`, `pack_fixes78` (50 tests, pass); 21 tests of `magpie-s3 --lib` (`packs_tests`, `reader::tests`) with `PACK_TESTS=require`, pass.
+- No whole suite, no timed run.
+
+## What I did not look at
+
+- Nothing ran in a normal build (feature off). Question 1 is by reading only.
+- No MinIO here: `crates/server/tests/s3` (the five `pack_` tests, `sync_killed_at_each_step`) did not run.
+- `pack/write.rs`, `pack/check.rs`, `pack/search.rs`, `packs/ask.rs`, `packs/account.rs` were not read line by line. That a pack made again has no dead text rests on the existing tests and on my two.
+- `pack_job.rs` before its publish; `prepare_carry`, `open_carrying`; the upgrade paths that unpack rows.
+- The stop tests (`*_stops.rs`) and the race tests were not run. No kill of a process by me.
+- The pack thread of the product (`Options::pack_after`) with the commit timer: not run by me.
+- S3: `copy.rs`, `start.rs`, `row.rs`, `sink.rs`, `wal.rs`, `lifecycle.rs`; power loss; a pack over 10 MB in parts; an upgrade of a store with packs in a bucket.
+- Node and Python: the two diffs were read; no test of them ran.
+- Windows and macOS.
