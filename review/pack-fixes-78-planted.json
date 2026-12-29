@@ -1,5 +1,5 @@
 {
- "commit": "d8db2b1768fcec9e0c248e714712045fd3b6e699",
+ "commit": "dfb60e67f8f18d002d136cfed97a58fa89811402",
  "tests": [
   "pack_fixes78",
   "pack_review_gate7",
@@ -7,7 +7,7 @@
   "pack_lists",
   "--lib packs::"
  ],
- "caught": 22,
+ "caught": 24,
  "of": 24,
  "bugs": [
   {
@@ -163,7 +163,9 @@
    "bug": 18,
    "name": "review 7, bug 7: the work limit stays lifted after a replay",
    "file": "crates/core/src/store/delete.rs",
-   "tests_that_fail": []
+   "tests_that_fail": [
+    "a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay"
+   ]
   },
   {
    "bug": 19,
@@ -185,7 +187,9 @@
    "bug": 21,
    "name": "review 7, bug 10: a page of more than 8,192 rows keeps the best 8,192",
    "file": "crates/core/src/packs/ask.rs",
-   "tests_that_fail": []
+   "tests_that_fail": [
+    "a_page_of_more_than_8192_rows_has_every_row"
+   ]
   },
   {
    "bug": 22,
