@@ -4,7 +4,7 @@ Made on 2026-12-29, on one Linux machine with 4 cores, as root. Counts and test 
 
 | file | what | made by |
 |---|---|---|
-| `planted.json` | 19 bugs planted one at a time in the step, the upgrade and the rewrite after a swap, with the tests that failed | `plant.py`, in a scratch worktree with its own target folder, at commit `4a8a1ae` |
+| `planted.json` | 19 bugs planted one at a time in the step, the upgrade and the rewrite after a swap, with the tests that failed | `plant.py`, in a scratch worktree with its own target folder, at commit `79a88ad3` |
 | `planted-7-again.json` | bug 7 again, at a later commit that has a test for it | `plant.py out.json 7` |
 | `from-release-0.4.0.txt` | the released server of 0.4.0 and the normal build, through the upgrade, with a kill after each of 12 steps | `scripts/upgrade-from-release.sh` |
 
