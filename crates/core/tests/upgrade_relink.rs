@@ -190,23 +190,26 @@ fn a_volume_with_no_hard_links_gets_copies() -> Result<()> {
     Ok(())
 }
 
-/// The check of a relink compares each file of the new generation with its source. A copy with one wrong byte (the
-/// test switch) is found before the record moves: the upgrade fails, names the file, and the folder is the folder of
-/// before.
+/// The check of a relink compares each file of the new generation with its source, and the list of segments of each
+/// index with the list of the source. A copy with one wrong byte, and a list with one segment less (two test
+/// switches), are found before the record moves: the upgrade fails, says what differs, and the folder is the folder
+/// of before.
 #[test]
-fn a_copy_that_is_not_its_source_stops_the_upgrade() -> Result<()> {
+fn a_generation_that_is_not_its_source_stops_the_upgrade() -> Result<()> {
     let _one = one();
-    let dir = copy_of("clean", "wrong-copy");
-    let before = files(&dir);
-    testing::UPGRADE_NO_LINKS.store(true, Relaxed);
-    testing::UPGRADE_LINK_WRONG.store(true, Relaxed);
-    let wrong = magpiedb::upgrade::run(&dir, &opts("clean"));
-    testing::UPGRADE_LINK_WRONG.store(false, Relaxed);
-    testing::UPGRADE_NO_LINKS.store(false, Relaxed);
-    let words = wrong.err().map(|e| e.to_string()).unwrap_or_default();
-    assert!(words.contains("is not the file") && words.contains("nothing of it was changed"), "{words}");
-    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "the failed upgrade changed the folder");
-    std::fs::remove_dir_all(&dir)?;
+    for (wrong, words) in [(1, "is not the file"), (2, "does not name the segments of the source")] {
+        let dir = copy_of("clean", &format!("wrong-{wrong}"));
+        let before = files(&dir);
+        testing::UPGRADE_NO_LINKS.store(wrong == 1, Relaxed);
+        testing::UPGRADE_LINK_WRONG.store(wrong, Relaxed);
+        let failed = magpiedb::upgrade::run(&dir, &opts("clean"));
+        testing::UPGRADE_LINK_WRONG.store(0, Relaxed);
+        testing::UPGRADE_NO_LINKS.store(false, Relaxed);
+        let e = failed.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(e.contains(words) && e.contains("nothing of it was changed"), "switch {wrong}: {e}");
+        assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "switch {wrong}: the failed upgrade changed the folder");
+        std::fs::remove_dir_all(&dir)?;
+    }
     Ok(())
 }
 

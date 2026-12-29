@@ -2471,8 +2471,9 @@ pub mod testing {
     /// source that it unpacked, readers of packs that it opened].
     /// What the last relink of this process did with the files of the source: [hard links, copies].
     pub static UPGRADE_LINKS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
-    /// A relink that copies (no hard links) writes a copy with one wrong byte: its check must refuse the generation.
-    pub static UPGRADE_LINK_WRONG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// A relink that goes wrong on purpose, so that its check must refuse the generation. 1: a copy (no hard links)
+    /// has one wrong byte. 2: the new `meta.json` of an index with two segments or more names one less. 0: off.
+    pub static UPGRADE_LINK_WRONG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
     pub static UPGRADE_PACKS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
     /// The rules of this build refuse a span that an older build took (`upgrade::Step::rules_change`): with this
     /// on, `Span::rules` refuses a span of the kind `RULES_CHANGE_KIND`. For the whole process (the rules are asked

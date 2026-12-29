@@ -1484,7 +1484,7 @@ fn relink(root: &Path, live: &Path, gen: &Path, source: &Source, tail_bytes: u64
                 }
                 let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&b)?;
                 std::io::copy(&mut File::open(&a)?, &mut out)?;
-                if testing::UPGRADE_LINK_WRONG.load(Relaxed) && name.extension().is_some_and(|e| e == "store") {
+                if testing::UPGRADE_LINK_WRONG.load(Relaxed) == 1 && name.extension().is_some_and(|e| e == "store") {
                     use std::io::{Seek, SeekFrom};
                     out.seek(SeekFrom::Start(0))?;
                     out.write_all(b"!")?; // the test switch: one byte of the copy is not the byte of the source
@@ -1508,6 +1508,9 @@ fn relink(root: &Path, live: &Path, gen: &Path, source: &Source, tail_bytes: u64
         let payload = meta.payload.take().ok_or_else(|| refuse(format!("{what}: the store has no commit yet: open it for writing once")))?;
         meta.payload = Some(super::payload_as_this_build(&payload, &what)?);
         meta.schema = schema();
+        if testing::UPGRADE_LINK_WRONG.load(Relaxed) == 2 && meta.segments.len() > 1 {
+            meta.segments.pop(); // the test switch: a list that is not the list of the source
+        }
         let mut bytes = serde_json::to_vec_pretty(&meta).map_err(std::io::Error::other)?;
         bytes.push(b'\n');
         let path = to.join("meta.json");
