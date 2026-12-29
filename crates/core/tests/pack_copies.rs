@@ -94,6 +94,13 @@ fn disk_bytes_is_the_sum_of_the_files_with_the_named_packs() {
         let log = other(p.packed(), &p.dirs[0]);
         p.publish(&live[..4]);
         p.publish(&live[4..7]);
+        // A swap can leave a segment mostly dead, and the writer then writes it again in the background
+        // (D-pack-fs-8). The folder is measured when that is done: until then it holds files of two states.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while testing::joining(p.packed()) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!testing::joining(p.packed()), "pieces {pieces}: the rewrite after the swaps did not end");
         let named = testing::packs(p.packed());
         let packs: u64 = named.iter().map(|n| n.3).sum();
         assert!(packs > 0 && named.len() == 2);

@@ -5160,6 +5160,8 @@ impl Writer {
                     };
                     deadline = None;
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
+                    // And `testing::joining`: a swap can start the rewrite of a segment (`pack_publish`, step 8).
+                    shared.joining.store(self.join_due || self.joining, Relaxed);
                     let _ = ack.send(res);
                 }
                 Some(Msg::PackAgain { changes, ack }) => {
