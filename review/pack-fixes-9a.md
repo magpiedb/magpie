@@ -16,3 +16,7 @@ In work: repaired, the counts come at the end.
 ## 3. SHOULD: a test that failed by chance
 
 In work: repaired, the counts come at the end.
+
+## 4. SHOULD: planted bugs that no test caught
+
+In work: the tests are there, the planted bugs come at the end.

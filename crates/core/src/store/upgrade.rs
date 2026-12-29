@@ -1207,7 +1207,8 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         Err(e) => {
             let _ = fs::remove_file(root.join(door::RECORD_TMP_NAME));
             let cleaned = remove_build(&gen);
-            let e = if crate::space::disk_full(&e) { filled_meanwhile(root, source_bytes, tail.bytes, opts.min_free_bytes) } else { e };
+            // (The refusal of `carry_packs` says itself what lacks: nobody else filled the volume.)
+            let e = if crate::space::disk_full(&e) && !e.to_string().contains(NO_LINKS) { filled_meanwhile(root, source_bytes, tail.bytes, opts.min_free_bytes) } else { e };
             // The cause stays the error of the call: a clean-up that fails too is added to it, never in its place.
             return Err(match cleaned {
                 Ok(()) => e,
@@ -1248,6 +1249,9 @@ pub(super) fn finish_auto(root: &Path, live: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Words of the error of `carry_packs` when the volume has no room for copies of the packs.
+const NO_LINKS: &str = "the volume makes no hard link";
+
 /// The packs of the source in `gen/packs/`, before the build store opens there (docs/pack-design.md section 10): a
 /// HARD LINK of each carried file, or a copy where the volume makes no link. A pack file never changes, so the two
 /// folders can share its bytes: each has a name of its own, and removing one leaves the other (the undo, the
@@ -1271,7 +1275,7 @@ fn carry_packs(root: &Path, live: &Path, gen: &Path, source: &Source, source_byt
                         let mb = |b: u64| b.div_ceil(1 << 20);
                         return Err(Error::Io(std::io::Error::new(
                             std::io::ErrorKind::StorageFull,
-                            format!("DISK_FULL: the upgrade of {} must copy {} MB of pack files (the volume makes no hard link), and needs {} MB free with them: {} MB are free. Nothing was changed", root.display(), mb(left), mb(need.saturating_add(left)), mb(free)),
+                            format!("DISK_FULL: the upgrade of {} must copy {} MB of pack files ({NO_LINKS}), and needs {} MB free with them: {} MB are free. Nothing was changed", root.display(), mb(left), mb(need.saturating_add(left)), mb(free)),
                         )));
                     }
                 }
@@ -1339,6 +1343,14 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
                     if let Some(c) = spans.iter_mut().find_map(|s| s.1.as_mut()) {
                         if change.swap(0, Relaxed) == 3 {
                             c.row += 1;
+                        }
+                    }
+                }
+                // (And one that goes over with another kept output than the source has.)
+                if testing::UPGRADE_CHANGE.get() == 4 {
+                    if let Some(k) = spans.iter_mut().find_map(|s| s.1.as_mut()?.kept.as_mut().filter(|k| !k[1].is_empty())) {
+                        if change.swap(0, Relaxed) == 4 {
+                            k[1] = format!("!{}", k[1]).into();
                         }
                     }
                 }

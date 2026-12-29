@@ -6,7 +6,7 @@
 #![allow(dead_code)] // the helpers of the support files: each test file uses some
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use magpiedb::internals::pack::write::{Shape, SHAPE};
@@ -243,4 +243,190 @@ fn an_upgrade_with_three_copies_of_one_span_id() {
     }
     assert!(bad.is_empty(), "{} refused upgrades: {bad:#?}", bad.len());
     assert!(read.is_empty(), "only the copies of an id with several copies are read from their rows: {read:#?}");
+}
+
+// ------------------------------------------------------------------------------- 4. what no test asked
+
+/// Closes both stores of the pair: their merges end, and no file changes any more.
+fn close(p: &mut Pair) {
+    for st in p.stores.take().unwrap() {
+        st.close().unwrap();
+    }
+}
+
+fn open(p: &mut Pair) {
+    p.stores = Some([Store::open(&p.dirs[0], p.opts[0].clone()).unwrap(), Store::open(&p.dirs[1], p.opts[1].clone()).unwrap()]);
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+/// What an upgrade flushes of the packs, in order: each COPY of a pack file, then the folder `packs/` of the new
+/// generation (also with hard links: the names are new), all before the first file of the publish. A loss of power
+/// cannot be made in a test, so the test asks for the flushes themselves.
+#[test]
+fn an_upgrade_flushes_the_copied_packs_and_their_folder() {
+    let _one = alone();
+    for links in [true, false] {
+        let mut p = Pair::new(&format!("flush-{links}"), false, true);
+        fill(&mut p, 51);
+        let files: Vec<String> = testing::packs(p.packed()).iter().map(|n| n.2.clone()).collect();
+        assert_eq!(files.len(), 2);
+        testing::UPGRADE_NO_LINKS.store(!links, Relaxed);
+        testing::UPGRADE_FLUSHED.with_borrow_mut(|f| *f = Some(vec![]));
+        let done = closed(&mut p, |dir, opts| rebuild_same(dir, opts));
+        let flushed = testing::UPGRADE_FLUSHED.with_borrow_mut(|f| f.take().unwrap());
+        testing::UPGRADE_NO_LINKS.store(false, Relaxed);
+        done.unwrap();
+        // First the store folder, for the name of the new generation.
+        let mut want = vec![name_of(&p.dirs[0])];
+        if !links {
+            want.extend(files);
+        }
+        want.push("packs".into());
+        assert_eq!(flushed[..want.len().min(flushed.len())], want, "hard links {links}: all that was flushed: {flushed:?}");
+        assert!(flushed[want.len()..].contains(&"upgrade.json".to_string()), "hard links {links}: {flushed:?}");
+    }
+}
+
+/// The room of the copies, to the byte: an upgrade whose volume makes no hard link needs the length of the packs
+/// more than the same upgrade with links. With one byte less it is refused before the first copy, says so, and
+/// changes nothing.
+#[test]
+fn an_upgrade_asks_for_the_room_of_the_packs_that_it_copies() {
+    let _one = alone();
+    let mut p = Pair::with("room", Options { min_free_bytes: Some(0), ..options(false) }, None, true);
+    fill(&mut p, 51);
+    let packs: u64 = testing::packs(p.packed()).iter().map(|n| n.3).sum();
+    assert!(packs > 0);
+    close(&mut p);
+    let (dir, opts) = (p.dirs[0].clone(), p.opts[0].clone());
+    let up = |free: u64, links: bool| {
+        testing::UPGRADE_NO_LINKS.store(!links, Relaxed);
+        testing::FREE_BYTES.set(Some(free));
+        let done = rebuild_same(&dir, &opts);
+        testing::FREE_BYTES.set(None);
+        testing::UPGRADE_NO_LINKS.store(false, Relaxed);
+        done
+    };
+    // The need with links: 2 times the files of the source (the closed store has no tail and keeps no reserve).
+    let report = up(1 << 40, true).unwrap();
+    undo(&dir, false).unwrap();
+    assert_eq!(report.tail_bytes, 0, "{report:?}");
+    let need = 2 * report.source_bytes;
+    let before = hashes(&dir);
+    let refused = |free: u64, links: bool, words: &str| {
+        let e = up(free, links).map(|r| r.steps).unwrap_err().to_string();
+        assert!(e.contains("DISK_FULL") && e.contains(words), "{free} bytes free, hard links {links}: {e}");
+        same_files("a refused upgrade", &hashes(&dir), &before);
+        assert!(names(&dir).iter().all(|n| !n.starts_with("gen-")), "{:?}", names(&dir));
+    };
+    refused(need - 1, true, "on the volume of the store");
+    refused(need, false, "the volume makes no hard link");
+    refused(need + packs - 1, false, "the volume makes no hard link");
+    up(need, true).unwrap();
+    undo(&dir, false).unwrap();
+    up(need + packs, false).unwrap();
+    assert_eq!(testing::UPGRADE_PACKS[1].load(Relaxed), 2, "both packs were copied");
+    open(&mut p);
+    p.same("after the upgrade with copies");
+}
+
+/// One carried span goes over with another kept OUTPUT than its trace has: `verify` compares both kept texts.
+#[test]
+fn an_upgrade_refuses_a_wrong_kept_output() {
+    let _one = alone();
+    let mut p = Pair::new("wrong-output", true, true);
+    fill(&mut p, 91);
+    close(&mut p);
+    let before = hashes(&p.dirs[0]);
+    testing::UPGRADE_CHANGE.set(4);
+    let done = rebuild_same(&p.dirs[0], &p.opts[0]);
+    testing::UPGRADE_CHANGE.set(0);
+    let e = done.map(|r| r.steps).unwrap_err().to_string();
+    assert!(e.contains("does not keep the first characters") && e.contains("their texts differ"), "{e}");
+    same_files("a refused upgrade", &hashes(&p.dirs[0]), &before);
+    open(&mut p);
+    p.same("after the refused upgrade");
+}
+
+/// A carried file of the right length whose footer is damaged stops the upgrade in its FIRST step: nothing else of
+/// an upgrade reads a carried file, so without that look the new generation would name a pack that no reader opens.
+#[test]
+fn an_upgrade_stops_at_a_damaged_footer_before_it_writes() {
+    let _one = alone();
+    let mut p = Pair::new("footer", true, true);
+    fill(&mut p, 95);
+    let named = testing::packs(p.packed());
+    close(&mut p);
+    for (n, back) in [(0, 1), (0, 12), (1, 20), (1, 40)] {
+        let file = p.dirs[0].join("packs").join(&named[n].2);
+        let good = std::fs::read(&file).unwrap();
+        let mut bad = good.clone();
+        let at = bad.len() - back;
+        bad[at] ^= 0x41;
+        std::fs::write(&file, &bad).unwrap();
+        let before = hashes(&p.dirs[0]);
+        testing::UPGRADE_STEPS.with_borrow_mut(|s| *s = Some(vec![]));
+        let done = rebuild_same(&p.dirs[0], &p.opts[0]);
+        let steps = testing::UPGRADE_STEPS.with_borrow_mut(|s| s.take().unwrap());
+        let e = done.map(|r| r.steps).unwrap_err().to_string();
+        assert!(e.contains(&named[n].2), "byte {back} from the end of pack {n}: the error names the file: {e}");
+        assert_eq!(steps, ["inspect"], "byte {back} from the end of pack {n}: {e}");
+        same_files("a refused upgrade", &hashes(&p.dirs[0]), &before);
+        std::fs::write(&file, &good).unwrap();
+    }
+    rebuild_same(&p.dirs[0], &p.opts[0]).unwrap();
+    open(&mut p);
+    p.same("with the files as they were");
+}
+
+/// What a backup flushes of the packs, in order: each file, then the folder `packs/` of the copy, before the folder
+/// of the copy itself.
+#[test]
+fn a_backup_flushes_the_packs_and_their_folder() {
+    let _one = alone();
+    let mut p = Pair::new("backup-flush", false, true);
+    fill(&mut p, 31);
+    let files: Vec<String> = testing::packs(p.packed()).iter().map(|n| n.2.clone()).collect();
+    let to = p._dir.join("copy");
+    testing::BACKUP_FLUSHED.with_borrow_mut(|f| *f = Some(vec![]));
+    let done = p.packed().backup(&to);
+    let flushed = testing::BACKUP_FLUSHED.with_borrow_mut(|f| f.take().unwrap());
+    done.unwrap();
+    let at = |name: &str| flushed.iter().position(|f| f == name).unwrap_or_else(|| panic!("{name} was not flushed: {flushed:?}"));
+    let folder = at("packs");
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|f| at(f) < folder), "{flushed:?}");
+    assert!(flushed[folder..].contains(&"copy".to_string()), "{flushed:?}");
+}
+
+/// A pack file that is there and cannot be opened (here: a link that names itself, which stops root too) ends the
+/// backup before its first copy, with the name of the file. Only a file that is GONE means "read `meta.json` again".
+#[cfg(unix)]
+#[test]
+fn a_backup_stops_at_a_pack_that_it_cannot_open() {
+    let _one = alone();
+    let mut p = Pair::new("backup-loop", false, true);
+    fill(&mut p, 31);
+    let named = testing::packs(p.packed());
+    close(&mut p);
+    let (file, aside) = (p.dirs[0].join("packs").join(&named[1].2), p._dir.join("aside"));
+    std::fs::rename(&file, &aside).unwrap();
+    std::os::unix::fs::symlink(&file, &file).unwrap();
+    let to = p._dir.join("copy");
+    testing::BACKUP_STEPS.with_borrow_mut(|s| *s = Some(vec![]));
+    let done = magpiedb::backup(&p.dirs[0], &to);
+    let steps = testing::BACKUP_STEPS.with_borrow_mut(|s| s.take().unwrap());
+    let e = done.map(|r| r.spans).unwrap_err().to_string();
+    assert!(e.contains(&file.display().to_string()), "the error names the file of the store: {e}");
+    assert!(!steps.iter().any(|s| s == "file"), "the backup copied files: {steps:?}");
+    assert!(!to.exists(), "a part of a copy is left: {:?}", names(&to));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::rename(&aside, &file).unwrap();
+    magpiedb::backup(&p.dirs[0], &to).unwrap();
+    open(&mut p);
+    let copy = Store::open(&to, p.opts[0].clone()).unwrap();
+    same_reads("the copy with the file back", &reads(&copy, &p.model), &reads(p.control(), &p.model));
 }
