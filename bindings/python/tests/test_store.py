@@ -218,6 +218,19 @@ class StoreTest(unittest.TestCase):
         with self.assertRaisesRegex(MagpieError, "invalid value: integer `-1`"):
             Store.open(new_dir(), retention_ms=-1)
 
+    def test_pack_after_ms_turns_the_tight_pack_on_and_without_it_a_store_has_no_folder_of_packs(self):
+        off, on = new_dir(), new_dir()
+        span = {"traceId": "a", "spanId": "r", "kind": "agent_run", "startedAt": int(time.time() * 1000), "input": "a made-up question", "output": "a made-up answer"}
+        for d, more in ((off, {}), (on, {"pack_after_ms": 7 * 24 * H})):
+            with Store.open(d, **more, **QUIET) as s:
+                s.write([span])
+                s.commit()
+                self.assertEqual(s.get_span("a", "r")["input"], "a made-up question")
+        # Off: nothing of the packs is in the folder. (On: a span of now is not old enough, so no pack is made here.)
+        self.assertFalse(os.path.exists(os.path.join(off, "packs")))
+        with self.assertRaisesRegex(MagpieError, "invalid value: integer `-1`"):
+            Store.open(new_dir(), pack_after_ms=-1)
+
     def test_delete_trace_removes_spans_scores_and_summary(self):
         with filled() as s:
             s.write_scores([{"traceId": "t2", "name": "q", "value": 1, "at": 1}])

@@ -1124,6 +1124,14 @@ export interface Options {
    */
   retentionMs?: number
   /**
+   * The tight pack: the texts of a trace go into a pack file when each of its spans started more than this many
+   * milliseconds ago. Default: not set, no pack is made.
+   *
+   * Old runs then take much less disk, and every query answers as before; a text search in old runs is slower. A
+   * store that was opened with it keeps its packs when the option is left out again.
+   */
+  packAfterMs?: number
+  /**
    * A price table. Default: not set, no cost is computed.
    *
    * With one, `write` and `upsert` compute the cost of a span that has a model of the table and tokens and comes with no

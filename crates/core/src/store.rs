@@ -6541,10 +6541,11 @@ pub(crate) fn merge_threads(opts: &Options) -> (usize, usize) {
 /// with pieces starts for one write (`WORD_THREADS` less one for the words, and one for the cuts). With a log
 /// sink (`Options::log_sink`) one more: the thread that calls the sink. A store with pieces has one more from its first load
 /// on, until it closes: `magpie-ahead` (store/ahead.rs).
+/// With `Options::pack_after` one more: `magpie-pack`, the thread of the pack jobs (none with the option off).
 /// `crates/server/tests/threads.rs` measures it.
 pub(crate) fn store_threads(opts: &Options) -> usize {
     let (merges, trace_merges) = merge_threads(opts);
-    1 + (opts.indexing_threads.max(1) + 1 + merges) + (1 + 1 + trace_merges) + usize::from(opts.log_sink.is_some())
+    1 + (opts.indexing_threads.max(1) + 1 + merges) + (1 + 1 + trace_merges) + usize::from(opts.log_sink.is_some()) + usize::from(opts.pack_after.is_some())
 }
 
 impl Store {
