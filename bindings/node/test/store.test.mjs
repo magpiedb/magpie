@@ -165,11 +165,11 @@ test('dropBefore removes old spans by whole hours; retentionMs does it on a time
 test('packAfterMs turns the tight pack on; without it a store has no folder of packs', async () => {
   const [off, on] = [newDir(), newDir()]
   const span = { traceId: 'a', spanId: 'r', kind: 'agent_run', startedAt: Date.now(), input: 'a made-up question', output: 'a made-up answer' }
-  for (const [dir, opts] of [[off, quiet], [on, { ...quiet, packAfterMs: 7 * 24 * H }]]) {
+  for (const [dir, opts] of [[off, quiet], [on, { ...quiet, packAfterMs: 7 * 24 * 3_600_000 }]]) {
     const s = await Store.open(dir, opts)
     await s.write([span])
     await s.commit()
-    assert.equal((await s.getSpan('a', 'r')).input, 'a made-up question')
+    assert.equal((await s.getSpan({ traceId: 'a', spanId: 'r' })).input, 'a made-up question')
     await s.close()
   }
   // Off: nothing of the packs is in the folder. (On: a span of now is not old enough, so no pack is made here.)

@@ -221,11 +221,11 @@ class StoreTest(unittest.TestCase):
     def test_pack_after_ms_turns_the_tight_pack_on_and_without_it_a_store_has_no_folder_of_packs(self):
         off, on = new_dir(), new_dir()
         span = {"traceId": "a", "spanId": "r", "kind": "agent_run", "startedAt": int(time.time() * 1000), "input": "a made-up question", "output": "a made-up answer"}
-        for d, more in ((off, {}), (on, {"pack_after_ms": 7 * 24 * H})):
+        for d, more in ((off, {}), (on, {"pack_after_ms": 7 * 24 * 3_600_000})):
             with Store.open(d, **more, **QUIET) as s:
                 s.write([span])
                 s.commit()
-                self.assertEqual(s.get_span("a", "r")["input"], "a made-up question")
+                self.assertEqual(s.get_span({"traceId": "a", "spanId": "r"})["input"], "a made-up question")
         # Off: nothing of the packs is in the folder. (On: a span of now is not old enough, so no pack is made here.)
         self.assertFalse(os.path.exists(os.path.join(off, "packs")))
         with self.assertRaisesRegex(MagpieError, "invalid value: integer `-1`"):
