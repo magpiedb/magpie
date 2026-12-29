@@ -277,7 +277,8 @@ pub mod testing {
                 }
                 let no = (self.refuse.lock().unwrap())(key.as_ref());
                 // Not for ever: a renewal beside an upload stops the files while it waits for its manifest, so on a busy
-                // machine the slow PUT may not have begun and cannot begin. The client gives such a request up after 2 s.
+                // machine the slow PUT may not have begun and cannot begin (a test hung there for 25 minutes). The
+                // client of the product gives such a request up after 2 s.
                 let since = std::time::Instant::now();
                 while no && slow.is_some() && !self.slow_begun.load(Relaxed) && since.elapsed() < Duration::from_secs(2) {
                     tokio::time::sleep(Duration::from_millis(1)).await;
