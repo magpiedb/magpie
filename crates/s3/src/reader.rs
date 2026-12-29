@@ -971,8 +971,10 @@ mod tests {
         let old = r.current();
         let (name, _) = a_large_file(&old);
         let other = old.files.keys().find(|n| n.ends_with(".store") && !n.contains('/') && **n != name).unwrap().clone();
+        // (Also a file of the other index: a cache that kept only the files of the spans passed every test once.)
+        let traces = old.files.keys().find(|n| n.starts_with("traces/")).unwrap().clone();
         read(&r, &name);
-        let stays = read(&r, &other).1;
+        let stays = [read(&r, &other).1, read(&r, &traces).1];
         drop(r);
         std::fs::write(cache.join("notes"), "of a person").unwrap();
         let m = next_manifest(&bucket, &old, |n| n != name);
@@ -982,7 +984,7 @@ mod tests {
         r.cache.lock().unwrap().remove("notes");
         holds_only(&r, &cache, &m, "after the start");
         s3.take_gets();
-        assert!(read(&r, &other).1 == stays);
+        assert!(read(&r, &other).1 == stays[0] && read(&r, &traces).1 == stays[1]);
         assert_eq!(s3.take_gets(), [], "blocks of a file that is still named were fetched again");
     }
 

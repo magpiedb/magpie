@@ -89,6 +89,8 @@ A delete and a purge do not touch copies outside the store folder: backups, expo
 
 From the next release, a read-only server on S3 deletes the purged blocks from its `--cache-dir` when it moves to the manifest of the purge.
 
+A block stays longer in two cases: a query that began before the purge still reads it, or the server is stopped or cannot reach the bucket. The server removes the file; it does not write over its bytes on the disk.
+
 <Columns cols={2}>
   <Card title="Retention" icon="clock" href="/operations/data-lifecycle">
     Drop old spans by themselves.
