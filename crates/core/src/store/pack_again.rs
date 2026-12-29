@@ -98,7 +98,7 @@ fn live_rows(fs: &Fields, s: &Searcher, id: u64, rows: usize) -> Result<Vec<Opti
     for seg in s.segment_readers() {
         let Some(row_of) = packs::row_column(fs, seg)? else { continue };
         let ff = seg.fast_fields();
-        let (pack_of, time) = (ff.u64(f::PK_PACK)?, ff.i64(f::STARTED_AT)?);
+        let (pack_of, time) = (crate::packs::column(seg, f::PK_PACK)?, ff.i64(f::STARTED_AT)?);
         if pack_of.min_value() > id || pack_of.max_value() < id {
             continue;
         }
@@ -476,7 +476,7 @@ impl Writer {
                 continue;
             }
             let ff = seg.fast_fields();
-            let (pack_of, time) = (ff.u64(f::PK_PACK)?, ff.i64(f::STARTED_AT)?);
+            let (pack_of, time) = (crate::packs::column(seg, f::PK_PACK)?, ff.i64(f::STARTED_AT)?);
             for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
                 // The drop takes a document whose start is before the cutoff; one with no start stays.
                 if time.first(doc).is_none_or(|t| t >= cutoff) {

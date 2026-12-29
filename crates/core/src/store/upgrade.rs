@@ -40,7 +40,8 @@ use crate::one_span::OneSpan;
 use crate::ordered::{ordered, Out};
 use crate::packed::{Cache as PackedCache, Packed};
 use crate::query::{time_range, NumSet};
-use crate::span::{f, Fields, DOC_COMMIT, DOC_SCORE, DOC_SPAN, DOC_TRACE, SCHEMA_VERSION};
+use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SPAN, DOC_TRACE, SCHEMA_VERSION};
+use crate::upgrade::Kind;
 use crate::{door, tokenizer, wal, Error, Result, Score, Span};
 
 /// The file of an upgrade in the generation folder that it made (`crate::upgrade::STATE`).
@@ -485,7 +486,7 @@ fn carried_packs(fields: &Fields, spans: &Searcher, set: &packs::Set, new: bool)
         if packs::row_column(fields, seg)?.is_none() {
             continue;
         }
-        let of = seg.fast_fields().u64(f::PK_PACK)?;
+        let of = crate::packs::column(seg, f::PK_PACK)?;
         for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
             live.extend(of.first(doc));
         }
@@ -649,6 +650,10 @@ impl Source {
     /// The spans and the scores of both indexes: what a walk reads (about: a source between its two commits).
     fn rows(&self) -> Result<u64> {
         Ok(self.spans.num_docs() + self.traces.search(&*self.of_type(DOC_SCORE), &Count)? as u64)
+    }
+
+    fn index_of_traces(&self) -> &Index {
+        &self.tindex
     }
 
     fn trace_count(&self) -> Result<u64> {
@@ -890,8 +895,8 @@ impl Source {
 
 /// `packs/` in the store folder is a part of the old copy of a store in the root layout: it holds the texts of the
 /// packed spans, and a finalize and a purge must remove it. Only a build with packs has the folder; a build with
-/// none passes over a folder of that name, as before.
-const OLD_PACKS: bool = cfg!(feature = "test-next-format");
+/// none passed over a folder of that name.
+const OLD_PACKS: bool = true;
 
 /// The old copy of a store with a live generation: what `undo` goes back to and `finalize` removes (B10). The
 /// files of the store folder itself (a store that was in the root layout), and every generation folder below the
@@ -993,20 +998,47 @@ fn enter(root: &Path) -> Result<(WriterLock, PathBuf, u32)> {
 /// What a rebuild needs on the volume of the store, what the volume has free, and the reserve of the store (in
 /// the need), in bytes. None: the volume gives no numbers.
 fn room_numbers(root: &Path, source_bytes: u64, tail_bytes: u64, min_free: Option<u64>) -> Option<(u64, u64, u64)> {
+    room_numbers_of(Kind::Rebuild, root, source_bytes, tail_bytes, min_free)
+}
+
+/// What a relink writes itself: two `meta.json`, two lists of managed files, the file of the upgrade. Its other
+/// files are hard links. (Where the volume makes no link they are copies, and `relink` asks for their room.)
+const RELINK_ROOM: u64 = 1 << 20;
+
+/// `room_numbers` for an upgrade of this kind (B15).
+fn room_numbers_of(kind: Kind, root: &Path, source_bytes: u64, tail_bytes: u64, min_free: Option<u64>) -> Option<(u64, u64, u64)> {
     let (free, total) = crate::space::volume(root).ok()?;
     let free = testing::FREE_BYTES.get().unwrap_or(free);
     let reserve = min_free.unwrap_or_else(|| crate::space::default_reserve(total));
-    let need = source_bytes.saturating_mul(BUILD_ROOM).saturating_add(tail_bytes.saturating_mul(crate::space::COMMIT_ROOM)).saturating_add(reserve);
+    let build = match kind {
+        Kind::Rebuild => source_bytes.saturating_mul(BUILD_ROOM),
+        Kind::Relink => RELINK_ROOM,
+    };
+    let need = build.saturating_add(tail_bytes.saturating_mul(crate::space::COMMIT_ROOM)).saturating_add(reserve);
     Some((need, free, reserve))
 }
 
 /// The room check of a rebuild (B15), on the volume of the store: the live files of the source times `BUILD_ROOM`,
 /// the tail times `COMMIT_ROOM` (the commit of its replay), and the reserve of the store. A volume that gives no
 /// numbers is not looked at.
-fn room(root: &Path, source_bytes: u64, tail_bytes: u64, min_free: Option<u64>) -> Result<()> {
-    let Some((need, free, reserve)) = room_numbers(root, source_bytes, tail_bytes, min_free) else { return Ok(()) };
+fn room(kind: Kind, root: &Path, source_bytes: u64, tail_bytes: u64, min_free: Option<u64>) -> Result<()> {
+    let Some((need, free, reserve)) = room_numbers_of(kind, root, source_bytes, tail_bytes, min_free) else { return Ok(()) };
     if free < need {
         let mb = |b: u64| b.div_ceil(1 << 20);
+        if kind == Kind::Relink {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                format!(
+                    "DISK_FULL: the upgrade of {} needs {} MB on the volume of the store (1 MB for its new files, {} times the {} MB of its write log, and the {} MB that the store keeps free), and it has {} MB free. Nothing was changed",
+                    root.display(),
+                    mb(need),
+                    crate::space::COMMIT_ROOM,
+                    mb(tail_bytes),
+                    mb(reserve),
+                    mb(free)
+                ),
+            )));
+        }
         return Err(Error::Io(std::io::Error::new(
             std::io::ErrorKind::StorageFull,
             format!(
@@ -1117,11 +1149,15 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         // The whole tail, read as an open reads it: a whole record that cannot be read stops the upgrade here.
         let tail = wal::tail(&live, source.base_seq(), opts.strict_log)?;
         let source_bytes = source.bytes(&live)?;
-        room(root, source_bytes, tail.bytes, opts.min_free_bytes)?;
+        room(plan.kind, root, source_bytes, tail.bytes, opts.min_free_bytes)?;
         // The log sink of the caller: what the open of the new generation (`recover`) would refuse is refused
         // here, before a byte is written.
         sink_fits(root, &live, opts, &tail, source.base_seq(), plan.queries_change)?;
-        source.checksums(&live, &what, Workers::of(opts, &source, true).threads, progress, (1, [0, 100]))?;
+        // A rebuild reads every file of the source: a damaged one is found before it is read as spans. A relink
+        // reads no segment file and changes none: the files are after it what they were before it.
+        if plan.kind == Kind::Rebuild {
+            source.checksums(&live, &what, Workers::of(opts, &source, true).threads, progress, (1, [0, 100]))?;
+        }
         Ok((source, tail, source_bytes))
     })?;
     testing::UPGRADE_PACKS.iter().for_each(|n| n.store(0, Relaxed));
@@ -1142,7 +1178,7 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
 
     // 2. Prepare. The folder is new: the leftover rule ran above.
     steps.run("prepare", || {
-        room(root, source_bytes, tail.bytes, opts.min_free_bytes)?;
+        room(plan.kind, root, source_bytes, tail.bytes, opts.min_free_bytes)?;
         fs::create_dir(&gen)?;
         flush(root)
     })?;
@@ -1154,9 +1190,19 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         if !source.carried.is_empty() {
             steps.run("carry-packs", || carry_packs(root, &live, &gen, &source, source_bytes, tail.bytes, opts))?;
         }
-        let sums = steps.run("build", || build(root, &gen, &source, opts, progress))?;
-        (report.spans, report.scores) = (sums.spans, sums.scores);
-        report.traces = steps.run("verify", || verify(&gen, &source, &sums, opts, progress))?;
+        match plan.kind {
+            Kind::Rebuild => {
+                let sums = steps.run("build", || build(root, &gen, &source, opts, progress))?;
+                (report.spans, report.scores) = (sums.spans, sums.scores);
+                report.traces = steps.run("verify", || verify(&gen, &source, &sums, opts, progress))?;
+            }
+            Kind::Relink => {
+                progress.part(2, [0, 100], 1);
+                steps.run("link", || relink(root, &live, &gen, &source, tail.bytes, opts))?;
+                progress.part(3, [0, 100], 1);
+                (report.spans, report.scores, report.traces) = steps.run("verify", || verify_links(&live, &gen, &source))?;
+            }
+        }
         progress.go_on()?;
         progress.part(4, [0, 100], 1);
         if plan.queries_change {
@@ -1210,7 +1256,7 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
             let _ = fs::remove_file(root.join(door::RECORD_TMP_NAME));
             let cleaned = remove_build(&gen);
             // (The refusal of `carry_packs` says itself what lacks: nobody else filled the volume.)
-            let e = if crate::space::disk_full(&e) && !e.to_string().contains(NO_LINKS) { filled_meanwhile(root, source_bytes, tail.bytes, opts.min_free_bytes) } else { e };
+            let e = if crate::space::disk_full(&e) && !e.to_string().contains(NO_LINKS) && plan.kind == Kind::Rebuild { filled_meanwhile(root, source_bytes, tail.bytes, opts.min_free_bytes) } else { e };
             // The cause stays the error of the call: a clean-up that fails too is added to it, never in its place.
             return Err(match cleaned {
                 Ok(()) => e,
@@ -1376,6 +1422,139 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
         }
     }
     Ok(sums)
+}
+
+/// State 3 of a RELINK (B6): every file that the two `meta.json` of the source name gets a second name in the new
+/// generation, a hard link (a copy, flushed, where the volume makes none), and each index gets a `meta.json` with
+/// the schema of this build, the number of this build in its payload, and the segments, the opstamp and the settings
+/// of the source. No byte of a segment is read or written. A source that stopped between its two commits stays so:
+/// the open of `recover` repairs it, as an open of the source would.
+///
+/// It refuses a source whose schema is not the start of the schema of this build, field for field (C5): then a
+/// field of a segment would be read under another number.
+fn relink(root: &Path, live: &Path, gen: &Path, source: &Source, tail_bytes: u64, opts: &Options) -> Result<()> {
+    let ours = serde_json::to_value(schema()).map_err(std::io::Error::other)?;
+    let ours = ours.as_array().ok_or_else(|| refuse("the schema of this build is not a list of fields".to_string()))?;
+    let no_links = testing::UPGRADE_NO_LINKS.load(Relaxed);
+    let mut asked = false;
+    for (index, sub) in [(&source.index, ""), (&source.tindex, TRACES_DIR)] {
+        let (from, to) = (live.join(sub), gen.join(sub));
+        if !sub.is_empty() {
+            fs::create_dir(&to)?;
+        }
+        let mut meta = index.load_metas()?;
+        let theirs = serde_json::to_value(&meta.schema).map_err(std::io::Error::other)?;
+        let theirs = theirs.as_array().ok_or_else(|| refuse(format!("{}: its schema is not a list of fields", from.display())))?;
+        if theirs.len() > ours.len() || theirs[..] != ours[..theirs.len()] || ours[theirs.len()..].iter().any(|f| f["options"]["fieldnorms"] != false || f["options"]["indexed"] != false) {
+            return Err(refuse(format!(
+                "{}: the schema of the store is not the start of the schema of this build: its files cannot be taken as they are. Nothing was changed",
+                from.display()
+            )));
+        }
+        let files = live_files(&meta);
+        for (i, name) in files.iter().enumerate() {
+            let (a, b) = (from.join(name), to.join(name));
+            if no_links || fs::hard_link(&a, &b).is_err() {
+                // Copies need the room of the files: asked once, for this file and all after it of this index.
+                if !std::mem::replace(&mut asked, true) {
+                    let left: u64 = files[i..].iter().filter_map(|n| fs::metadata(from.join(n)).ok()).map(|m| m.len()).sum::<u64>().saturating_add(if sub.is_empty() { tree_bytes(&live.join(TRACES_DIR)) } else { 0 });
+                    if let Some((need, free, _)) = room_numbers_of(Kind::Relink, root, 0, tail_bytes, opts.min_free_bytes) {
+                        if free < need.saturating_add(left) {
+                            let mb = |b: u64| b.div_ceil(1 << 20);
+                            return Err(Error::Io(std::io::Error::new(
+                                std::io::ErrorKind::StorageFull,
+                                format!("DISK_FULL: the upgrade of {} must copy {} MB of files ({NO_LINKS}), and needs {} MB free with them: {} MB are free. Nothing was changed", root.display(), mb(left), mb(need.saturating_add(left)), mb(free)),
+                            )));
+                        }
+                    }
+                }
+                let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&b)?;
+                std::io::copy(&mut File::open(&a)?, &mut out)?;
+                flushed(&out, &b)?;
+                testing::UPGRADE_LINKS[1].fetch_add(1, Relaxed);
+            } else {
+                testing::UPGRADE_LINKS[0].fetch_add(1, Relaxed);
+            }
+        }
+        // The list of the files that Tantivy may remove when no commit names them any more: the linked ones. With
+        // no list they would stay in the folder for ever after their merge.
+        let mut managed = serde_json::to_vec(&files).map_err(std::io::Error::other)?;
+        managed.push(b'\n');
+        let path = to.join(".managed.json");
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+        file.write_all(&managed)?;
+        flushed(&file, &path)?;
+        // `meta.json`, as Tantivy writes it (`save_metas`).
+        let what = from.display().to_string();
+        let payload = meta.payload.take().ok_or_else(|| refuse(format!("{what}: the store has no commit yet: open it for writing once")))?;
+        meta.payload = Some(super::payload_as_this_build(&payload, &what)?);
+        meta.schema = schema();
+        let mut bytes = serde_json::to_vec_pretty(&meta).map_err(std::io::Error::other)?;
+        bytes.push(b'\n');
+        let path = to.join("meta.json");
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+        file.write_all(&bytes)?;
+        flushed(&file, &path)?;
+        flush(&to)?;
+    }
+    Ok(())
+}
+
+/// State 4 of a relink: the new generation, opened with the schema of this build, holds the source. Each index is
+/// at the commit of the source, with its segments (the id, the documents, the deleted ones), and every file that it
+/// names is the file of the source: the same file under a second name, or a copy with the same bytes. Returns the
+/// live spans, the scores and the traces that the new generation shows.
+fn verify_links(live: &Path, gen: &Path, source: &Source) -> Result<(u64, u64, u64)> {
+    let new = Source::open_new(gen)?;
+    let what = gen.display().to_string();
+    if (new.span_seq, new.trace_seq) != (source.span_seq, source.trace_seq) || new.next_piece != source.next_piece || !new.packs.named().is_empty() || new.next_pack != 0 {
+        return Err(refuse(format!("{what}: the new generation is not at the commit of the source ({} and {}, the source {} and {}). The store is the source; nothing of it was changed", new.span_seq, new.trace_seq, source.span_seq, source.trace_seq)));
+    }
+    for (old, now, sub) in [(&source.index, &new.index, ""), (&source.tindex, new.index_of_traces(), TRACES_DIR)] {
+        let (old, now) = (old.load_metas()?, now.load_metas()?);
+        let segments = |m: &tantivy::IndexMeta| m.segments.iter().map(|s| (s.id(), s.max_doc(), s.num_deleted_docs(), s.delete_opstamp())).collect::<Vec<_>>();
+        if segments(&old) != segments(&now) || old.opstamp != now.opstamp {
+            return Err(refuse(format!("{what}: the new generation does not name the segments of the source. The store is the source; nothing of it was changed")));
+        }
+        for name in live_files(&now) {
+            let (a, b) = (live.join(sub).join(&name), gen.join(sub).join(&name));
+            if !same_file(&a, &b)? {
+                return Err(refuse(format!("{}: this file of the new generation is not the file {} of the source. The store is the source; nothing of it was changed", b.display(), a.display())));
+            }
+        }
+    }
+    let (spans, scores, traces) = (new.spans.num_docs(), new.traces.search(&*new.of_type(DOC_SCORE), &Count)? as u64, new.trace_count()?);
+    if spans != source.spans.num_docs() || traces != source.trace_count()? || new.traces.num_docs() != source.traces.num_docs() {
+        return Err(refuse(format!("{what}: the new generation shows {spans} spans and {traces} traces, the source {} and {}. The store is the source; nothing of it was changed", source.spans.num_docs(), source.trace_count()?)));
+    }
+    Ok((spans, scores, traces))
+}
+
+/// Are the two names one file (a hard link), or two files with the same bytes (a copy)?
+fn same_file(a: &Path, b: &Path) -> Result<bool> {
+    let (ma, mb) = (fs::metadata(a)?, fs::metadata(b)?);
+    if ma.len() != mb.len() {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (ma.dev(), ma.ino()) == (mb.dev(), mb.ino()) {
+            return Ok(true);
+        }
+    }
+    let (mut fa, mut fb) = (std::io::BufReader::new(File::open(a)?), std::io::BufReader::new(File::open(b)?));
+    let (mut xa, mut xb) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let n = std::io::Read::read(&mut fa, &mut xa)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        std::io::Read::read_exact(&mut fb, &mut xb[..n])?;
+        if xa[..n] != xb[..n] {
+            return Ok(false);
+        }
+    }
 }
 
 /// State 4: the new generation is walked with the code that read the source. Returns its count of traces.

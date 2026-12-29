@@ -370,7 +370,7 @@ impl At {
         if let Some(kept) = table.and_then(|t| t.get(seg.segment_id(), seg.delete_opstamp())) {
             return Ok(Some(kept));
         }
-        let (ids, starts) = (seg.fast_fields().u64(f::PK_PACK)?, seg.fast_fields().i64(f::STARTED_AT)?);
+        let (ids, starts) = (crate::packs::column(seg, f::PK_PACK)?, seg.fast_fields().i64(f::STARTED_AT)?);
         let mut fold = Fold::default();
         for doc in 0..seg.max_doc() {
             let Some(row) = rows.first(doc) else { continue };
@@ -575,7 +575,7 @@ impl<'a> Side<'a> {
     fn each_doc(&self, seg: &SegmentReader, first: DocId, last: DocId, mut f: impl FnMut(DocId, usize) -> Result<()>) -> Result<()> {
         let index = enter(Phase::None); // the columns are memory of the index
         let Some(rows) = row_column(&self.call.fs, seg)? else { return Ok(()) };
-        let ids = seg.fast_fields().u64(f::PK_PACK)?;
+        let ids = crate::packs::column(seg, f::PK_PACK)?;
         drop(index);
         let n = self.pack.rows();
         for doc in first..=last {
@@ -640,7 +640,7 @@ impl<'a> Side<'a> {
     fn within(&self, seg: &SegmentReader, first: DocId, last: DocId, inside: &Bits) -> Result<Option<(DocId, DocId)>> {
         let _index = enter(Phase::None);
         let Some(rows) = row_column(&self.call.fs, seg)? else { return Ok(None) };
-        let ids = seg.fast_fields().u64(f::PK_PACK)?;
+        let ids = crate::packs::column(seg, f::PK_PACK)?;
         let n = self.pack.rows();
         let is = |doc: &DocId| ids.first(*doc) == Some(self.id) && !seg.is_deleted(*doc) && rows.first(*doc).and_then(|r| usize::try_from(r).ok()).is_some_and(|r| r < n && inside.has(r));
         let Some(first) = (first..=last).find(is) else { return Ok(None) };
@@ -672,7 +672,7 @@ impl<'a> Side<'a> {
             let store = |e: Error| Fault::Io(std::io::Error::other(e.to_string()));
             let Some((first, last)) = self.within(seg, first, last, inside).map_err(store)? else { continue };
             let Some(rows) = row_column(&self.call.fs, seg).map_err(store)? else { continue };
-            let ids = self.index(seg.fast_fields().u64(f::PK_PACK))?;
+            let ids = self.index(crate::packs::column(seg, f::PK_PACK))?;
             let mut scorer = self.index(weight.scorer(seg, 1.0))?;
             let mut doc = scorer.doc();
             if doc < first {
@@ -765,7 +765,7 @@ impl Found {
         let Some(packs) = self.by_seg.get(&seg.segment_id()) else { return Ok(None) };
         let Some(rows) = row_column(&call.fs, seg).map_err(through)? else { return Ok(None) };
         let set = &call.at.0.packs;
-        let ids = seg.fast_fields().u64(f::PK_PACK)?;
+        let ids = crate::packs::column(seg, f::PK_PACK)?;
         let mut docs = BitSet::with_max_value(seg.max_doc());
         for &(i, first, last) in packs {
             let (id, Some(bits)) = (set.packs[i].named.id, &self.rows[i]) else { continue };

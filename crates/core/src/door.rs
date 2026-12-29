@@ -350,9 +350,9 @@ mod tests {
     /// another index format is a new store format. Change both numbers in one change, never one alone.
     #[test]
     fn the_numbers_of_tantivy_and_of_the_store_change_together() {
-        assert_eq!((tantivy::INDEX_FORMAT_VERSION, SCHEMA_VERSION), (7, if cfg!(feature = "test-next-format") { 15 } else { 14 }));
+        assert_eq!((tantivy::INDEX_FORMAT_VERSION, SCHEMA_VERSION), (7, if cfg!(feature = "test-next-format") { 16 } else { 15 }));
         // No number below the first release has a way in, and a build of that number upgrades nothing.
-        assert_eq!((OLDEST_SOURCE, is_source(13), is_source(14), is_source(15)), (14, false, cfg!(feature = "test-next-format"), false));
+        assert_eq!((OLDEST_SOURCE, is_source(13), is_source(14), is_source(15), is_source(16)), (14, false, true, cfg!(feature = "test-next-format"), false));
     }
 
     #[test]

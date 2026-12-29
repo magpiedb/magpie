@@ -169,7 +169,7 @@ impl Ctx {
                 None => {
                     let mut c: HashMap<u64, u64> = HashMap::new();
                     if packs::row_column(&self.fields, seg)?.is_some() {
-                        let of = seg.fast_fields().u64(f::PK_PACK)?;
+                        let of = crate::packs::column(seg, f::PK_PACK)?;
                         for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
                             if let Some(pack) = of.first(doc) {
                                 *c.entry(pack).or_default() += 1;
@@ -582,7 +582,7 @@ impl Ctx {
                 None => {
                     let mut c: HashMap<u64, u64> = HashMap::new();
                     if packs::row_column(&self.fields, seg)?.is_some() {
-                        let of = seg.fast_fields().u64(f::PK_PACK)?;
+                        let of = crate::packs::column(seg, f::PK_PACK)?;
                         for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
                             if let Some(pack) = of.first(doc) {
                                 *c.entry(pack).or_default() += 1;
@@ -801,7 +801,7 @@ fn check_segment(ctx: &Ctx, segment: &SegmentMeta, id: u64, rows: &[Row], facts:
             return Err(differs(format!("the segment has {values} values in the column {name}")));
         }
     }
-    let (packs_of, rows_of) = (ff.u64(f::PK_PACK)?, ff.u64(f::PK_ROW)?);
+    let (packs_of, rows_of) = (crate::packs::column(&seg, f::PK_PACK)?, crate::packs::column(&seg, f::PK_ROW)?);
     let stored = seg.get_store_reader(1)?;
     let mut named = vec![false; rows.len()];
     for doc in 0..seg.max_doc() {

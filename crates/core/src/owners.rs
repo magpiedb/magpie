@@ -269,8 +269,7 @@ impl<'a> Texts<'a> {
         }
         let id = seg.segment_id();
         if !self.pk.contains_key(&id) {
-            let ff = seg.fast_fields();
-            let columns = [ff.u64(f::PK_PACK)?, ff.u64(f::PK_ROW)?];
+            let columns = [crate::packs::column(seg, f::PK_PACK)?, crate::packs::column(seg, f::PK_ROW)?];
             self.pk.insert(id, columns.iter().any(|c| c.values.num_vals() > 0).then_some(columns));
         }
         let Some([pack, row]) = &self.pk[&id] else { return Ok(None) };

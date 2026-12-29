@@ -558,7 +558,7 @@ impl PackedColumns {
             return Ok(None);
         }
         let ff = seg.fast_fields();
-        let at = [ff.u64(f::PK_PACK)?, ff.u64(f::PK_ROW)?];
+        let at = [crate::packs::column(seg, f::PK_PACK)?, crate::packs::column(seg, f::PK_ROW)?];
         if at[1].values.num_vals() == 0 {
             return Ok(None);
         }

@@ -21,8 +21,9 @@ pub const TOKENIZER: u32 = 1;
 /// bytes mean is said by `FORMAT` and `TOKENIZER`. A step of the store schema that changes nothing in a pack adds its
 /// number here (the test `the_schema_of_this_build_is_the_last_one_of_the_list` fails until somebody did); one that
 /// changes the meaning of a pack also raises one of the two. A number after the last one is refused.
-/// 14: the schema of today. 15: only in a build with the test feature `test-next-format`.
-pub const SCHEMAS: &[u32] = if cfg!(feature = "test-next-format") { &[14, 15] } else { &[14] };
+/// 15: the first schema with packs (release 0.5.0). 16: only in a build with the test feature `test-next-format`.
+/// (Until the format step of gate 10 the list began at 14: no release ever wrote such a pack.)
+pub const SCHEMAS: &[u32] = if cfg!(feature = "test-next-format") { &[15, 16] } else { &[15] };
 /// Where the start text is: in this file. No other place is known yet (3.13).
 pub const START_HERE: u32 = 0;
 

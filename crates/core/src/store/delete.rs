@@ -133,15 +133,10 @@ pub struct PurgeReport {
     /// The tight pack (docs/pack-design.md section 9; only in the test format): packs that were made again from
     /// their live rows, packs with no live row that were removed, rows that the new files hold empty, and the
     /// bytes of the files of those packs before and after.
-    #[cfg(feature = "test-next-format")]
     pub packs_made_again: u64,
-    #[cfg(feature = "test-next-format")]
     pub packs_removed: u64,
-    #[cfg(feature = "test-next-format")]
     pub pack_rows_emptied: u64,
-    #[cfg(feature = "test-next-format")]
     pub pack_bytes_before: u64,
-    #[cfg(feature = "test-next-format")]
     pub pack_bytes_after: u64,
 }
 
@@ -299,9 +294,7 @@ impl Store {
         // The packs (docs/pack-design.md section 9, step 1): the pack job that runs is cancelled, and the purge waits
         // for its end. So its files are gone, and no job and no pack that is made again runs next to this purge: a
         // pack made before a purge is never published after it.
-        #[cfg(feature = "test-next-format")]
         let _packs = self.front.as_ref().and_then(|f| f.pack.alone("a purge of deleted spans"));
-        #[cfg(feature = "test-next-format")]
         super::publish::step(31);
         // The old copy of an upgrade in place first (docs/DESIGN-UPGRADE.md B10): this store holds the writer lock.
         if let Some((root, live)) = &self.path {
@@ -328,7 +321,6 @@ impl Store {
         for round in 0..2 {
             let jobs = self.ask(|ack| Msg::Purge { first: round == 0, clean: clean.clone(), ack })?;
             tried = jobs.iter().flat_map(|j| j.ids.iter().copied()).collect();
-            #[cfg(feature = "test-next-format")]
             if round == 0 {
                 super::publish::step(32);
             }
@@ -373,7 +365,6 @@ impl Store {
         }
         report.segments_with_deleted = left.len() as u64;
         // Steps 3 and 4 of section 9: every pack with a dead row is made again, in one commit.
-        #[cfg(feature = "test-next-format")]
         self.purge_packs(&mut report, _packs.is_some())?;
         report.bytes_after = self.disk_bytes()?;
         Ok(report)
@@ -566,7 +557,6 @@ impl Writer {
             emptied.insert(id.clone());
         }
         // The touched rule of a pack job (docs/pack-design.md 5.2): a delete of a candidate cancels the job.
-        #[cfg(feature = "test-next-format")]
         self.pack_touch_nums(&nums);
         let gone = ByNum::new(nums.clone(), true);
         // What the spans take from the saved sums: one pass over the columns of the spans that go.
@@ -718,7 +708,6 @@ impl Writer {
     pub(super) fn purge_round(&mut self, first: bool, clean: &HashSet<SegmentId>) -> Result<Vec<Rewrite>> {
         if first {
             // A pack made before a purge is never published after it (docs/pack-design.md section 9, step 1).
-            #[cfg(feature = "test-next-format")]
             self.pack_cancel("a purge of deleted spans");
             self.dirty = true;
             self.commit()?;

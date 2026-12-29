@@ -9,9 +9,10 @@
 //! - `Unpacked`: "and the document has no `pk_row`", for a delete of the span index (6.2, step 8).
 //! - `rule`: rule I4 of 6.2, for tests and for a later check tool.
 //!
-//! The two columns (`pk_pack`, `pk_row`) and a payload with packs exist only in the test format (the test feature
-//! `test-next-format`, D-pack-3-1). In every other build `Fields::pk` is None, no payload names a pack, and nothing
-//! here reads a file. The facts for a builder: docs/agent-pack-docs.md.
+//! The two columns (`pk_pack`, `pk_row`) and a payload with packs are in the format from 15 on (the format step of
+//! gate 10). A store that never made a pack names none in its payload, and nothing here reads a file. A segment that
+//! a store of format 14 wrote has neither column (the step from 14 is a relink): read them with `column`, never with
+//! `fast_fields().u64(..)`. The facts for a builder: docs/agent-pack-docs.md.
 //!
 //! A lost or a damaged pack is an ERROR, never an empty text (section 0, rule 5).
 
@@ -86,51 +87,7 @@ impl Named {
     }
 }
 
-// ---------- for the crates around this one (gate 9b, crates/s3/docs/agent-pack-bucket.md) ----------
-
-impl crate::Options {
-    /// For the tests of the server and of the S3 crate, which cannot see the features of this crate: the store packs
-    /// every span older than `after`, looks every `every`, with no quiet time, no least size and small frames.
-    /// The times and sizes are for the whole process. In every build but the test format nothing changes.
-    #[doc(hidden)]
-    pub fn packs_for_a_test(self, after: std::time::Duration, every: std::time::Duration) -> crate::Options {
-        #[cfg(feature = "test-next-format")]
-        {
-            crate::testing::PACK_PERIOD_MS.store(every.as_millis() as u64, Relaxed);
-            for (at, n) in crate::testing::PACK_THREAD.iter().zip([0, 1, 256 << 10, 1]) {
-                at.store(n, Relaxed);
-            }
-            crate::Options { pack_after: Some(after), ..self }
-        }
-        #[cfg(not(feature = "test-next-format"))]
-        {
-            let _ = (after, every);
-            self
-        }
-    }
-}
-
-impl crate::Store {
-    /// For the same tests: one pack job now, of these traces, with small frames (`testing::publish_packs`). Returns
-    /// the packs that the store names after it. An error in every build but the test format.
-    #[doc(hidden)]
-    pub fn pack_for_a_test(&self, traces: &[String]) -> Result<Vec<(u64, u32, String, u64)>> {
-        #[cfg(feature = "test-next-format")]
-        {
-            use crate::pack::write::{Shape, SHAPE};
-            crate::testing::publish_packs(self, traces, Some(Shape { frame: 2 << 10, cut: 6 << 10, page: 1 << 10, level: 3, ..SHAPE }))?;
-            Ok(crate::testing::packs(self))
-        }
-        #[cfg(not(feature = "test-next-format"))]
-        {
-            let _ = traces;
-            Err(wrong("this build makes no packs".to_string()))
-        }
-    }
-}
-
 /// A new file name for a pack: never used twice (memory maps are kept by name).
-#[cfg(feature = "test-next-format")]
 pub(crate) fn file_name(id: u64, generation: u32) -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -594,7 +551,6 @@ impl Set {
 
 /// `testing::read_packed`: reads these rows (pack, row) in this order through the kept frames of one reader with this
 /// limit. Gives the bytes of the texts, and the most bytes that one of their frames needs alone (`Pack::frame_memory`).
-#[cfg(feature = "test-next-format")]
 pub(crate) fn read_rows(set: &Set, rows: &[(u64, u64)], limit: usize) -> Result<(u64, usize)> {
     let mut kept = Frames::new(limit);
     let (mut bytes, mut largest) = (0, 0);
@@ -607,12 +563,20 @@ pub(crate) fn read_rows(set: &Set, rows: &[(u64, u64)], limit: usize) -> Result<
     Ok((bytes, largest))
 }
 
+/// One of the two columns of a packed span (`f::PACK_COLUMNS`) in a segment. A segment that a store of format 14
+/// wrote has no such column (the step from 14 links its files as they are, upgrade.rs `relink`), and
+/// `fast_fields().u64(..)` is an error for it: here it is a column with no value, as in a segment with no packed
+/// document. Every read of the two columns goes through here (`tests/upgrade_relink.rs`).
+pub(crate) fn column(seg: &SegmentReader, name: &str) -> tantivy::Result<Column<u64>> {
+    Ok(seg.fast_fields().column_opt::<u64>(name)?.unwrap_or_else(|| Column::build_empty_column(seg.max_doc())))
+}
+
 /// The column `pk_row` of a segment. None: the schema has no packs, or no document of the segment is packed.
 pub(crate) fn row_column(fs: &Fields, seg: &SegmentReader) -> Result<Option<Column<u64>>> {
     if fs.pk.is_none() {
         return Ok(None);
     }
-    let column = seg.fast_fields().u64(f::PK_ROW)?;
+    let column = crate::packs::column(seg, f::PK_ROW)?;
     Ok((column.values.num_vals() > 0).then_some(column))
 }
 
@@ -642,7 +606,7 @@ struct UnpackedWeight(Box<dyn Weight>);
 impl Weight for UnpackedWeight {
     fn scorer(&self, seg: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
         let inner = self.0.scorer(seg, boost)?;
-        let rows = seg.fast_fields().u64(f::PK_ROW)?;
+        let rows = crate::packs::column(seg, f::PK_ROW)?;
         if rows.values.num_vals() == 0 {
             return Ok(inner);
         }

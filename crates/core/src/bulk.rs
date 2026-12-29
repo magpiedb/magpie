@@ -427,7 +427,6 @@ pub(crate) struct Bulk {
     /// pack job (`add_ready`). Only a format with packs sets it.
     always: bool,
     /// Calls of `settle` (`testing::pack_writer_counts`).
-    #[cfg(feature = "test-next-format")]
     pub settled: u64,
 }
 
@@ -437,7 +436,7 @@ pub(crate) type Counts = Arc<[std::sync::atomic::AtomicU64; 6]>;
 
 impl Bulk {
     pub fn new(limits: Option<Limits>, index: &Index, ids: [Field; 2], counts: Counts) -> Bulk {
-        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts, always: false, #[cfg(feature = "test-next-format")] settled: 0 }
+        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts, always: false, settled: 0 }
     }
 
     pub fn wrap_always(mut self, on: bool) -> Bulk {
@@ -447,7 +446,6 @@ impl Bulk {
 
     /// The delete of the swap of a pack (store/publish.rs; docs/pack-design.md 5.4, step 4), right before `add_ready`:
     /// always a `Before`, so it passes over the ready segment whatever its query says.
-    #[cfg(feature = "test-next-format")]
     pub fn delete_before_ready(&self, w: &IndexWriter, query: Box<dyn Query>) -> Result<()> {
         w.delete_query(Box::new(Before { query: query.into(), groups: self.groups, born: self.born.clone() }))?;
         Ok(())
@@ -457,7 +455,6 @@ impl Bulk {
     /// writer got before this call reaches its documents (module doc, "The order of writes and deletes"; the trap of
     /// 5.4: Tantivy can give such a segment the deletes that were pushed before it). Call it with no group waiting
     /// (`settle`).
-    #[cfg(feature = "test-next-format")]
     pub fn add_ready(&mut self, w: &IndexWriter, segment: SegmentMeta) -> Result<()> {
         self.groups += 1;
         self.born.lock().unwrap().insert(segment.id(), self.groups);
@@ -639,7 +636,6 @@ impl Bulk {
 
     /// Waits until the index writer has every document and every delete that came before this call.
     pub fn settle(&mut self, w: &IndexWriter) -> Result<()> {
-        #[cfg(feature = "test-next-format")]
         {
             self.settled += 1;
         }
@@ -911,7 +907,6 @@ mod tests {
     /// job holds the new copy of X. `add_ready` makes the segment a group of its own, and a delete that is a `Before`
     /// passes over it. The same calls with a plain delete lose the copy: so the test proves the guard, and it fails
     /// when Tantivy stops giving old deletes to such a segment (then the guard has nothing to do).
-    #[cfg(feature = "test-next-format")]
     #[test]
     fn a_ready_segment_is_not_reached_by_a_delete_that_came_before_it() {
         use tantivy::collector::Count;

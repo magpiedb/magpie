@@ -509,6 +509,8 @@ pub(crate) mod f {
     /// texts of the span, and the row in it. Columns with no terms, not stored. A span document has both or none.
     pub const PK_PACK: &str = "pk_pack";
     pub const PK_ROW: &str = "pk_row";
+    /// The fields that format 15 added to format 14, the last of the schema, in their order.
+    pub const PACK_COLUMNS: [&str; 2] = [PK_PACK, PK_ROW];
     // saved sums (rollup.rs); a row also has `kind` and `model`
     pub const RU_KEY: &str = "ru_key";
     pub const RU_HOUR: &str = "ru_hour";
@@ -657,8 +659,8 @@ pub(crate) struct Fields {
     /// The column of the test format 15 (`f::X_NEXT`). None: a schema of format 14 (every release build, and the
     /// source of an upgrade).
     pub x_next: Option<Field>,
-    /// The two columns of a packed span (`f::PK_PACK`, `f::PK_ROW`). None: a schema with no packs (every release
-    /// build, and the source of an upgrade): no document of such a store is packed, and nothing looks.
+    /// The two columns of a packed span (`f::PK_PACK`, `f::PK_ROW`). None: a schema with no packs (the source of
+    /// an upgrade from format 14): no document of such a store is packed, and nothing looks.
     pub pk: Option<[Field; 2]>,
 }
 
@@ -687,6 +689,12 @@ pub(crate) fn schema() -> Schema {
     }
     for name in f::PIECE_PREVIEWS {
         b.add_text_field(name, STORED);
+    }
+    // Format 15 (the tight pack, docs/agent-pack-docs.md, D-pack-10-1): the two columns of a packed span. The LAST
+    // fields, no terms, no fieldnorms: so every field of format 14 keeps its number, and a segment that a store of 14
+    // wrote is read as it is (docs/DESIGN-UPGRADE.md B6, C5). Such a segment has neither column.
+    for name in f::PACK_COLUMNS {
+        b.add_u64_field(name, FAST);
     }
     b.build()
 }
@@ -717,16 +725,12 @@ fn before_pieces() -> SchemaBuilder {
     let terms = || NumericOptions::default().set_indexed();
 
     let mut b = Schema::builder();
-    // The test format 15 (the test feature `test-next-format`; docs/DESIGN-UPGRADE.md B12, gate N): one more field,
+    // The test format 16 (the test feature `test-next-format`; docs/DESIGN-UPGRADE.md B12, gate N): one more field,
     // a column with no terms and no fieldnorms. It is the FIRST field, so every field has another number than in
-    // format 14: a read of an old store with the field numbers of this build, or of another store, gives a wrong
-    // answer and fails a test.
+    // the format of the release: a read of an old store with the field numbers of this build, or of another store,
+    // gives a wrong answer and fails a test. So the step to it is a rebuild.
     if crate::store::testing::next_format() {
         b.add_u64_field(f::X_NEXT, FAST);
-        // The tight pack, gate 3 (docs/agent-pack-docs.md, D-pack-3-2): the two columns of a packed span exist in the
-        // test format only. The real format step is gate 10.
-        b.add_u64_field(f::PK_PACK, FAST);
-        b.add_u64_field(f::PK_ROW, FAST);
     }
     b.add_u64_field(f::DOC_TYPE, terms() | FAST);
     b.add_text_field(f::TRACE_ID, exact.clone());
@@ -836,12 +840,17 @@ fn before_pieces() -> SchemaBuilder {
 /// `tr_root_span_id` a column only (D282, F80).
 /// 14: the postings (`.idx`) and positions (`.pos`) files of both indexes are packed: blocks of 16 KiB, each zstd
 /// level 1 or raw, with a checked table (packed.rs, D-s2-1). The schema is the schema of 13.
-/// 15: ONLY in a build with the test feature `test-next-format` (no release has it): the column `x_next`, set for a
+/// 15 (release 0.5.0, the tight pack, ANU-157, D-pack-10-1): two columns of a packed span, `pk_pack` and `pk_row`,
+/// the LAST two fields of the schema, with no terms and no fieldnorms; and the commit payload of the span index can
+/// name packs (`packs`, `next_pack`). Nothing of a store of 14 changes its meaning, and a segment of 14 has neither
+/// column: the step from 14 is a relink (`upgrade::STEPS`), and every reader of the two columns takes a segment
+/// without them (`packs::column`).
+/// 16: ONLY in a build with the test feature `test-next-format` (no release has it): the column `x_next`, set for a
 /// span with the attribute `NEXT_ATTRIBUTE`. The format that the tests of the upgrade in place upgrade to
 /// (docs/DESIGN-UPGRADE.md B12, gate N).
-pub(crate) const SCHEMA_VERSION: u32 = if cfg!(feature = "test-next-format") { 15 } else { 14 };
+pub(crate) const SCHEMA_VERSION: u32 = if cfg!(feature = "test-next-format") { 16 } else { 15 };
 
-/// The attribute of a span for which the writer of the test format 15 sets the column `x_next` to 1.
+/// The attribute of a span for which the writer of the test format 16 sets the column `x_next` to 1.
 pub(crate) const NEXT_ATTRIBUTE: &str = "magpie.test.next";
 
 impl Fields {
@@ -1440,17 +1449,19 @@ mod tests {
         let (all, before) = (schema(), before_pieces().build());
         let names = |s: &Schema| s.fields().map(|(_, e)| e.name().to_string()).collect::<Vec<_>>();
         let new = vec!["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"];
-        // The test format 15 (the test feature `test-next-format`): one more column, the FIRST field, so every field
-        // has another number than in format 14.
+        // The test format 16 (the test feature `test-next-format`): one more column, the FIRST field, so every field
+        // has another number than in the format of the release.
         assert_eq!(names(&before)[0], if cfg!(feature = "test-next-format") { f::X_NEXT } else { f::DOC_TYPE });
-        assert_eq!(names(&all), names(&before).into_iter().chain(new.into_iter().map(str::to_string)).collect::<Vec<_>>());
+        // Format 15: the two columns of a packed span are the last two fields, after the fields of pieces.
+        let packs = f::PACK_COLUMNS.map(str::to_string);
+        assert_eq!(names(&all), names(&before).into_iter().chain(new.into_iter().map(str::to_string)).chain(packs).collect::<Vec<_>>());
         let options: Vec<serde_json::Value> = all.fields().skip(before.fields().count()).map(|(_, e)| serde_json::to_value(e).unwrap()["options"].clone()).collect();
         let column = serde_json::json!({"indexed": false, "fieldnorms": false, "fast": true, "stored": false});
         let end = serde_json::json!({"stored": true, "fast": false});
         let words = serde_json::json!({"indexing": {"record": "basic", "fieldnorms": false, "tokenizer": "whitespace"}, "stored": false, "fast": false});
         let terms = serde_json::json!({"indexed": true, "fieldnorms": false, "fast": false, "stored": false});
         let stitches = serde_json::json!({"indexing": {"record": "position", "fieldnorms": false, "tokenizer": "raw"}, "stored": false, "fast": false});
-        let want: Vec<serde_json::Value> = [vec![column; 6], vec![end.clone(); 2], vec![terms], vec![words; 2], vec![stitches; 2], vec![end; 2]].concat();
+        let want: Vec<serde_json::Value> = [vec![column.clone(); 6], vec![end.clone(); 2], vec![terms], vec![words; 2], vec![stitches; 2], vec![end; 2], vec![column; 2]].concat();
         assert_eq!(options, want);
     }
 }
