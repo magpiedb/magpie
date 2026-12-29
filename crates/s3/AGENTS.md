@@ -1,6 +1,6 @@
 # crates/s3: `magpie-s3`
 
-Read the root `AGENTS.md` first. The design: `docs/S3.md`.
+Read the root `AGENTS.md` first. The design: `docs/S3.md`; packs: `docs/agent-pack*`.
 
 ```
 crates/s3/          magpie-s3: the library `magpie_s3` (writer with uploads, lease and cleanup; reader with a block cache) that `magpie-server --s3` uses, and the old prototype commands. docs/S3.md; F44
@@ -16,7 +16,7 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 - A `meta.json` holds the schema (about 24 KB), so each manifest is large for what it does.
 - A loop that tries again for ever prints through `trouble::Trouble`, never one line per try. A fence and the last tries of a stop are always printed. A new number in an error that moves on while the trouble stays: `kind` in `trouble.rs`.
 - A status route must report what the store has loaded, not what was just read from the bucket (the reader said "manifest N" a few ms before its store showed it).
-- A cache block stays while the newest manifest names its key or an `S3File` of it is open (`keep`).
+- A cache block stays while the newest manifest or an open `S3File` has it.
 
 ## The log in the bucket (`--s3-ack bucket`, F212)
 
@@ -45,10 +45,6 @@ crates/s3-fault/    magpie-s3-fault: TEST code only. A proxy between Magpie and 
 ## Packed index files (schema 14, D-s2-5)
 
 - The bucket holds the `.idx` and `.pos` files as the writer made them (packed); the uploader and `restore` copy bytes, as before. The reader unpacks them in the core (`Store::open_on` wraps `S3Dir` in `packed::Packed`): the sizes of the manifest are the lengths on disk, `FileHandle::len` of a packed file is its logical length. The open of a packed file reads its end only (one request; `prefetch_tails` makes them all at once); the first read of block 0 also reads the head.
-
-## Packs (ANU-157)
-
-- `packs.rs`, `names`, `sync`, `S3File`: read `docs/agent-pack-bucket.md` first.
 
 ## Requests of a cold text search (F220, D755)
 
