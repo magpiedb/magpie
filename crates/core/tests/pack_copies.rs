@@ -288,6 +288,11 @@ fn a_pack_made_again_between_the_read_and_the_open_of_a_backup() {
     }
 }
 
+/// The live copies of every span id that has more than one: the only rows that an upgrade may read for a preview.
+fn copies_of_several(m: &Model) -> u64 {
+    m.spans.values().map(|c| c.len() as u64).filter(|n| *n > 1).sum()
+}
+
 #[test]
 fn an_upgrade_in_place_carries_the_packs() {
     let _one = alone();
@@ -310,8 +315,9 @@ fn an_upgrade_in_place_carries_the_packs() {
             assert!(report.steps.contains(&"carry-packs".to_string()), "{ctx}: {:?}", report.steps);
             assert_eq!((did[0], did[1], did[2]), if links { (2, 0, 0) } else { (0, 2, 0) }, "{ctx}: packs by a link, by a copy, not carried");
             assert_eq!(did[3], rule.packed, "{ctx}: every packed span was carried");
-            // NO TEXT IS READ: not one frame of a pack was unpacked, and no preview came from a row.
-            assert_eq!((did[4], did[5]), (0, 0), "{ctx}: previews read from a pack, frames unpacked");
+            // NO TEXT IS READ, but the first characters of the copies of a span id that has several and gives a preview.
+            let several = copies_of_several(&then);
+            assert!(did[4] <= several && did[5] <= did[4], "{ctx}: previews read from a pack, frames unpacked: {did:?}, and {several} copies of ids with several");
             // The new folder has the files under their names: a second name of the same file, or a copy.
             let live = magpiedb::internals::live_folder(&p.dirs[0]).unwrap();
             assert_ne!(live, p.dirs[0], "{ctx}: the store is in a new generation folder");
@@ -457,13 +463,19 @@ fn an_upgrade_refuses_a_carried_span_that_names_another_row() {
     let _one = alone();
     let mut p = Pair::new("upgrade-wrong-row", true, true);
     fill(&mut p, 91);
+    // Both looks at the files are on a CLOSED store: the close waits for the merges, and a merge changes segment files.
+    for st in p.stores.take().unwrap() {
+        st.close().unwrap();
+    }
     let before = hashes(&p.dirs[0]);
     // The test switch: one carried span goes into the new generation with the row after its own.
     testing::UPGRADE_CHANGE.set(3);
-    let e = closed(&mut p, |dir, opts| rebuild_same(dir, opts)).unwrap_err().to_string();
+    let done = rebuild_same(&p.dirs[0], &p.opts[0]);
     testing::UPGRADE_CHANGE.set(0);
+    let e = done.map(|r| r.steps).unwrap_err().to_string();
     assert!(e.contains("does not hold what the source holds"), "{e}");
     same_files("the store is the source, and no file of it changed", &hashes(&p.dirs[0]), &before);
+    p.stores = Some([Store::open(&p.dirs[0], p.opts[0].clone()).unwrap(), Store::open(&p.dirs[1], p.opts[1].clone()).unwrap()]);
     assert_eq!(magpiedb::internals::live_folder(&p.dirs[0]).unwrap(), p.dirs[0]);
     p.same("after the refused upgrade");
 }
@@ -534,7 +546,9 @@ fn an_upgrade_whose_build_commits_often_has_every_preview() {
         })
         .unwrap_or_else(|e| panic!("{ctx}: the upgrade failed: {e}"));
         let did: Vec<u64> = testing::UPGRADE_PACKS.iter().map(|n| n.load(Relaxed)).collect();
-        assert_eq!((did[3], did[4], did[5]), (rule.packed, 0, 0), "{ctx}: carried spans, previews from a row of the source, frames of the source");
+        // (Each part of the walk keeps frames of its own, so a row is one frame at most. Copies only: `copies_of_several`.)
+        let several = copies_of_several(&p.model);
+        assert!(did[3] == rule.packed && did[4] <= several && did[5] <= did[4], "{ctx}: carried spans, previews from a row of the source, frames of the source: {did:?}, and {several} copies of ids with several");
         assert_eq!(p.same(&format!("{ctx}, after the upgrade")), rule);
         same_reads(&format!("{ctx}: the store before and after"), &reads(p.packed(), &p.model), &before);
     }

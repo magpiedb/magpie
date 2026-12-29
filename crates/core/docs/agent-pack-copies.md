@@ -34,7 +34,8 @@ Gate 9b is the S3 part (`crates/s3`), by another builder on another branch. Noth
 `CommitPoint::packs` gives (id, generation, file).
 
 - **A name is checked** before it is given: `<id>-<generation>-<16 hex digits>.pack`. Another form is an error.
-- **A payload that is not of a store** names no pack. The files are then those of Tantivy, as before.
+- **A payload that cannot be read** is an error of both calls: a copy without its packs must not pass in silence. In a
+  normal build it names no pack, and the files are those of Tantivy, as before.
 - **A pack that is made again** has a new name. The commit names the new file, never the old one.
 
 ## The backup
@@ -95,9 +96,16 @@ a span that it writes, and a carried span comes with no text.
 - **The check.** With texts from the summaries, `verify` compares the two kept texts of every trace of the new
   generation with the source. Another text refuses the upgrade.
 
-**Why the span id is enough.** A copy of that id with another start gets the text too, and is not chosen: the
-rule takes the same copy as in the source. Copies with one start are chosen by their texts, and the least text is
-the one that the summary kept.
+**Where the span id is enough.** With one live copy of a span id, the id names the copy that gave the text. So no
+row is read.
+
+**Where it is not: several live copies of one id** (made with `write`). The kept input can be of one copy and the
+kept output of another. Copies with the same facts are chosen by the PAIR of their texts. So a text of another copy
+in the pair changes the choice, and `verify` refuses the upgrade.
+
+- **What the upgrade does:** when a preview is of a span id with more than one live copy, each carried copy of that id
+  gets the first characters of its own row, read from the pack.
+- **The cost:** one look in the span index for each preview of a trace with carried spans, and those rows. Not timed.
 
 ## A pack that is not carried
 
@@ -109,6 +117,10 @@ build keeps its format.
   spans, with their texts. A later job packs them again.
 - **Today the build has one format.** So the second case is reached only by `testing::UPGRADE_UNPACK`.
 - **The id of the next pack** goes over in every case. No id is used twice in one store.
+- **A store with packs before and no live span** upgrades too: no pack goes over, the next id does. `verify` asks
+  for the source's list and next id in every case.
+- **A source between its two commits** counts the spans of its last whole commit. A pack that its drop or delete
+  empties is carried with no live row. A round or a purge lets it go.
 
 ## Undo, finalize, purge
 
@@ -127,7 +139,7 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
 |---|---|---|---|
 | D-pack-9a-1 | Where do the packs stand in `CommitPoint::files`? | After the segment files, as `packs/<file>` | A caller that copies the list in order has the files of `meta.json` first, as before |
 | D-pack-9a-2 | A caller needs the id and the generation | A second call, `CommitPoint::packs` | `files` gives paths. The S3 part needs (id, generation, file) |
-| D-pack-9a-3 | A payload that cannot be read as a store's | No pack, no error | `files` never read the payload before. A normal build must not get a new error |
+| D-pack-9a-3 | A payload that cannot be read as a store's | An error in a build with packs. In a normal build no pack and no error | An uploader would get a list that lacks the packs. A normal build must not get a new error |
 | D-pack-9a-4 | What does `disk_bytes` count in `packs/`? | The named files, by the length in the commit | A file in work comes and goes inside one job. The status of the packs has their bytes too |
 | D-pack-9a-5 | How does a packed span reach the new store? | Through the write path of the build store, as a span with no text | The summaries, the saved sums and the session rows come from the facts, as for every span |
 | D-pack-9a-6 | Where do the kept texts of a summary come from? | From the summary of the source. From the rows only when the source stopped between its commits | "No text is read." A read of the rows unpacks nearly every frame of every pack |
@@ -163,7 +175,8 @@ Each folder has a name of its own for a pack file. Removing one name leaves the 
   takes nothing of the memory account of the searches and never its lane.
 - **The test doors:** `testing::UPGRADE_UNPACK` (packs that are not carried), `UPGRADE_NO_LINKS` (a copy),
   `UPGRADE_PACKS` (seven counts of the last upgrade), `UPGRADE_PART_ROWS` (small parts of the walk),
-  `UPGRADE_CHANGE` 3 (a carried span with a wrong row), `BACKUP_READ` (a call between the read and the opens).
+  `UPGRADE_CHANGE` 3 (a carried span with a wrong row) and 4 (with a wrong kept output), `BACKUP_FLUSHED` (what a
+  backup flushed, in order), `BACKUP_READ` (a call between the read and the opens).
 - **`UPGRADE_UNPACK`, `UPGRADE_NO_LINKS` and `UPGRADE_PACKS` are for the whole process.** A test that sets or
   reads one takes the lock of its file (`alone`).
 
@@ -218,6 +231,8 @@ came after it.
 | `tests/pack_copies.rs` | 14 | one test for each row of section 10, and the refusals of an upgrade |
 | `tests/pack_copies_stops.rs` | 2, and the child | an upgrade, its undo and its finalize stopped at each step; a source between its two commits |
 | `tests/pack_copies_race.rs` | 1 | backups while publishes, rounds of packs made again and purges run |
+| `tests/pack_copies_normal.rs` | 1, in a normal build | a payload that cannot be read is no error there |
+| `tests/pack_copies_fixes.rs` | 10, and a child | the repairs after the review: `review/pack-fixes-9a.md` |
 | `tests/model.rs` | `model_packs` | changed: its look at a commit point on folders runs with packs too |
 
 **The store of the tests** (`pack_copies_support/common.rs`, `fill`) has two packs: one of generation 1 with
@@ -249,8 +264,8 @@ packed span. The upgrade applies it in the new folder.
 **The races, one run:** 45 copies of 3 stores, 21 different states. 31 copies had packed spans, 18 a pack of a
 later generation. The stores made 30 publishes and 12 purges; rounds and purges made or let go 17 packs.
 
-**No text is read:** `an_upgrade_in_place_carries_the_packs` and the stop test ask for 0 frames unpacked and 0
-previews from a row. The source between its two commits reads rows, and its test asks for more than 0.
+**No text is read:** the stop test asks for 0 frames unpacked. `an_upgrade_in_place_carries_the_packs` lets the
+upgrade read the copies of a span id that has several, and no other row. The source between its two commits reads rows, and its test asks for more than 0.
 
 ### Test counts, in each mode
 
@@ -357,7 +372,8 @@ three test files of the gate. Result: `results/pack-gate9a/planted.json`.
 
 ### What is NOT done
 
-- **No review.** Nobody but the builder read this code.
+- **One review, with repairs after it:** `review/pack-fixes-9a.md`. Its two later findings are in a backlog. Nobody
+  reviewed the repairs.
 - **The kept texts of a summary** come from the source on trust. `verify` compares them after. A source whose
   summaries are wrong for another reason gets an upgrade that is refused, not repaired.
 - **A real format step with packs** does not exist. Every upgrade of a test is a rebuild of the same format.
@@ -372,7 +388,8 @@ three test files of the gate. Result: `results/pack-gate9a/planted.json`.
 - **Times and memory.** Not measured: an upgrade with many packs, the walk of the summaries in `verify`, a
   backup of a store with many packs.
 - **A build store that commits many times** is tested on a small store with a switch for small parts.
-- **A loss of power.** Every stop is `abort`. The flushes of `carry-packs` and of `packs/` in a copy have no test.
+- **A loss of power.** Every stop is `abort`. Tests ask that the flushes of `carry-packs` and of `packs/` in a copy
+  are made, in their order. No test shows what a drive holds after a loss of power.
 - **A pack file that goes DURING its copy** has no test of its own. The race test meets it by chance.
 - **"What packing replaced spans again gives back"** (section 12, OPEN for gate 9): not measured.
 - **The option of a server** (`magpie-server backup`, `upgrade`) and the two packages: not run with packs.

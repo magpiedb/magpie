@@ -2442,6 +2442,9 @@ pub mod testing {
         pub static OPEN_WAIT_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(super::OPEN_WAIT_MS) };
         /// When Some, the backups that this thread makes write the name of each of their steps here, in order.
         pub static BACKUP_STEPS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+        /// When Some, the backups that this thread makes write the name of each file and folder of the copy that they
+        /// flush here, in order (as `UPGRADE_FLUSHED`).
+        pub static BACKUP_FLUSHED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
         /// The next backup that this thread makes calls this once, after it read both `meta.json` of a whole commit
         /// and before it opens the first file that they name (backup.rs `snapshot`): for a test that changes the
         /// store in that moment (a purge that removes a pack file of the commit).
@@ -2492,7 +2495,8 @@ pub mod testing {
         pub static UPGRADE_FLUSHED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
         /// A rebuild of this thread changes spans on their way into the new generation, to show that its check
         /// finds it: 1: the first span (one more character in its output). 2: every copy of the span `s1` of the
-        /// trace `t0000` in the same way (two equal copies stay equal: a sum by XOR does not see it). 0: nothing.
+        /// trace `t0000` in the same way (two equal copies stay equal: a sum by XOR does not see it). 3: a carried
+        /// packed span (it names the row after its own). 4: the kept output of a carried span. 0: nothing.
         pub static UPGRADE_CHANGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         /// The walks of the upgrades of this thread give their rows in parts of at most this many (store/upgrade.rs
         /// `Source::walk`), so that a small store is built in many batches and many commits. 0: as the product.
@@ -5650,8 +5654,13 @@ impl CommitPoint {
     /// here (`<id>-<generation>-<16 hex digits>.pack`): it comes from a file of the store, and a copy joins it onto
     /// a folder. Empty in a build with no packs.
     pub fn packs(&self) -> Result<Vec<(u64, u32, String)>> {
-        // A payload that is not the payload of a store names no pack: the files are those of Tantivy, as before.
-        let Ok(named) = named_packs(&self.spans_meta, "the commit") else { return Ok(Vec::new()) };
+        let named = match named_packs(&self.spans_meta, "the commit") {
+            Ok(named) => named,
+            // A copy without its packs, and no word of it: never.
+            Err(e) if cfg!(feature = "test-next-format") => return Err(e),
+            // A build with no packs: the files are those of Tantivy, as before.
+            Err(_) => return Ok(Vec::new()),
+        };
         named.iter().try_for_each(|n| n.check())?;
         Ok(named.into_iter().map(|n| (n.id, n.generation, n.file)).collect())
     }

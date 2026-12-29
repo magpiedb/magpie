@@ -36,6 +36,7 @@ use super::{commit_seq, commit_seq_as, live_files, payload_packs, payload_seq_as
 use crate::packs::{self, Named};
 use crate::dir::IndexDir;
 use crate::export::{Entry, Export, Rows};
+use crate::one_span::OneSpan;
 use crate::ordered::{ordered, Out};
 use crate::packed::{Cache as PackedCache, Packed};
 use crate::query::{time_range, NumSet};
@@ -458,6 +459,15 @@ struct Source {
     previews: bool,
 }
 
+/// What the summary of a trace keeps of one of its two texts (`Source::summary_texts`).
+struct Kept {
+    /// The span that gave the text.
+    span_id: String,
+    text: Box<str>,
+    /// More than one live copy has that span id: the id does not say which copy gave the text.
+    copies: bool,
+}
+
 /// Which packs of a source an upgrade carries as files (docs/pack-design.md section 10), and "a live document
 /// names another one". A pack is carried when a live document names it and this build keeps its format.
 ///
@@ -542,10 +552,10 @@ impl Source {
         Ok(new)
     }
 
-    /// What the summary of a trace keeps of its input and of its output, and the span that gave each: (span id,
-    /// text). For the kept texts of a carried span (`part`). None: the source has no summary to trust for it (it
-    /// stopped between its two commits, or the trace has none).
-    fn summary_texts(&self, trace_id: &str) -> Result<Option<[Option<(String, Box<str>)>; 2]>> {
+    /// What the summary of a trace keeps of its input and of its output, and the span that gave each. For the kept
+    /// texts of a carried span (`part`). None: the source has no summary to trust for it (it stopped between its two
+    /// commits, or the trace has none).
+    fn summary_texts(&self, trace_id: &str) -> Result<Option<[Option<Kept>; 2]>> {
         if self.apart.is_some() {
             return Ok(None);
         }
@@ -554,7 +564,7 @@ impl Source {
         let Some(addr) = self.traces.search(&q, &DocSetCollector)?.into_iter().min() else { return Ok(None) };
         let d: TantivyDocument = self.traces.doc(addr)?;
         let mut root: Option<String> = None;
-        let mut out = [None, None];
+        let mut out: [Option<Kept>; 2] = [None, None];
         for (which, out) in out.iter_mut().enumerate() {
             let Some(text) = d.get_first(fs.tr_texts[which]).and_then(|v| v.as_str()) else { continue };
             let from = match d.get_first(fs.tr_from[which]).and_then(|v| v.as_str()) {
@@ -568,7 +578,8 @@ impl Source {
                     root.clone().unwrap_or_default()
                 }
             };
-            *out = Some((from, text.into()));
+            let copies = self.spans.search(&OneSpan::new([fs.trace_id, fs.span_id], trace_id, &from), &DocSetCollector)?.len() > 1;
+            *out = Some(Kept { span_id: from, text: text.into(), copies });
         }
         Ok(Some(out))
     }
@@ -733,7 +744,7 @@ impl Source {
         let (mut spans, mut scores) = (Vec::new(), Vec::new());
         // For the carried spans of this part: the kept texts of the summary of each trace, and the frames of the
         // previews that only a pack can give.
-        let mut summaries: std::collections::HashMap<String, Option<[Option<(String, Box<str>)>; 2]>> = std::collections::HashMap::new();
+        let mut summaries: std::collections::HashMap<String, Option<[Option<Kept>; 2]>> = std::collections::HashMap::new();
         let mut frames = packs::Frames::new(packs::CALL_FRAMES);
         for (entry, line) in rows {
             match entry {
@@ -750,17 +761,21 @@ impl Source {
                         if !summaries.contains_key(&span.trace_id) {
                             summaries.insert(span.trace_id.clone(), self.summary_texts(&span.trace_id)?);
                         }
-                        carried.kept = match &summaries[&span.trace_id] {
+                        // A preview of a span id with several live copies: the input can be of one copy and the output
+                        // of another, and copies with the same facts are chosen by the PAIR of their texts. So each
+                        // carried copy of that id needs its own two texts.
+                        let of = summaries[&span.trace_id].as_ref().filter(|of| !of.iter().flatten().any(|k| k.copies && k.span_id == span.span_id));
+                        carried.kept = match of {
                             // The summary of the source names the span of each preview and has its text. A span
                             // that gave none keeps none: the new summary takes the same span, by the same rule.
                             Some(of) => {
                                 let kept: [Box<str>; 2] = std::array::from_fn(|i| match &of[i] {
-                                    Some((id, text)) if carried.has[i] && *id == span.span_id => text.clone(),
+                                    Some(k) if carried.has[i] && k.span_id == span.span_id => k.text.clone(),
                                     _ => "".into(),
                                 });
                                 kept.iter().any(|t| !t.is_empty()).then_some(kept)
                             }
-                            // No summary to trust: the first characters of the row, from its pack.
+                            // No summary to trust, or several copies: the first characters of the row, from its pack.
                             None => {
                                 testing::UPGRADE_PACKS[4].fetch_add(1, Relaxed);
                                 Some(self.packs.texts(carried.pack, carried.row, Some(crate::trace::KEPT_PREVIEW_CHARS), &mut frames)?.map(String::into_boxed_str))
@@ -1194,7 +1209,8 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
         Err(e) => {
             let _ = fs::remove_file(root.join(door::RECORD_TMP_NAME));
             let cleaned = remove_build(&gen);
-            let e = if crate::space::disk_full(&e) { filled_meanwhile(root, source_bytes, tail.bytes, opts.min_free_bytes) } else { e };
+            // (The refusal of `carry_packs` says itself what lacks: nobody else filled the volume.)
+            let e = if crate::space::disk_full(&e) && !e.to_string().contains(NO_LINKS) { filled_meanwhile(root, source_bytes, tail.bytes, opts.min_free_bytes) } else { e };
             // The cause stays the error of the call: a clean-up that fails too is added to it, never in its place.
             return Err(match cleaned {
                 Ok(()) => e,
@@ -1235,6 +1251,9 @@ pub(super) fn finish_auto(root: &Path, live: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Words of the error of `carry_packs` when the volume has no room for copies of the packs.
+const NO_LINKS: &str = "the volume makes no hard link";
+
 /// The packs of the source in `gen/packs/`, before the build store opens there (docs/pack-design.md section 10): a
 /// HARD LINK of each carried file, or a copy where the volume makes no link. A pack file never changes, so the two
 /// folders can share its bytes: each has a name of its own, and removing one leaves the other (the undo, the
@@ -1258,7 +1277,7 @@ fn carry_packs(root: &Path, live: &Path, gen: &Path, source: &Source, source_byt
                         let mb = |b: u64| b.div_ceil(1 << 20);
                         return Err(Error::Io(std::io::Error::new(
                             std::io::ErrorKind::StorageFull,
-                            format!("DISK_FULL: the upgrade of {} must copy {} MB of pack files (the volume makes no hard link), and needs {} MB free with them: {} MB are free. Nothing was changed", root.display(), mb(left), mb(need.saturating_add(left)), mb(free)),
+                            format!("DISK_FULL: the upgrade of {} must copy {} MB of pack files ({NO_LINKS}), and needs {} MB free with them: {} MB are free. Nothing was changed", root.display(), mb(left), mb(need.saturating_add(left)), mb(free)),
                         )));
                     }
                 }
@@ -1329,6 +1348,14 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
                         }
                     }
                 }
+                // (And one that goes over with another kept output than the source has.)
+                if testing::UPGRADE_CHANGE.get() == 4 {
+                    if let Some(k) = spans.iter_mut().find_map(|s| s.1.as_mut()?.kept.as_mut().filter(|k| !k[1].is_empty())) {
+                        if change.swap(0, Relaxed) == 4 {
+                            k[1] = format!("!{}", k[1]).into();
+                        }
+                    }
+                }
                 store.prepare_carry(spans)
             }
             Part::Scores(scores) => store.prepare_replay_scores(scores),
@@ -1357,7 +1384,8 @@ fn verify(gen: &Path, source: &Source, sums: &Sums, opts: &Options, progress: &U
     let what = gen.display().to_string();
     // The packs: the new generation names exactly the carried ones, as the source names them (the generation, the
     // file, the length, the checksum, the emptied rows), and the id of the next pack is the source's.
-    // (A source with no live span carries none, and the id of the next pack still goes over: D-pack-int4-3.)
+    // (Also with no span: the build store commits its list at its open. A source that never had a pack: none, and 0.
+    // D-pack-int4-3)
     let (want, next): (&[Named], u64) = (&source.carried, source.next_pack);
     if new.packs.named() != want || new.next_pack != next || new.unpack {
         return Err(refuse(format!(
