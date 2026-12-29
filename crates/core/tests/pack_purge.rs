@@ -469,9 +469,11 @@ fn a_reader_over_a_purge() -> bool {
     assert_eq!(lines(open_export), whole, "an export that was open before the purge has every text of its snapshot");
     // The reader still shows its old commit, with the deleted spans: their texts are those of the old file, which it
     // holds open. Never an empty text.
+    let all: usize = before.spans.values().map(|c| c.len()).sum();
     for ((t, s), copies) in &before.spans {
         let got = reader.get_span(t, s).unwrap();
-        if testing::packs(&reader)[0].1 != 0 {
+        // (It can stand at the commit of the delete too: the old pack, and fewer spans.)
+        if testing::packs(&reader)[0].1 != 0 || reader.count(&Filter::default()).unwrap() != all as u64 {
             return false;
         }
         let got = got.unwrap();
