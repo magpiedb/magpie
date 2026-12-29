@@ -1,10 +1,10 @@
-STEP IN WORK
+STEP PARTLY 3cab1b85
 
 # The format step of the packs (gate 10, ANU-157)
 
 Branch `claude/pack-format-step`, from `claude/pack-fixes-whole` with `main` merged in. Work of 2026-12-29, on one Linux machine with 4 cores, as root. No timed run. Made-up text only.
 
-**The code is done. The whole suites are running; their counts come last.**
+**In short:** points 1, 2 and 3 are built and proved, and every whole suite of this machine ran. Of point 4 one thing is left: the shared helper module of the pack tests (W10). That is why the first line says PARTLY.
 
 ## The kind of the step: a relink
 
@@ -95,7 +95,42 @@ Two faults of my own that tests of this work found before the plant run: `upgrad
 
 ## Test counts
 
-The whole suites are running. This section is filled when they end.
+All on this machine (Linux, 4 cores, as root), release builds but where said. The code of the runs is the last code commit, `3cab1b85`, but for three test files that changed after their run began; each was run again (the last table).
+
+| suite | targets | passed | failed | ignored |
+|---|---|---|---|---|
+| `magpiedb`, plain (format 15) | 142 | 1396 | 2 | 64 |
+| `magpiedb`, `pieces-off-default` | 142 | 1396 | 2 | 64 |
+| `magpiedb`, `test-next-format` (format 16) | 142 | 1386 | 2 | 64 |
+| `magpiedb`, `test-next-format,pieces-off-default` | 142 | 1386 | 2 | 64 |
+| `magpiedb-tantivy`, as its own script runs it (a debug build) | 4 | 1430 | 0 | 10 |
+| `magpie-s3`, normal build | 3 | 110 | 0 | 0 |
+| `magpie-s3`, `magpiedb/test-next-format` | 3 | 110 | 0 | 0 |
+| `magpie-server`, normal build, whole | 60 | 540 | 1 | 3 |
+| `magpie-server --test upgrade`, test format | 1 | 20 | 0 | 0 |
+| `magpie-server --test s3 -- upgrade pack_`, MinIO, the released 0.4.0 as the old server, normal build | 1 | 16 | 0 | 0 |
+| the same with the test format | 1 | 16 | 0 | 0 |
+| Node package (`npm run build && npm test`) | - | 338 | 0 | 0 |
+| Python package (`maturin develop`, `unittest`) | - | 38 | 0 | 0 |
+
+**The failures, each for a reason of this machine:**
+
+- **The 2 of each `magpiedb` run** are `a_cleanup_that_fails_does_not_hide_the_cause` and `check_only_reads_and_every_command_removes_a_leftover` (`tests/upgrade.rs`): they make a folder read-only, and root can write it. The same binary passes both under `setpriv --reuid=65534` (run here).
+- **The 1 of `magpie-server`** is `the_flags_of_the_login_are_checked` (`tests/oauth.rs`): it gives the server a read-only folder and expects a refusal. As root the server started and ran; I stopped that one child process after 27 minutes. The branch does not change `oauth.rs` or its test.
+- **`magpiedb-tantivy` in a release build** fails two `should_panic` tests of Tantivy that need debug checks. The branch does not change `crates/tantivy`.
+
+**What ran again after its run:**
+
+| test | why | again |
+|---|---|---|
+| `a_rebuild_gives_the_same_store` (`tests/upgrade.rs`) | it named 14 as the format of the format-15 fixture | passes in the plain and the test-format build; the counts above have it as passed |
+| `disk_bytes_is_the_sum_of_the_files_with_the_named_packs` (`tests/pack_copies.rs`) | it measured the folder while the new rewrite after a swap ran; it waits now | 14 of 14 pass |
+| `word::tests::thousands_of_words` | a ratio of two times, failed once in the fourth mode while two suites ran at once; not my code | 3 of 3 pass alone |
+| the two tests of `tests/pack_off.rs` | two races of the test itself (the name of a new thread; the count of a job) | 60 runs in a row pass under load |
+
+**Checks:** `.github/release-check.sh --manifests` and `--self-test`: pass. `.github/package-check.sh`: pass. `docs/agents/check-split.py`: OK (after `git fetch --unshallow`; three instruction files were at their size limit and had to stay short). `docs/agents/check-walls.py`: 127 pages, no wall. Every `uses:` of the workflows is pinned. `cargo check --workspace --all-targets`: no error.
+
+**Not run:** `bench/magpie/run.sh` (no data set on this machine), macOS, Windows, `mint validate` and `vale` of the docs site, any timed run.
 
 ## Not done, and why
 
