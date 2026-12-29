@@ -13616,11 +13616,15 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 
 **Tests.** The server test checks three servers: one that runs all the time, one that starts after the cleanup, and one that answers from a full copy. Seven unit tests in `crates/s3/src/reader.rs`. Eight planted bugs, each found.
 
+**The review** (another model) found no must-fix point. It planted eight more bugs: one passed every test (a cache that kept only the files of the spans index). The start test now reads a file of the traces index too, and fails with that bug.
+
 **Limits.**
 
 - A stopped server keeps its blocks until its next start. One that cannot reach the bucket keeps them until it can.
 - A long query keeps the blocks of its files until it ends.
 - The files are removed, not overwritten.
+- A block file that the system refuses to remove stays, and the status does not say so (ANU-81).
+- The cache removes the files while it holds its lock. With `--cache-block-kb 8` and a full cache, reads wait for it. Not measured here (ANU-81).
 - Two servers with one cache dir are not refused. One can delete blocks of the other, which then fetches them again (read, not run).
 - Not run on Amazon S3.
 
