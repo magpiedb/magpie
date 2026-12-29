@@ -56,6 +56,7 @@ mod known;
 pub(crate) mod pack_again;
 pub(crate) mod pack_job;
 pub(crate) mod publish;
+pub use publish::PackStatus;
 pub(crate) mod upgrade;
 pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
 
@@ -7429,13 +7430,21 @@ impl Store {
         }
     }
 
-    /// Can the store take writes? It reads memory and the free space of the volume (one `statvfs`, at most every
-    /// 50 ms): cheap enough for a health check. `Health::Failed` stays until the store is closed and opened again.
-    pub(crate) fn pack_status(&self) -> Result<publish::PackStatus> {
-        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
-        f.pack.status()
+    /// The packs of the store (`Options::pack_after`; docs/pack-design.md section 11): how many the last commit
+    /// names, their bytes and rows, and what the pack jobs of this process did. A store that never made a pack: all
+    /// 0. A read-only store has no jobs: it gives the packs and their bytes, and 0 for the rest.
+    pub fn pack_status(&self) -> Result<PackStatus> {
+        match &self.front {
+            Some(f) => f.pack.status(),
+            None => {
+                let named = self.spans().1.named();
+                Ok(PackStatus { packs: named.len() as u64, bytes: named.iter().map(|n| n.len).sum(), ..Default::default() })
+            }
+        }
     }
 
+    /// Can the store take writes? It reads memory and the free space of the volume (one `statvfs`, at most every
+    /// 50 ms): cheap enough for a health check. `Health::Failed` stays until the store is closed and opened again.
     pub fn health(&self) -> Health {
         let Some(f) = &self.front else { return Health::ReadOnly };
         if let Some(why) = f.shared.failed.lock().unwrap().clone() {

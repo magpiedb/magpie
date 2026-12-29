@@ -65,8 +65,11 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// The status of the packs of a store (docs/pack-design.md section 11). The counts of jobs are of this process.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The status of the packs of a store (`Store::pack_status`; docs/pack-design.md section 11). The counts of jobs
+/// are of this process.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct PackStatus {
     /// Packs that the last commit names, and the bytes of their files.
     pub packs: u64,

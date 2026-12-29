@@ -130,7 +130,7 @@ pub struct PurgeReport {
     /// The old copy holds the store as it was before the upgrade, with the text that was deleted since. A purge
     /// promises that the text is gone, so it is a finalize of the upgrade too, and `upgrade::undo` refuses after it.
     pub old_copy_bytes_removed: u64,
-    /// The tight pack (docs/pack-design.md section 9; only in the test format): packs that were made again from
+    /// The tight pack (docs/pack-design.md section 9): packs that were made again from
     /// their live rows, packs with no live row that were removed, rows that the new files hold empty, and the
     /// bytes of the files of those packs before and after.
     pub packs_made_again: u64,

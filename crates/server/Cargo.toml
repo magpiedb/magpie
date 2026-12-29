@@ -11,6 +11,9 @@ exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md"]  # instruction files for
 [features]
 # Bugs that the S3 tests must catch (tests/s3-planted.sh). Never in a build that serves data.
 planted-bugs = ["magpie-s3/planted-bugs"]
+# The pack thread for the tests of tests/s3/packs.rs: the variable MAGPIE_TEST_PACK_EVERY (src/main.rs `pack_tests`).
+# Never in a release: .github/release-check.sh looks.
+test-pack-thread = []
 
 [dependencies]
 magpiedb = { path = "../core" }

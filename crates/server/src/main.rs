@@ -66,6 +66,11 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  stored (README: Masking). One policy for all tenants. `mask-test` tries one
   [--pieces on|off]              keep a repeated piece of a long text once (a pointer), in every store. Default:
                                  on. off: new texts are stored whole. A store opens with either value
+  [--pack-after 7d]              the tight pack: the texts of a trace go into a pack file when each of its spans
+                                 started longer ago than this (s, m, h or d), in every store. Much less disk for
+                                 old runs; every query answers as before, a text search in old runs is slower.
+                                 Default: off, no pack is made. Off again: the packs that a store has stay
+                                 readable. GET /v1/storage shows the packs (README: The tight pack)
   [--store-block-kb 1024]        the stored spans are packed in blocks of about this size (4 to 16384), in every
                                  store. Smaller, such as 256: spans and previews are read faster, more disk. For
                                  new files only; a store opens with any value
@@ -269,6 +274,8 @@ struct Args {
     mask: Option<PathBuf>,
     /// `Options::pieces`, for every store.
     pieces: bool,
+    /// `--pack-after`: `Options::pack_after`, for every store. None: no pack is made.
+    pack_after: Option<Duration>,
     /// `--store-block-kb`: `Options::docstore_block_bytes`, for every store. None: the default of the engine.
     store_block: Option<usize>,
     /// `--upgrade auto`: a store of an older format is upgraded in place by the server (`Options::upgrade`).
@@ -755,6 +762,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         no_builtin_prices: false,
         mask: None,
         pieces: Options::default().pieces,
+        pack_after: None,
         store_block: None,
         upgrade: magpiedb::Upgrade::Never,
         min_free: None,
@@ -820,6 +828,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--mask" => a.mask = Some(PathBuf::from(&value)),
             "--pieces" => a.pieces = magpie_server::pieces(&value).map_err(|e| bad(&e))?,
+            "--pack-after" => a.pack_after = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
             "--store-block-kb" => a.store_block = Some(store_block(&value).map_err(|e| bad(&e))?),
             "--upgrade" => {
                 a.upgrade = match value.as_str() {
@@ -1102,13 +1111,21 @@ fn upgrade_tests() {
     }
 }
 
-/// For the tests of `tests/s3/packs.rs`: MAGPIE_TEST_PACK_EVERY=<ms> makes the server pack every span that it has, and look
-/// for more so often. Only a build with the test format has packs: in every other one the variable does nothing.
+/// For the tests of `tests/s3/packs.rs`, in a build with the test feature `test-pack-thread` only:
+/// MAGPIE_TEST_PACK_EVERY=<ms> makes the server pack every span that it has, and look for more so often (the pack
+/// thread of the product waits an hour after the last write of a trace). A release has no such feature, and reads
+/// no such variable.
+#[cfg(feature = "test-pack-thread")]
 fn pack_tests(opts: Options) -> Options {
     match std::env::var("MAGPIE_TEST_PACK_EVERY").ok().and_then(|v| v.parse().ok()) {
-        Some(ms) if magpiedb::testing::NEXT_FORMAT => opts.packs_for_a_test(Duration::ZERO, Duration::from_millis(ms)),
-        _ => opts,
+        Some(ms) => magpiedb::testing::packs_for_a_test(opts, Duration::ZERO, Duration::from_millis(ms)),
+        None => opts,
     }
+}
+
+#[cfg(not(feature = "test-pack-thread"))]
+fn pack_tests(opts: Options) -> Options {
+    opts
 }
 
 /// How the one store of the server is in a bucket.
@@ -1655,7 +1672,7 @@ async fn main() -> ExitCode {
         }
     }
     let (srv, store, tenants) = if a.tenants {
-        let opts = with_store_block(Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..magpie_server::store_options() }, a.store_block);
+        let opts = with_store_block(Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, pack_after: a.pack_after, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..magpie_server::store_options() }, a.store_block);
         match Tenants::new(&a.dir, opts, a.max_open).map(|t| match settings {
             Some(s) => t.with_settings(s),
             None => t,
@@ -1690,7 +1707,7 @@ async fn main() -> ExitCode {
     } else if a.s3.is_none() {
         // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
         // disk with no room (`local.rs`). With no retention yet: see below.
-        let opts = with_store_block(Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() }, a.store_block);
+        let opts = with_store_block(Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, pack_after: a.pack_after, min_free_bytes: a.min_free, ..magpie_server::store_options() }, a.store_block);
         if let Some(why) = lacks_writes(&a.dir) {
             eprintln!("magpie-server: {why}");
             return ExitCode::FAILURE;
@@ -1708,7 +1725,7 @@ async fn main() -> ExitCode {
             }
         }
     } else {
-        let opts = with_store_block(Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() }, a.store_block);
+        let opts = with_store_block(Options { durability: a.durability, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, pack_after: a.pack_after, min_free_bytes: a.min_free, ..magpie_server::store_options() }, a.store_block);
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
         let writer = magpie_s3::WriterOptions { upgrade: a.upgrade, min_free_bytes: a.min_free, ..a.writer.clone() };
         let copy = a.copy_dir.clone().map(|dir| (dir, magpie_s3::CopyOptions { min_free_bytes: a.min_free, ..Default::default() }));
