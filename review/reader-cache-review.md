@@ -2,32 +2,123 @@ REVIEW IN WORK
 
 # Review of the reader cache repair (`claude/fix-reader-cache`, `7ff22905`)
 
-Notes as the review goes. The verdict and the final order come at the end.
+No product code is changed on this branch: only tests and this report. The tests: `review/reader-cache-tests.patch`.
 
-## Part 1: reading the code (no test run yet)
+## The three promises
 
-Read: the whole diff, `crates/s3/src/reader.rs` whole, `copy.rs` (`saw`, `store`, `leave`, the switch), the reader in `crates/server/src/main.rs` and `lib.rs`.
+| promise | result | proof |
+|---|---|---|
+| 1. No block of an unnamed key after the move, and the count is right | holds in every run | 60 s stress twice, 50 kills, 30 runs of the server test |
+| 2. No wrong byte, no new error | holds in every run | 21.2 million answers checked, 0 wrong, 0 errors with the repair |
+| 3. Hits and a restart still work | holds | the builder's unit tests; the kill test restarts 50 times |
 
-### What holds, by reading
+Limits: a local MinIO from `go install`, one Linux machine with 4 cores, a small store (a cache of 0.1 to 30 MB), made-up texts. A full copy was tried for 30 s only.
 
-- **A block written after `keep`.** `Cache::put` is only called from `S3File::read_bytes`, so the file is open and counted. Its last close removes the blocks if `named` does not have the file (`reader.rs:160`).
-- **A file opened after the move, from the manifest before** (`Reader::at`, `f[1]`). It is counted at `get_file_handle`, and its blocks go at its close.
-- **The count of open files.** `S3File` is not `Clone`; Tantivy shares it as `Arc<dyn FileHandle>`, so one `Drop` per open. Both sides hold the cache lock. Nothing can panic between the count and `Arc::new`.
-- **The lock order.** The cache lock is taken last and for no request to the bucket. `show` drops the lock of the folders before it takes the cache.
-- **The window in `show`** between the new folders and `keep`: a close in it still sees the old `named`, keeps the blocks, and `keep` removes them a moment later.
+## Findings
 
-### Suspects to try for real
+No finding is a MUST FIX. Lines are of `crates/s3/src/reader.rs` at `7ff22905`.
 
-1. `Cache::remove` ignores the error of `remove_file`, takes the block out of the list and the bytes out of the count (`reader.rs:137`). A file that cannot be removed stays on disk, and no status and no log says so.
-2. `keep` and `close` call `remove_file` under the cache lock, which every read of every query takes (`touch`, `put`). To count in part 4.
-3. `close` makes one name and one lookup per block of the whole file, cached or not (`reader.rs:168`). A 10 GiB file with 8 KiB blocks is 1.3 million of them under the lock.
-4. `Reader::store` calls `show` without the lock `refreshing` (`reader.rs:387`). Two `show` at once can leave `named` at the older manifest. The server calls `store` once, before the refresh loop starts, so no normal path takes it.
-5. With a full copy: `keep(.., true)` returns early when the manifest number is the same and no stray block was written. Open files of a store whose `store.refresh()` failed before the copy took over keep their blocks while the copy answers.
-6. With a full copy that is about to answer (`saw` is true, `store()` is None), a refresh by the timer returns before `show` and before `keep`. Old blocks stay for up to the copy's patience (a quarter of the grace time, at most 5 min).
-7. Two readers in one cache dir: each has its own list. One can write a block again that the other let go of; that one never learns of it.
-8. A `.tmp` file whose write failed (a full disk) is in no list and stays until the next start.
+### 1. SHOULD: a block file that is not removed stays, and nothing says so
 
-## Part 2: tries with a real MinIO
+- **Where:** `Cache::remove`, line 140. The error of `remove_file` is dropped; the block leaves the list and the count.
+- **How to see it:** `a_block_that_cannot_be_removed` (`chattr +i` on a block with a planted word). The file is there after a start, a refresh and a second start. `/v1/storage` counts 65 blocks; the folder has 66.
+- **Why not MUST:** it needs a file that the system refuses to delete. No normal path does that.
+- **Proposal:** count the failures and keep the bytes in the count. Show `removeFailed` and the last error in `cache` of the status, and one line through `Trouble`.
+
+### 2. SHOULD: the docs promise the removal with no limit
+
+- **Where:** `docs-site/operations/deletes.mdx` line 90, and the cache row of `docs-site/reference/server-s3.mdx`.
+- **What is missing:** when a block does NOT go. A user who deletes for privacy reads this line as "gone".
+- **Proposal:** a short list under the line: a query that still runs; a server that is stopped or cannot reach the bucket; the bytes are unlinked, not overwritten; with `--copy-dir`, up to 5 min later (finding 7).
+
+### 3. SHOULD: `keep` removes the files under the lock that every read takes
+
+- **Where:** `Cache::keep`, lines 153 to 155, called with the lock held (lines 371 and 426).
+- **How to see it:** `review_how_long_keep_holds_the_lock`. With 100,000 blocks in the list, a read waited 435 ms (half to let go) and 839 ms (all).
+- **Who meets it:** small blocks. `--cache-block-kb 8` with the default 1 GiB is up to 131,072 blocks. With 1 GiB of 1 MiB blocks the wait was 25 to 62 ms.
+- **Proposal:** take the names out of the list under the lock, and remove the files after it is released.
+
+### 4. SHOULD: no test sees a cache that lets go of blocks it should keep
+
+- **How to see it:** planted bug B below. `named` held only the files of the spans index, so every block of the traces index went at each move and each close. Every unit test and the server test pass.
+- **Proposal:** a unit test that moves to a manifest that names the same files, reads a file of `traces/` again, and expects no GET.
+
+### 5. LATER: the last close of a large file walks every block number
+
+- **Where:** `Cache::close`, line 168: one name and one lookup for each block of the file, cached or not.
+- **How to see it:** the same test. A 10 GiB file with 8 KiB blocks: 109 ms under the lock. 100 GiB: 1.2 s. With 256 KiB blocks: 3.5 ms.
+- **Proposal:** keep the cached block numbers of each file, and walk those.
+
+### 6. LATER: with a full copy, open files of the idle store can keep their blocks
+
+- **Where:** `Cache::keep`, line 148. With the same manifest number and no stray block it returns before it looks at open files.
+- **When:** the store of the bucket showed the manifest, its `store.refresh()` failed, and then the copy took over. By reading only: not run.
+- **Proposal:** remember whether the last `keep` of this manifest took open files too.
+
+### 7. LATER: with a copy that is about to answer, nothing goes for up to 5 min
+
+- **Where:** `Reader::move_on`, lines 422 to 428. `saw` is true and `store()` is None: the refresh returns before `show` and before `keep`.
+- **How long:** the copy's patience, a quarter of the grace time, at most 5 min (`copy.rs:268`). By reading only: not run.
+- **Proposal:** say it in the docs (finding 2), or call `keep(&newest, false)` there: open files are safe by their count.
+
+### 8. LATER: two readers in one cache dir are still not refused
+
+- **Is it worse than before?** Not in the run: 30 s with readers 0 and 1 in one folder gave 0 wrong answers and 0 errors, with the repair and on main.
+- **By reading:** one reader removes a block, the other fetches it again. Never a wrong byte: a block is written whole and renamed.
+- **What stays open:** a block that one reader wrote after the other let it go is in the folder until that reader's next start. The run left 0 such blocks.
+- **Proposal:** a lock file in the cache dir at `Reader::open`.
+
+### 9. LATER: `Reader::store` calls `show` without the lock of the refresh
+
+- **Where:** line 387. Two `show` at once can leave `named` of the cache at the older manifest.
+- **How to see it:** `review_two_shows_at_once` did not hit it in 300 rounds. The server calls `store` once, before its refresh loop.
+- **Proposal:** take `refreshing` there.
+
+### 10. LATER: small things
+
+- **`docs/S3.md` line 121** still says that every fetched block is in the cache after a refresh.
+- **The status** has no count of the blocks that were let go. An operator cannot see that the repair ran.
+- **An export** that began on the bucket before a copy took over can end early (the builder's report says so). It did not before the repair.
+- **A `.tmp` file** of a write that failed stays until the next start, as before.
+
+## My planted bugs, each alone
+
+| bug | unit tests of the builder that fail | the builder's server test | my stress, 20 s |
+|---|---|---|---|
+| A. the last close leaves block 0 | 3 | passes | passes |
+| B. `named` holds only the spans index | **0** | passes | passes |
+| C. `keep` returns early also with a stray block | 1 | passes | passes |
+| D. the last close lets go only after a stray block | 2 | passes | passes |
+| E. `show` keeps the files of the manifest before | 3 | passes | passes |
+| F. the last close leaves the last part block | 3 | passes | passes |
+| G. the last close lets go of named files too | 3 | passes | passes |
+| H. a close of a named file is not counted | 1 | fails | fails |
+
+- **Caught by no test of the builder: B** (finding 4). My kill and stuck tests stop on it, but only in a check of their own setup.
+- The unit tests carry the proof. The server test caught 1 of my 8.
+- My stress run is weak for a bug of the close: the next manifest sweeps what a close left. It passed A, D, E and F.
+
+## Test counts
+
+| what | result |
+|---|---|
+| the builder's server test, 30 runs | 30 pass |
+| `cargo test --release -p magpie-s3` | 96 passed, 0 failed, 2 ignored (my two counts); my 4 MinIO tests pass |
+| `cargo test --release -p magpie-server` | SERVER-COUNTS |
+| `cargo check --workspace --all-targets` | CHECK-RESULT |
+
+`the_flags_of_the_login_are_checked` was skipped: it hangs as root, as the builder said. I did not run it.
+
+## What I did not check
+
+- Amazon S3, macOS, the MinIO of CI, the older servers, the 9 upgrade tests, `s3-planted.sh`.
+- Findings 6 and 7: by reading only.
+- A full disk, and a short block file after a crash of the machine (no flush before the rename; so before the repair too).
+- A large store. The files here have a few blocks each.
+- The default cache (4,096 blocks of 256 KiB): its wait under `keep` was not counted.
+- The lock times are one run on one machine, with other tests idle.
+
+## The tries with a real MinIO
 
 MinIO is `go install github.com/minio/minio@latest`, not the one of CI. One machine (4 cores, Linux), made-up texts. The tests: `crates/s3/tests/reader_cache_review.rs`.
 
