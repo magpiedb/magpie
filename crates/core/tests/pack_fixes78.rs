@@ -309,15 +309,18 @@ fn the_error_of_a_call_is_the_one_of_the_first_damaged_pack() {
 }
 
 /// Planted bug 10 of the review of gate 7: a page of more than 8,192 rows (`PACK_TOP_MOST`) of a list that has
-/// more rows than that. Every row of the page comes from a frame, in the order of time, and the next page goes on.
+/// more rows than that, in more packs than one group. Every row of the page comes from a frame, in the order of
+/// time, and the next page goes on.
 #[test]
 fn a_page_of_more_than_8192_rows_has_every_row() {
     let _one = alone();
     let dir = Dir::new("fix78-large-page");
     let st = Store::open(dir.0.join("s"), quiet()).unwrap();
-    long_packs(&st, 3, 35, 100, 2);
-    let all: Vec<String> = (0..3).flat_map(|k| (0..35).flat_map(move |r| (0..100).map(move |i| format!("p{k:02}r{r:03}/s{i:03}")))).collect();
-    assert!(all.len() > testing::PACK_TOP_MOST + 1000);
+    // Six packs of 2,100 rows in the order of time. The first group of a list is four packs: 8,400 rows, more than
+    // 8,192. A list that kept only the best 8,192 would not ask the fifth pack, and a page of 9,000 needs it.
+    long_packs(&st, 6, 21, 100, 2);
+    let all: Vec<String> = (0..6).flat_map(|k| (0..21).flat_map(move |r| (0..100).map(move |i| format!("p{k:02}r{r:03}/s{i:03}")))).collect();
+    assert!(4 * 2100 > testing::PACK_TOP_MOST && testing::PACK_FIRST_GROUP == 4 && all.len() > 9000 + 2100);
     for (sort, limit) in [(Sort::Newest, 9000), (Sort::Oldest, 9000), (Sort::Newest, testing::PACK_TOP_MOST + 1), (Sort::Newest, testing::PACK_TOP_MOST)] {
         let (mut got, mut cursor, mut pages) = (Vec::new(), None, 0);
         loop {
