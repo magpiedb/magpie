@@ -280,7 +280,8 @@ pub(crate) fn round(ctx: &Ctx, which: Which, shape: Shape) -> Result<AgainReport
     let sent: Vec<(Named, Option<Named>)> = changes.iter().map(|c| (c.old.clone(), c.new.clone())).collect();
     // With no answer of the writer, nobody knows if the commit names the files: they stay, and the next open of a
     // writer removes those that no commit names (`clean_packs`).
-    let (applied, not_removed) = match ctx.ask_writer(|ack| Msg::PackAgain { changes, ack })? {
+    let answer = ctx.ask_writer(|ack| Msg::PackAgain { changes, ack }).inspect_err(|_| ctx.unsure.store(true, Relaxed))?;
+    let (applied, not_removed) = match answer {
         Changed::Done(applied, not_removed) => (applied, not_removed),
         Changed::Refused(why) => {
             let all: Vec<Change> = sent.into_iter().map(|(old, new)| Change { old, new }).collect();
@@ -511,11 +512,16 @@ impl Store {
     /// (`clean_packs`): the old file of an earlier purge or round that could not be removed, the new file of a round
     /// that failed. A name that cannot be removed is the error of the purge (the review of gate 8, finding 2): it
     /// may hold deleted text.
+    ///
+    /// NO SWEEP after a commit of packs that ended in an error (`Ctx::unsure`, D-pack-int5-1): its `meta.json` can be
+    /// on the disk with the new list, and the snapshot has the old one (F230). A sweep by the snapshot would remove a
+    /// pack that the store names. The writer has failed then, the purge is an error, and the next open sweeps by what
+    /// the disk says.
     pub(super) fn purge_packs(&self, report: &mut PurgeReport, turn: bool) -> Result<()> {
         let Some(front) = &self.front else { return Ok(()) };
         step(33);
         let done = round(&front.pack, Which::EveryDead, shape());
-        let swept = match turn && self.fields.pk.is_some() {
+        let swept = match turn && self.fields.pk.is_some() && !front.pack.unsure.load(Relaxed) {
             true => {
                 let named = front.pack.snap.lock().unwrap().2.named();
                 super::publish::clean_packs(&front.pack.dir, &named).map(drop)

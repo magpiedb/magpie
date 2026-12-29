@@ -499,6 +499,115 @@ fn a_reader_whose_pack_is_gone_takes_the_newest_manifest() {
     r.same(&shown, "after the retry");
 }
 
+/// The fifth integration: the old state of a folder has a list of packs that cannot be read (`CommitPoint::files` is an
+/// error since the repairs of gate 9a). Nobody knows which files it uses, so none of them goes before the switch: with no
+/// room for the new state the call is an error, and the folder is as it was.
+#[test]
+fn a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch() {
+    if no_packs("a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch") {
+        return;
+    }
+    let mut r = Rig::new(quick());
+    r.pack(&["a", "b", "c"], 6);
+    let old = r.uploaded();
+    let to = r.dir.join("copy");
+    restore(&r.bucket, &to, &old).unwrap();
+    // The number and the place in the log stay readable: the door lets such a folder in.
+    let meta = to.join("meta.json");
+    let text = std::fs::read_to_string(&meta).unwrap();
+    assert!(text.contains(".pack"));
+    std::fs::write(&meta, text.replace(".pack", ".pakk")).unwrap();
+    r.delete("b");
+    r.pack(&["d"], 6);
+    r.purge();
+    let new = r.uploaded();
+    let gone: Vec<&String> = old.files.keys().filter(|n| !new.files.contains_key(*n)).collect();
+    assert!(gone.iter().any(|n| packs::is_name(n)) && gone.iter().any(|n| !packs::is_name(n)), "{gone:?}");
+    // What an earlier call left half written still goes at once.
+    std::fs::write(to.join("packs/x.restoring"), "half").unwrap();
+    let no_room = SyncOptions { min_free_bytes: Some(1 << 60), ..Default::default() };
+    let e = sync(&r.bucket, &to, &new, &no_room).unwrap_err();
+    assert!(matches!(e.downcast_ref::<SyncError>(), Some(SyncError::NoRoom { .. })), "{e}");
+    let lost: Vec<&&String> = gone.iter().filter(|n| !to.join(n).exists()).collect();
+    assert!(lost.is_empty(), "files of the old state went before the switch: {lost:?}");
+    assert!(!to.join("packs/x.restoring").exists());
+    // With room: the new state, and the old files are gone.
+    sync(&r.bucket, &to, &new, &SyncOptions::default()).unwrap();
+    assert!(gone.iter().all(|n| !to.join(n).exists()));
+    assert_eq!(in_folder(&to), pack_names(&new));
+    r.same(&Store::open(&to, Options { read_only: true, ..Default::default() }).unwrap(), "after the switch");
+}
+
+/// F229 of main and the packs (gate 9b): a purge makes packs again. After it a reader that runs, and one that starts
+/// again on the cache of an earlier one, hold no block of an object that the newest manifest does not name, and no
+/// planted word. An open snapshot of before (an export) keeps the blocks of its files until it ends.
+#[test]
+fn a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again() {
+    if no_packs("a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again") {
+        return;
+    }
+    let shared = PLANTED[1];
+    for block_bytes in [1u64 << 10, 256 << 10] {
+        let mut r = Rig::new(quick());
+        r.write(run("gone", 6, Some(shared)));
+        r.write(run("a", 6, None));
+        r.pack_written(&["gone", "a"]); // made again
+        r.pack(&["b"], 6); // stays as it is
+        r.pack(&["alone"], 6); // leaves as a whole
+        let old = r.uploaded();
+        let opts = || ReaderOptions { block_bytes, ..Default::default() };
+        let caches = ["runs", "stopped"].map(|n| r.dir.join(n));
+        let blocks = |cache: &Path| -> BTreeSet<String> {
+            let names = std::fs::read_dir(cache).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
+            names.filter(|n| n != crate::reader::CACHE_NOTE).map(|n| n.rsplit_once('@').unwrap().0.to_string()).collect()
+        };
+        let of = |m: &Manifest, only_packs: bool| -> BTreeSet<String> { m.files.iter().filter(|(n, _)| !only_packs || packs::is_name(n)).map(|(_, at)| at.key.trim_start_matches("seg/").replace('/', "_")).collect() };
+        let open = |cache: &Path| {
+            let reader = Reader::open(&r.bucket, cache, opts()).unwrap();
+            let shown = reader.store().unwrap();
+            for t in ["gone", "a", "b", "alone"] {
+                assert_eq!(shown.get_trace(t).unwrap().len(), 6);
+            }
+            assert_eq!(shown.count(&serde_json::from_value(serde_json::json!({"text": {"words": shared}})).unwrap()).unwrap(), 6);
+            (reader, shown)
+        };
+        let (reader, shown) = open(&caches[0]);
+        drop(open(&caches[1])); // its blocks stay for its next start
+        for c in &caches {
+            assert!(of(&old, true).is_subset(&blocks(c)), "the cache holds no block of a pack before the purge: the test would say nothing");
+        }
+        // An export that a client still reads.
+        let mut export = shown.export(&Default::default()).unwrap();
+        let first = export.next().unwrap().unwrap();
+
+        r.delete("gone");
+        r.delete("alone");
+        r.purge();
+        let new = r.uploaded();
+        let (was, is) = (of(&old, true), of(&new, true));
+        assert_eq!((was.difference(&is).count(), is.difference(&was).count(), was.intersection(&is).count()), (2, 1, 1), "the purge: {was:?}, {is:?}");
+        assert!(reader.refresh(&shown).unwrap());
+        r.same(&shown, "the reader after the purge");
+        let rest: String = export.map(|part| part.unwrap()).collect();
+        assert!((first + &rest).contains(shared), "the export reads its own snapshot");
+        r.same(&shown, "the reader after the export");
+        let (again, shown_again) = {
+            let reader = Reader::open(&r.bucket, &caches[1], opts()).unwrap();
+            let left: Vec<String> = blocks(&caches[1]).difference(&of(&new, false)).cloned().collect();
+            assert!(left.is_empty(), "blocks of {block_bytes}: a reader that starts again kept {left:?}");
+            let shown = reader.store().unwrap();
+            (reader, shown)
+        };
+        r.same(&shown_again, "the reader that started again");
+        for (c, what) in caches.iter().zip(["a reader that runs", "a reader that started again"]) {
+            let left: Vec<String> = blocks(c).difference(&of(&new, false)).cloned().collect();
+            assert!(left.is_empty(), "blocks of {block_bytes}, {what}: the newest manifest does not name {left:?}");
+            assert!(of(&new, true).is_subset(&blocks(c)), "{what}: no block of a pack that the manifest names");
+        }
+        assert_eq!((reader.not_found(), again.not_found()), (0, 0));
+    }
+}
+
 /// Part 5: packs are made again while the uploader has the file of the generation before in work. No manifest ever names an
 /// object that was not whole in the bucket before it.
 #[test]

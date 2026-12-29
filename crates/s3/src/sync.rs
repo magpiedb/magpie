@@ -683,12 +683,17 @@ fn switch(bucket: &Bucket, dir: &Path, m: &Manifest, note: Note, opts: &SyncOpti
     let read = |name: &str| std::fs::read(live.join(name));
     let (spans_meta, traces_meta) = (read("meta.json")?, read("traces/meta.json").unwrap_or_default());
     let same = spans_meta == m.spans_meta.as_bytes() && traces_meta == m.traces_meta.as_bytes();
-    // The names that the old state uses. (A traces index with no `meta.json` uses none: the store does not open.)
-    let old: HashSet<String> = names(&CommitPoint { wal_seq: 0, spans_meta, traces_meta }).map(|n| n.into_iter().collect()).unwrap_or_default();
+    // The names that the old state uses. (A traces index with no `meta.json` uses none: the store does not open.) None: they cannot be read (a payload whose list of packs is damaged, which the
+    // door does not read). Then every whole file here may be one of them, and none goes before the switch (D-pack-int5-2).
+    let old: Option<HashSet<String>> = match traces_meta.is_empty() {
+        true => Some(HashSet::new()),
+        false => names(&CommitPoint { wal_seq: 0, spans_meta, traces_meta }).map(|n| n.into_iter().collect()).ok(),
+    };
+    let of_old = |name: &str| old.as_ref().map_or(!half_written(name.rsplit('/').next().unwrap_or(name)), |old| old.contains(name));
     let dels = if note.url == bucket.url { note.dels.clone() } else { BTreeMap::new() };
     let folder = Folder { live, m, dels, read_all: opts.check_bytes };
     // What an earlier call left: files half written, and files that neither state names.
-    let mut deleted = folder.sweep(|n| old.contains(n) || m.files.contains_key(n))?;
+    let mut deleted = folder.sweep(|n| of_old(n) || m.files.contains_key(n))?;
     let (todo, done) = folder.plan();
     told(opts, m, &done);
     let new_note = Note::at(&bucket.url, m);
@@ -701,7 +706,7 @@ fn switch(bucket: &Bucket, dir: &Path, m: &Manifest, note: Note, opts: &SyncOpti
     }
     room(dir, done.fetched_bytes, opts.min_free_bytes)?;
     folder.make_folders()?;
-    let waits = |name: &str| old.contains(name) && folder.live.join(name).exists();
+    let waits = |name: &str| of_old(name) && folder.live.join(name).exists();
     let waiting: Vec<&String> = todo.iter().map(|t| t.0).filter(|n| waits(n)).collect();
     let place = |name: &str| if waiting.iter().any(|w| *w == name) { format!("{name}{WAITS}") } else { name.to_string() };
     download(bucket, dir, &folder.live, &todo, opts, place)?;

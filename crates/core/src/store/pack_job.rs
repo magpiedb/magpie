@@ -108,6 +108,10 @@ pub(crate) struct Ctx {
     /// The bytes that the last job had on the disk when it stopped because the volume got full. The next one starts
     /// when there is room for as many.
     wanted: AtomicU64,
+    /// A commit of packs (a publish, or packs made again) ended in an error: nobody knows which list of packs the
+    /// `meta.json` on the disk has (F230), so no file of `packs/` is removed by the list of the snapshot any more
+    /// (`purge_packs`, D-pack-int5-1). The writer has failed, or it is gone.
+    pub(super) unsure: AtomicBool,
     /// The writer keeps the times of the last writes (`Packer::recent`).
     times: bool,
     /// One job at a time.
@@ -123,7 +127,7 @@ pub(crate) struct Ctx {
 
 impl Ctx {
     pub(super) fn new(index: Index, fields: Fields, snap: Snapshot, tx: Queue, counts: crate::owners::Counts, dir: PathBuf, space: Arc<crate::space::Space>, shared: Arc<Shared>, times: bool) -> Ctx {
-        Ctx { index, fields, snap, tx, counts, dir, space, shared, status: Mutex::default(), skip: Mutex::default(), known: Mutex::default(), wanted: AtomicU64::new(0), times, one: Mutex::default(), stop: (Mutex::new(false), Condvar::new()), current: Mutex::default(), live_rows: Mutex::default() }
+        Ctx { index, fields, snap, tx, counts, dir, space, shared, status: Mutex::default(), skip: Mutex::default(), known: Mutex::default(), wanted: AtomicU64::new(0), unsure: AtomicBool::new(false), times, one: Mutex::default(), stop: (Mutex::new(false), Condvar::new()), current: Mutex::default(), live_rows: Mutex::default() }
     }
 
     /// The store closes: the thread of the jobs ends after the job that runs, and that job is cancelled. It ends at
@@ -1106,7 +1110,7 @@ fn job(ctx: &Ctx, plan: &Plan, look: &mut Option<Look<'_>>, notes: &mut Notes) -
     // With no answer of the writer, nobody knows if the commit names the file: it stays, and the next open of a
     // writer removes it when no commit names it (`clean_packs`).
     left.keep = true;
-    let done = ctx.ask(|ack| Msg::PackPublish { ready, ack })?;
+    let done = ctx.ask(|ack| Msg::PackPublish { ready, ack }).inspect_err(|_| ctx.unsure.store(true, Relaxed))?;
     left.keep = matches!(done, Outcome::Done(_));
     ctx.wanted.store(0, Relaxed);
     // (Its segment and its `Set` are the store's now, or they are gone with `ready`.)

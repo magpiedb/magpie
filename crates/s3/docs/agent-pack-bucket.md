@@ -34,6 +34,8 @@ and refuses a manifest that names a pack.
 - **The sweep takes what a stopped pack job left** in the folder (`pack-*.tmp/`, `*.source.tmp`, a pack that nobody names).
   It holds text of users, and a folder that only reads is never opened by a writer.
 - **Tantivy's list `.managed.json` never names a pack.** Tantivy deletes files of that list that no segment has.
+- **An old state whose list of packs cannot be read** keeps every whole file until the switch (D-pack-int5-2). The door does
+  not read that list, so such a folder comes to `switch`.
 
 ## The reader (part 3)
 
@@ -44,6 +46,8 @@ and refuses a manifest that names a pack.
   with more requests.
 - **A frame or a page of a list** is read by range, in whole blocks, through the cache. A block that is there is not
   asked again.
+- **A block of a pack goes as any other** (F229): when the newest manifest does not name its object and no `S3File` of it
+  is open. A pack that was made again has another object.
 - **A small cache** (less than the end of a pack) can fetch blocks of the end again. The default is 1 GiB.
 
 ## The cleanup (part 4)
@@ -70,6 +74,7 @@ and refuses a manifest that names a pack.
 | D-pack-9b-5 | Who lists the packs of a commit? | `CommitPoint::files` of gate 9a, since the fourth integration (D-pack-int4-1) | One list for the backup and the uploader. `CommitPoint::pack_files` is gone |
 | D-pack-9b-6 | May `sync` delete in `packs/`? | Packs and files of a pack job, nothing else | The rule of `sync`: never a file that nobody here knows |
 | D-pack-9b-7 | How does a test make a server pack? | `MAGPIE_TEST_PACK_EVERY=<ms>`, only in the test format | The crates around the core cannot see its features. As `MAGPIE_UPGRADE_HOLD` |
+| D-pack-int5-2 | `sync`: the files of an old state that cannot be read | All of them stay until the switch | An error of `CommitPoint::files` was taken as "the old state has no file": they went before the room was asked |
 
 ## Facts for whoever changes it
 

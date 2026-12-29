@@ -126,11 +126,14 @@ Placeholder names. Each row says where the design allows two readings, or says n
 | D-pack-fix78-6 | One pack of a round fails | The round makes and commits the others, then fails with that error. Several: their ids and the first error | Finding 3: one damaged pack kept the deleted text of every other pack, at every purge |
 | D-pack-fix78-7 | The thread after a round that failed | It waits a minute, then twice as long each time, to 64 minutes. A round that passes ends the wait | Finding 3: it read the damaged pack again after each job |
 | D-pack-fix78-8 | The count of packs made again | `PackStatus::packs_again_rule`: those of a round of the rule. `packs_again` is all | Finding 4: the race test printed the packs of purges as "by the thread" |
+| D-pack-int5-1 | The sweep of a purge after a commit of packs that ended in an error | No sweep (`Ctx::unsure`). The purge is an error, and the next open sweeps | A save of `meta.json` can half work (F230): the disk names the new pack, and the memory does not. The sweep removed that pack |
 
 ## Facts of the code, for whoever changes it
 
 - **The sweep of a purge needs the turn.** Without it a job has files in `packs/` that no commit names yet. A
   purge from inside a job (a test) has no turn and does not sweep.
+- **Never remove a file of `packs/` by the memory after a commit that failed.** Ask `Ctx::unsure`. The tests:
+  `tests/pack_int5.rs`, with `testing::FAIL_FOLDER_FLUSH`.
 - **A new name in `packs/`** must be made under the turn (`Ctx::turn`, `Ctx::alone`), or a purge removes it.
 - **The wait of the thread** is a thread-local of `tick` (`WAIT`): one thread of jobs for a store.
   `testing::PACK_AGAIN_WAIT_MS` sets its first length.
