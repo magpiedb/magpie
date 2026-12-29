@@ -67,21 +67,30 @@ fn held_after_removal(dir: &Path) -> Vec<String> {
 /// race of `tests/purge_leaves.rs`, with packs: the moment `purge_deleted` returns, with the store open, the folder
 /// has no file that no commit names, this process holds no removed file, and no file has a purged word, whether it
 /// was in a row of a pack, in a live span, or in a span that a publish had just swapped.
-/// `PACK_INT4_PURGES=n`: rounds for each of 8 threads (default 25).
+/// The wait must happen: a store whose spans are all in the pack has it in one purge of ten on a busy machine, one with
+/// live spans next to the pack never had it. So half of the stores are of each kind, and more rounds run until three
+/// purges waited (100 rounds at the most).
+/// `PACK_INT4_PURGES=n`: the least rounds for each of 8 threads (default 20).
 #[test]
 fn a_purge_with_packs_leaves_no_old_file_and_no_purged_text_at_once() {
     let _one = alone();
-    let rounds: u64 = std::env::var("PACK_INT4_PURGES").map_or(25, |n| n.parse().unwrap());
+    let rounds: u64 = std::env::var("PACK_INT4_PURGES").map_or(20, |n| n.parse().unwrap());
+    let waited_before = testing::PURGE_WAITED.load(Relaxed);
+    let waited = || testing::PURGE_WAITED.load(Relaxed) - waited_before;
     let first = std::sync::Mutex::new(None);
     let (bad, all, again, looked_at) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
     std::thread::scope(|scope| {
         for t in 0..8u64 {
             let (bad, all, again, looked_at, first) = (&bad, &all, &again, &looked_at, &first);
             scope.spawn(move || {
-                for r in 0..rounds {
+                for r in 0..100u64.max(rounds) {
+                    if r >= rounds && waited() >= 3 {
+                        break;
+                    }
+                    let live_too = r % 2 == 1;
                     let dir = Dir::new(&format!("int4-leaves-{t}-{r}"));
                     let root = dir.join("store");
-                    let st = Store::open(&root, options(r % 4 < 2)).unwrap();
+                    let st = Store::open(&root, options(r % 8 < 4)).unwrap();
                     let write = |tag: &str, word: &str| {
                         let spans: Vec<Span> = (0..40i64)
                             .map(|i| {
@@ -99,13 +108,17 @@ fn a_purge_with_packs_leaves_no_old_file_and_no_purged_text_at_once() {
                     assert!(matches!(testing::pack_now(&st, &plan(), None).unwrap(), PackOutcome::Done(_)));
                     // Live spans next to the pack, in half of the stores not committed yet: the merge rule wants
                     // their segment at the commit of the purge.
-                    write("l", PLANTED[1]);
-                    if r % 2 == 0 {
-                        st.commit().unwrap();
+                    if live_too {
+                        write("l", PLANTED[1]);
+                        if r % 4 == 1 {
+                            st.commit().unwrap();
+                        }
                     }
                     for k in 0..4 {
                         st.delete_trace(&format!("p{k}")).unwrap();
-                        st.delete_trace(&format!("l{k}")).unwrap();
+                        if live_too {
+                            st.delete_trace(&format!("l{k}")).unwrap();
+                        }
                     }
                     let report = st.purge_deleted().unwrap();
                     // At once.
@@ -124,14 +137,16 @@ fn a_purge_with_packs_leaves_no_old_file_and_no_purged_text_at_once() {
                         bad.fetch_add(1, Relaxed);
                         first.lock().unwrap().get_or_insert(left);
                     }
-                    assert_eq!(st.count(&Filter::default()).unwrap(), 40);
+                    assert_eq!(st.count(&Filter::default()).unwrap(), if live_too { 40 } else { 20 });
                     testing::pack_rule(&st).unwrap();
                 }
             });
         }
     });
-    println!("PURGES WITH PACKS: {bad:?} of {all:?} left something; {again:?} packs made again, {looked_at:?} files read: {:?}", first.lock().unwrap());
+    let waited = waited();
+    println!("PURGES WITH PACKS: {bad:?} of {all:?} left something; {waited} waited for a merge that lost; {again:?} packs made again, {looked_at:?} files read: {:?}", first.lock().unwrap());
     assert_eq!(bad.into_inner(), 0, "{:?}", first.into_inner().unwrap());
+    assert!(waited > 0, "no purge had to wait for a merge that lost: the test says nothing about that wait");
 }
 
 // ---------- stage 3 (a): everything at once ----------

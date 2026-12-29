@@ -357,7 +357,8 @@ impl Store {
         // until it ends it keeps the files of that old segment in the folder and writes a new segment that no commit
         // will name. Both can hold the deleted text. The end waits for each such merge (`Writer::purge_end`), on this
         // thread: the writer thread goes on with the writes.
-        let mut wait = Duration::from_millis(1);
+        let first_wait = Duration::from_millis(1);
+        let mut wait = first_wait;
         let left = loop {
             match self.ask(Msg::Purged)? {
                 Some(left) => break left,
@@ -365,6 +366,7 @@ impl Store {
             }
             wait = (wait * 2).min(Duration::from_millis(50));
         };
+        testing::PURGE_WAITED.fetch_add(u64::from(wait > first_wait), Relaxed);
         // A segment of the last round that is still there was not written again by anyone: a real failure.
         if let Some(id) = tried.iter().find(|id| left.contains(id)) {
             return Err(refuse(format!("purge: segment {} could not be written again; its deleted documents are still on disk ({why})", id.uuid_string())));

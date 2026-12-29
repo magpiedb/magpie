@@ -444,6 +444,13 @@ fn a_pack_of_an_older_tokenizer_is_read_and_made_again() {
 #[test]
 fn a_reader_over_a_purge_has_the_packs_of_its_commit() {
     let _one = small_again();
+    // A read-only store moves on by itself after a moment. On a busy machine it can be there before the test has read its
+    // old commit: then the test says nothing, and begins again with a new store.
+    assert!((0..20).any(|_| a_reader_over_a_purge()), "the reader never stayed at its commit for the reads of the test");
+}
+
+/// False: the reader moved on before every read of its old commit was made.
+fn a_reader_over_a_purge() -> bool {
     let mut p = Pair::new("reader", true, true);
     let a = runs(&mut p, 31, "a", 6, 6, 0);
     pack(&p, &plan_of(&a.iter().map(String::as_str).collect::<Vec<_>>()));
@@ -462,9 +469,12 @@ fn a_reader_over_a_purge_has_the_packs_of_its_commit() {
     assert_eq!(lines(open_export), whole, "an export that was open before the purge has every text of its snapshot");
     // The reader still shows its old commit, with the deleted spans: their texts are those of the old file, which it
     // holds open. Never an empty text.
-    assert_eq!(testing::packs(&reader)[0].1, 0);
     for ((t, s), copies) in &before.spans {
-        let got = reader.get_span(t, s).unwrap().unwrap();
+        let got = reader.get_span(t, s).unwrap();
+        if testing::packs(&reader)[0].1 != 0 {
+            return false;
+        }
+        let got = got.unwrap();
         assert!(copies.iter().any(|c| c.input == got.input && c.output == got.output), "the reader of the old commit gives another text for {s}");
     }
     reader.refresh().unwrap();
@@ -474,6 +484,7 @@ fn a_reader_over_a_purge_has_the_packs_of_its_commit() {
     // A reader that opens now.
     let fresh = Store::open(&p.dirs[0], Options { read_only: true, ..p.opts[0].clone() }).unwrap();
     same_reads("a reader that opens after the purge", &reads(&fresh, &p.model), &reads(p.control(), &p.model));
+    true
 }
 
 /// The stop rule with a job at that moment: a job reads the planted trace into a new pack, the trace is deleted and

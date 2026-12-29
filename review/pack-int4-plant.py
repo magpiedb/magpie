@@ -26,7 +26,7 @@ BUGS = [
     ("the end of a purge does not wait for a merge that lost, so the packs are made again next to it", D,
      "        if self.lost_merges()? {\n            return Ok(None);\n        }", "        let _ = self.lost_merges()?;", CORE),
     ("the end of a purge with packs forgets the packs when it had to wait for a merge", D,
-     "        self.purge_packs(&mut report)?;", "        if wait < Duration::from_millis(4) {\n            self.purge_packs(&mut report)?;\n        }", CORE),
+     "        self.purge_packs(&mut report)?;", "        if wait == first_wait {\n            self.purge_packs(&mut report)?;\n        }", CORE),
     ("a purge gives the turn of the pack work back before its merges: a job runs next to it", D,
      "        let _packs = self.front.as_ref().and_then(|f| f.pack.alone(\"a purge of deleted spans\"));", "        drop(self.front.as_ref().and_then(|f| f.pack.alone(\"a purge of deleted spans\")));", CORE),
     ("the old file of a pack stays in the folder after a purge", A,

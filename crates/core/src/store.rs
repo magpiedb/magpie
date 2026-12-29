@@ -1174,6 +1174,8 @@ pub mod testing {
     pub static PURGE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// How often a merge of `purge_deleted` lost such a race, in this process.
     pub static PURGE_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// How many purges of this process had to wait at their end for a merge that lost (`Writer::purge_end` gave None).
+    pub static PURGE_WAITED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// A thread that sets `HOLD_AT` stops at that place of its next `Store::open` (once): it sets `HOLD_WAITING` and
     /// waits until `HOLD_RELEASE` is true. For the tests of two writers on one folder (`tests/second_writer.rs`).
     /// Places: 1: the commit numbers of the two indexes are read; 2: before the first `meta.json` of a new index is
