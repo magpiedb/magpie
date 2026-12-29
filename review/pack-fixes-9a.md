@@ -1,4 +1,4 @@
-FIXES IN WORK
+FIXES DONE 18fa9aab
 
 # The repairs after the review of pack gate 9a
 
@@ -122,6 +122,35 @@ above and these 9.
   and `check_only_reads_and_every_command_removes_a_leftover`.
 - **The difference** is the new tests: 1 in a normal build, 11 (10 and the child) in the test format.
 
-## The reviewer's tests, and the bytes of a normal build
+## The reviewer's tests, all of them
 
-In work: they run now.
+`review/pack-gate9a-tests.patch`, built with the code of `18fa9aab`, in the test format with pieces on by default. The
+file is not on this branch. Tests ran side by side, next to builds.
+
+| test | result |
+|---|---|
+| `r1` backups next to work | 300 backups equal to the control, 224 of them with packs |
+| `r2` kills at a random moment | 300 children, 170 killed before their end, all stores right |
+| `r3` random stores, seeds 1 to 300 | 0 refused, 0 wrong. The review had 3 refused, all of point 1 |
+| `r4` a hard link that fails for real, a full disk | both pass |
+| `r5` single cases | 3 of 3 pass; on `e71d4641` the two of points 1 and 2 failed |
+
+## The bytes of a normal build
+
+`results/pack-gate3/bytes.sh`, against `claude/pack-gate9a` and against `claude/pack-base3`: **OK, both.** With pieces on
+and off, 27 segment files of the span index are the same byte for byte, and so are both payloads, the 58 names and
+all answers. Result: `results/pack-fixes-9a/bytes.txt`. `cargo check --workspace --all-targets` passes.
+
+## What is NOT done
+
+- **LATER 6 and 7** of the review: not touched, they are in the backlog.
+- **No review** of these repairs.
+- **`crates/s3`, the server, the Node and Python packages** were not run with these changes. `sync.rs:662` (point 5) is
+  for gate 9b.
+- **The reviewer's tests with `pieces-off-default`:** not run. Many of them ask both kinds of store by themselves.
+- **A loss of power.** The tests ask that a flush is made, not what a drive holds after.
+- **The cost of point 2** (one look in the span index for each preview of a trace with carried spans): not timed.
+- **Rows read for several copies:** every packed copy of the id is read, also where its facts decide without a text.
+- **`bench/magpie/run.sh`, the crash test, a debug build of the tests, macOS:** not run.
+- **`docs/agents/check-split.py`** says FAIL. The page of the gate says the same of its base. Not looked into.
+- **Linear, `docs/FINDINGS.md`, `docs/PLAN.md`:** not written.

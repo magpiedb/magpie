@@ -1,0 +1,9 @@
+results/pack-gate3/bytes.sh <scratch folder> <base>, on the code of commit 4b3e7bec of claude/pack-fixes-9a
+base origin/claude/pack-gate9a
+same: pieces on: 27 segment files of the span index byte for byte as the base, both payloads, the names of all 58 files, and 2137398 bytes of answers (every trace, session and span)
+same: pieces off: 27 segment files of the span index byte for byte as the base, both payloads, the names of all 58 files, and 2137398 bytes of answers (every trace, session and span)
+OK: a store written with packs off has the files of the base (e71d4641)
+base origin/claude/pack-base3
+same: pieces on: 27 segment files of the span index byte for byte as the base, both payloads, the names of all 58 files, and 2137398 bytes of answers (every trace, session and span)
+same: pieces off: 27 segment files of the span index byte for byte as the base, both payloads, the names of all 58 files, and 2137398 bytes of answers (every trace, session and span)
+OK: a store written with packs off has the files of the base (db674a23)
