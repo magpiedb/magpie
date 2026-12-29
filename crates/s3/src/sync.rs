@@ -397,12 +397,12 @@ fn half_written(name: &str) -> bool {
 }
 
 /// Every file of the two index folders that this crate or Tantivy made: segment files (32 hex digits and a dot), and
-/// files that were being written. In a build with packs, in `packs/` also the packs, and what a pack job left there (a file or a folder). Names as in a manifest. Never a file that nobody here knows.
+/// files that were being written. In `packs/` also the packs, and what a pack job left there (a file or a folder). Names as in a manifest. Never a file that nobody here knows.
 fn ours(live: &Path) -> Res<Vec<String>> {
     let mut out = Vec::new();
-    // Only a build with packs knows `packs/`: every other build leaves the folder alone, as before the packs
-    // (D-pack-fixw-3).
-    let subs: &[&str] = if magpiedb::testing::NEXT_FORMAT { &["", "traces/", packs::DIR] } else { &["", "traces/"] };
+    // `packs/` is a folder of the store as the two index folders are: its packs, and what a pack job left, are swept
+    // with them (the format step of the packs, gate 10; until then only the test format knew the folder).
+    let subs: &[&str] = &["", "traces/", packs::DIR];
     for &sub in subs {
         let list = match std::fs::read_dir(live.join(sub)) {
             Ok(list) => list,

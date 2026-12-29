@@ -2,8 +2,8 @@
 //! `packs/<id>-<generation>-<16 hex digits>.pack` in a manifest, `seg/<writer id>/packs/<the same>` in the bucket. It goes up,
 //! comes down and is cleaned up as a segment file. This file has what is special about it.
 //!
-//! Only the test format has packs (the feature `test-next-format` of the core). In every other build no commit names one,
-//! and a manifest that does is refused.
+//! A store has packs only when `Options::pack_after` was ever set for it (off by default). A store with none names
+//! none in its commits, and has no folder `packs/`.
 
 use std::fs::File;
 use std::path::Path;
@@ -17,7 +17,7 @@ pub(crate) const DIR: &str = "packs/";
 /// `.pack`? A name is a path in a download, so nothing else passes: no folder, no file in work, no other way to write a
 /// number.
 pub(crate) fn is_name(name: &str) -> bool {
-    magpiedb::testing::NEXT_FORMAT && name.strip_prefix(DIR).is_some_and(is_file)
+    name.strip_prefix(DIR).is_some_and(is_file)
 }
 
 fn is_file(name: &str) -> bool {

@@ -1,14 +1,13 @@
 //! `magpie-server upgrade` and `--upgrade auto` (ANU-118, gate C) through the real binary.
 //!
-//! A real upgrade needs a store of an older format. In the normal build there is none (the oldest format that
-//! this build upgrades is its own), so the tests of a real upgrade run in the build with the test feature of the
-//! engine, where the release fixtures of format 14 (`testdata/stores/v14-*`, made by the code of the tag v0.1.0)
-//! are the old stores:
+//! The old stores are the release fixtures of format 14 (`testdata/stores/v14-*`, made by the code of the tag
+//! v0.1.0). The normal build (format 15) upgrades them by a relink, the step of release 0.5.0. A build with the test
+//! feature of the engine (format 16) upgrades them by a rebuild:
 //!
 //!     cargo test --release -p magpie-server --features magpiedb/test-next-format \
 //!         --target-dir target/test-feature-test-next-format --test upgrade
 //!
-//! In the normal build those tests print SKIPPED (not a pass), and the others run.
+//! Both builds run every test of this file.
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -26,18 +25,18 @@ mod common;
 const BIN: &str = env!("CARGO_BIN_EXE_magpie-server");
 /// The signal of `std::process::abort` (the step hook), on Linux and macOS.
 const SIGABRT: i32 = 6;
-/// The build has the test format: the fixtures of format 14 need an upgrade.
+/// The build has the test format 16: its upgrade of a store of format 14 is a rebuild. Else format 15: a relink.
 const NEXT: bool = magpiedb::testing::NEXT_FORMAT;
+const TO: u32 = if NEXT { 16 } else { 15 };
+const KIND: &str = if NEXT { "rebuild" } else { "relink" };
 
 fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-fn skipped(name: &str) -> bool {
-    if !NEXT {
-        eprintln!("SKIPPED {name}: this build has no older format to upgrade from. Run it with --features magpiedb/test-next-format (the command is at the top of tests/upgrade.rs)");
-    }
-    !NEXT
+/// Every build has an older format to upgrade from now: no test of this file is skipped for its build.
+fn skipped(_name: &str) -> bool {
+    false
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -317,7 +316,7 @@ fn check_of_an_older_store_only_reads() {
     let out = upgrade(&work, "check", &["--check", "--dir", s(&dir)]);
     assert!(out.ok(), "{out:?}");
     let j = out.json();
-    assert_eq!((&j["needed"], &j["from"], &j["to"], &j["kind"], &j["generation"], &j["enoughRoom"]), (&json!(true), &json!(14), &json!(15), &json!("rebuild"), &json!(1), &json!(true)), "{j}");
+    assert_eq!((&j["needed"], &j["from"], &j["to"], &j["kind"], &j["generation"], &j["enoughRoom"]), (&json!(true), &json!(14), &json!(TO), &json!(KIND), &json!(1), &json!(true)), "{j}");
     assert!(j["sourceBytes"].as_u64().unwrap() > 0 && j["tailRecords"].as_u64().unwrap() > 0 && j["needBytes"].as_u64().unwrap() > j["sourceBytes"].as_u64().unwrap(), "{j}");
     assert_eq!(j["leftovers"], json!([]));
     let first = out.first();
@@ -364,7 +363,7 @@ fn a_server_on_an_older_store() {
     assert_eq!(count(server.http, &[]), want);
     server.stop();
     let j = upgrade(&work, "after", &["--check", "--dir", s(&dir)]).json();
-    assert_eq!((&j["needed"], &j["from"], &j["generation"], &j["oldCopyBytes"]), (&json!(false), &json!(15), &json!(2), &json!(0)), "{j}");
+    assert_eq!((&j["needed"], &j["from"], &j["generation"], &j["oldCopyBytes"]), (&json!(false), &json!(TO), &json!(2), &json!(0)), "{j}");
     // A second start has nothing to do.
     let server = Server::start(&["--dir", s(&dir), "--upgrade", "auto"]);
     assert_eq!(count(server.http, &[]), want);
@@ -387,7 +386,7 @@ fn upgrade_undo_and_finalize() {
     let up = upgrade(&work, "up", &["--dir", &d]);
     assert!(up.ok(), "{up:?}");
     let j = up.json();
-    assert_eq!((&j["action"], &j["from"], &j["to"], &j["kind"], &j["generation"]), (&json!("upgrade"), &json!(14), &json!(15), &json!("rebuild"), &json!(2)), "{j}");
+    assert_eq!((&j["action"], &j["from"], &j["to"], &j["kind"], &j["generation"]), (&json!("upgrade"), &json!(14), &json!(TO), &json!(KIND), &json!(2)), "{j}");
     assert!(j["spans"].as_u64().unwrap() > 0 && j["tailRecords"].as_u64().unwrap() > 0 && j["oldCopyBytes"].as_u64().unwrap() > 0, "{j}");
     let spans = live_spans(&dir);
     assert!(spans > 0);
@@ -476,7 +475,7 @@ fn a_kill_at_each_step_of_the_upgrade() {
             }
         } else {
             after_publish += 1;
-            assert_eq!(j["from"], 15, "step {step}: {j}");
+            assert_eq!(j["from"], TO, "step {step}: {j}");
         }
         let again = upgrade(&work, "again", &["--dir", &d]);
         assert!(again.ok(), "step {step}: {again:?}");
@@ -561,7 +560,7 @@ fn the_tenants_of_a_folder() {
     assert_eq!(changes(&broken(&before), &broken(&files(&root))), Vec::<String>::new(), "the tenant that failed was changed");
     // One tenant alone.
     let one = upgrade(&work, "one", &["--check", "--tenants-dir", &r, "--tenant", "tail"]).json();
-    assert_eq!((&one["needed"], &one["from"], &one["generation"]), (&json!(false), &json!(15), &json!(2)), "{one}");
+    assert_eq!((&one["needed"], &one["from"], &one["generation"]), (&json!(false), &json!(TO), &json!(2)), "{one}");
     // The server: the others work, the broken one answers 503 with the fixed text, and the log has one line for it.
     let server = Server::start(&["--tenants-dir", &r, "--auth", "trusted-header"]);
     assert_eq!((count(server.http, &tenant("clean")), count(server.http, &tenant("tail")), count(server.http, &tenant("new"))), (want_clean, want_tail, 3));
@@ -616,7 +615,7 @@ fn a_server_with_auto_upgrades_its_tenants() {
     assert!(refused >= 2, "each tenant answers 503 at least once");
     let log = server.stop();
     for id in ["clean", "tail"] {
-        assert!(log.contains(&format!("the store of tenant {id:?} is upgraded to format version 15")), "{log}");
+        assert!(log.contains(&format!("the store of tenant {id:?} is upgraded to format version {TO}")), "{log}");
     }
     // No old copy.
     let j = upgrade(&work, "check", &["--check", "--tenants-dir", &r]).json();
@@ -779,7 +778,8 @@ fn the_ports_are_open_while_the_store_is_upgraded() {
         assert!(Instant::now() < end, "health does not go on: {body}");
         std::thread::sleep(Duration::from_millis(10));
     };
-    assert_eq!(line, "the store is being upgraded, step 2 of 5 (copying the spans and scores), 100% of it done\n");
+    let step_2 = if NEXT { "copying the spans and scores" } else { "giving the old files a second name" };
+    assert_eq!(line, format!("the store is being upgraded, step 2 of 5 ({step_2}), 100% of it done\n"));
     // A write (OTLP), a read and a write of the API, and the same over gRPC.
     let (status, head, body) = whole(http, &[("content-type", "application/json")], "POST", "/v1/traces", "{\"resourceSpans\":[]}");
     assert!(status == 503 && head.contains("retry-after: 5") && head.contains("content-type: application/json") && body.contains("\"message\":\"UPGRADE: the store is being upgraded, step 2 of 5"), "{head}{body}");
@@ -807,7 +807,7 @@ fn the_ports_are_open_while_the_store_is_upgraded() {
     assert_eq!(health_check(http), (Some(0), String::new()));
     export(grpc).unwrap();
     let log = server.stop();
-    assert!(log.contains("magpie-server: the store is upgraded to format version 15 in ") && log.contains("The old files are removed."), "{log}");
+    assert!(log.contains(&format!("magpie-server: the store is upgraded to format version {TO} in ")) && log.contains("The old files are removed."), "{log}");
     std::fs::remove_dir_all(&work).unwrap();
 }
 
@@ -877,7 +877,7 @@ fn a_stop_in_the_middle_of_the_upgrade_of_a_server() {
     server.until("the start message", |t| t.contains("(OTLP/gRPC"));
     assert_eq!(count(server.http, &[]), want);
     let log = server.stop();
-    assert!(log.contains("the store has format version 15 now: the server goes on with its start."), "{log}");
+    assert!(log.contains(&format!("the store has format version {TO} now: the server goes on with its start.")), "{log}");
     assert!(!dir.join(".magpie-upgrade-starts.json").exists());
     std::fs::remove_dir_all(&work).unwrap();
 }
@@ -943,7 +943,7 @@ fn the_commands_of_the_messages_work_for_a_folder_with_a_space() {
         let check = paste(&has(&out.stderr, "--check"));
         assert!(check.ok() && check.json()["needed"] == true, "{check:?}");
         let up = paste(&has(&check.stderr, ""));
-        assert!(up.ok() && up.json()["kind"] == "rebuild", "{up:?}");
+        assert!(up.ok() && up.json()["kind"] == KIND, "{up:?}");
         let undo = paste(&has(&up.stderr, "--undo"));
         assert!(undo.ok() && undo.json()["action"] == "undo", "{undo:?}");
         let up = paste(&has(&out.stderr, ""));

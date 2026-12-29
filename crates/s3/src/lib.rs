@@ -1051,7 +1051,8 @@ mod tests {
             assert!(of(spans, traces).number("s3://b").is_err(), "{spans} and {traces}");
             assert!(of(spans, traces).check("s3://b").is_err(), "{spans} and {traces}");
         }
-        if magpiedb::testing::NEXT_FORMAT {
+        // Format 14 (releases 0.1.0 to 0.4.0) is an older store that every build of today upgrades.
+        {
             assert_eq!(of(14, 14).number("s3://b").unwrap(), 14);
             let e = of(14, 14).check("s3://b").unwrap_err().to_string();
             assert!(e.starts_with("s3://b: manifest 3 has format version 14") && e.contains("Upgrade the writer first"), "{e}");

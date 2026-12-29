@@ -1,9 +1,8 @@
-//! The packs of a store in a bucket in memory (gate 9b; docs/agent-pack-bucket.md). They need the test format:
+//! The packs of a store in a bucket in memory (gate 9b; docs/agent-pack-bucket.md). Every build runs them. Texts
+//! are made up.
 //!
-//! `cargo test --release -p magpie-s3 --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format`
+//! `cargo test --release -p magpie-s3 --lib packs_tests`
 //!
-//! In a normal build only the test of the names says something; the others print NOT RUN,
-//! and fail with `PACK_TESTS=require`. Texts are made up.
 //! `PACK_S3_COUNTS=<file>`: where `a_question_reads_a_pack_with_the_same_requests_in_every_run` writes its counts.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,16 +17,6 @@ use crate::testing::Faulty;
 use crate::{packs, prepare, restore, sync, Ack, Bucket, Manifest, Reader, ReaderOptions, SyncError, SyncOptions, Uploader, WriterOptions};
 
 include!("../../core/tests/pack_purge_support/scan.rs");
-
-/// True: this build has no packs, and the test says so. With PACK_TESTS=require (the CI step with the test format) that is
-/// a failure: a test that did not run must not pass there.
-fn no_packs(test: &str) -> bool {
-    if !testing::NEXT_FORMAT {
-        assert!(std::env::var("PACK_TESTS").as_deref() != Ok("require"), "{test}: PACK_TESTS=require, and this build makes no packs (--features magpiedb/test-next-format)");
-        println!("{test}: NOT RUN: this build makes no packs (--features magpiedb/test-next-format)");
-    }
-    !testing::NEXT_FORMAT
-}
 
 struct Folder(PathBuf);
 
@@ -89,7 +78,7 @@ struct Rig {
 
 fn options() -> Options {
     // (Small frames for the packs that a purge makes again. Its thread never comes to a job of its own.)
-    Options { durability: Durability::Os, commit_interval: None, ..Default::default() }.packs_for_a_test(Duration::from_secs(1 << 32), Duration::from_secs(1 << 20))
+    testing::packs_for_a_test(Options { durability: Durability::Os, commit_interval: None, ..Default::default() }, Duration::from_secs(1 << 32), Duration::from_secs(1 << 20))
 }
 
 fn quick() -> WriterOptions {
@@ -125,7 +114,7 @@ impl Rig {
     }
     fn pack_written(&self, traces: &[&str]) -> Vec<(u64, u32, String, u64)> {
         self.commit();
-        self.store().pack_for_a_test(&traces.iter().map(|t| t.to_string()).collect::<Vec<_>>()).unwrap()
+        testing::pack_for_a_test(self.store(), &traces.iter().map(|t| t.to_string()).collect::<Vec<_>>()).unwrap()
     }
     fn delete(&mut self, trace: &str) {
         self.store().delete_trace(trace).unwrap();
@@ -254,7 +243,7 @@ fn a_manifest_names_a_pack_by_its_exact_form_alone() {
         bucket.manifest(n).map_err(|e| e.to_string())
     };
     for name in GOOD {
-        assert_eq!(ask(name).is_ok(), testing::NEXT_FORMAT, "{name:?}");
+        assert!(ask(name).is_ok(), "{name:?}");
     }
     for name in BAD {
         let e = ask(name).err().unwrap_or_else(|| panic!("{name:?} was taken"));
@@ -266,9 +255,6 @@ fn a_manifest_names_a_pack_by_its_exact_form_alone() {
 /// Parts 1 and 2: what goes up is what the commit names, and a new folder has every text.
 #[test]
 fn packs_go_up_and_come_down_and_files_in_work_do_not() {
-    if no_packs("packs_go_up_and_come_down_and_files_in_work_do_not") {
-        return;
-    }
     for ack in [Ack::Disk, Ack::Bucket] {
         let mut r = Rig::new(WriterOptions { ack, ..quick() });
         r.pack(&["a", "b", "c"], 6);
@@ -315,7 +301,7 @@ fn packs_go_up_and_come_down_and_files_in_work_do_not() {
         r.same(&st, &format!("{ack:?}: the next writer"));
         st.write(run("f", 4, None)).unwrap();
         st.commit().unwrap();
-        st.pack_for_a_test(&["f".into()]).unwrap();
+        testing::pack_for_a_test(&st, &["f".into()]).unwrap();
         up.wait_uploaded(Duration::from_secs(60)).unwrap();
         let next = r.bucket.newest().unwrap().unwrap().0;
         assert_eq!(pack_names(&next).len(), 3);
@@ -328,9 +314,6 @@ fn packs_go_up_and_come_down_and_files_in_work_do_not() {
 /// requests in every run.
 #[test]
 fn a_question_reads_a_pack_with_the_same_requests_in_every_run() {
-    if no_packs("a_question_reads_a_pack_with_the_same_requests_in_every_run") {
-        return;
-    }
     let mut r = Rig::new(quick());
     let names: Vec<String> = (0..60).map(|i| format!("t{i:02}")).collect();
     r.pack(&names[..40].iter().map(String::as_str).collect::<Vec<_>>(), 10);
@@ -419,9 +402,6 @@ fn same_answer(what: &str, got: u64, want: u64) {
 /// it. After the wait no object of the bucket holds the planted text, and that reader moves on.
 #[test]
 fn the_cleanup_takes_an_old_generation_after_the_wait() {
-    if no_packs("the_cleanup_takes_an_old_generation_after_the_wait") {
-        return;
-    }
     let shared = PLANTED[0];
     for ack in [Ack::Disk, Ack::Bucket] {
         let grace = Duration::from_secs(4);
@@ -480,9 +460,6 @@ fn the_cleanup_takes_an_old_generation_after_the_wait() {
 /// Part 4: a reader that never opened a pack of its manifest, when the pack is gone: one more try with the newest manifest.
 #[test]
 fn a_reader_whose_pack_is_gone_takes_the_newest_manifest() {
-    if no_packs("a_reader_whose_pack_is_gone_takes_the_newest_manifest") {
-        return;
-    }
     let mut r = Rig::new(quick());
     r.pack(&["a", "b", "c"], 6);
     let old = r.uploaded();
@@ -504,9 +481,6 @@ fn a_reader_whose_pack_is_gone_takes_the_newest_manifest() {
 /// room for the new state the call is an error, and the folder is as it was.
 #[test]
 fn a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch() {
-    if no_packs("a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch") {
-        return;
-    }
     let mut r = Rig::new(quick());
     r.pack(&["a", "b", "c"], 6);
     let old = r.uploaded();
@@ -543,9 +517,6 @@ fn a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch()
 /// planted word. An open snapshot of before (an export) keeps the blocks of its files until it ends.
 #[test]
 fn a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again() {
-    if no_packs("a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again") {
-        return;
-    }
     let shared = PLANTED[1];
     for block_bytes in [1u64 << 10, 256 << 10] {
         let mut r = Rig::new(quick());
@@ -612,9 +583,6 @@ fn a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again() {
 /// object that was not whole in the bucket before it.
 #[test]
 fn a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files() {
-    if no_packs("a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files") {
-        return;
-    }
     let mut r = Rig::new(quick());
     r.uploaded();
     *r.s3.slow.lock().unwrap() = Some(".pack");
@@ -670,9 +638,6 @@ fn a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files() {
 /// pack job left in the folder goes, with its text.
 #[test]
 fn a_folder_with_packs_follows_the_bucket() {
-    if no_packs("a_folder_with_packs_follows_the_bucket") {
-        return;
-    }
     let mut r = Rig::new(quick());
     r.pack(&["a", "b", "c"], 6);
     r.pack(&["d", "e"], 6);
@@ -739,16 +704,13 @@ fn a_folder_with_packs_follows_the_bucket() {
     assert!(!std::fs::read_to_string(dir.join(".managed.json")).unwrap().contains("pack"));
     // A writer opens the folder and goes on.
     let st = Store::open(&dir, options()).unwrap();
-    st.pack_for_a_test(&[]).unwrap();
+    testing::pack_for_a_test(&st, &[]).unwrap();
     r.same(&st, "a writer on the folder");
 }
 
 /// The end of a pack is what its open reads: not a byte less, and no frame.
 #[test]
 fn the_end_of_a_pack_is_what_its_open_reads() {
-    if no_packs("the_end_of_a_pack_is_what_its_open_reads") {
-        return;
-    }
     use magpiedb::internals::pack::read::{Pack, Source};
     struct Seen(std::fs::File, Arc<std::sync::Mutex<u64>>);
     impl Source for Seen {
@@ -788,9 +750,6 @@ use crate as magpie_s3;
 
 #[test]
 fn traffic_with_packs_a_reader_backups_and_a_purge() {
-    if no_packs("traffic_with_packs_a_reader_backups_and_a_purge") {
-        return;
-    }
     for ack in [Ack::Disk, Ack::Bucket] {
         let dir = Folder::new();
         println!("{}", joint::traffic_and_a_purge(&Faulty::bucket().1, &dir.0, ack, 60));
@@ -799,9 +758,6 @@ fn traffic_with_packs_a_reader_backups_and_a_purge() {
 
 #[test]
 fn a_bucket_with_200_packs_and_a_large_one() {
-    if no_packs("a_bucket_with_200_packs_and_a_large_one") {
-        return;
-    }
     let dir = Folder::new();
     println!("{}", joint::many_packs_and_a_large_one(&Faulty::bucket().1, &dir.0));
 }
@@ -836,57 +792,11 @@ fn all_in_packs(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-/// The review of the whole branch, W2: a build with no packs never looks into `packs/`, as before the packs. Whatever is
-/// there stays over a switch to a newer manifest and over a download that goes on (both sweeps of `fill`).
-#[test]
-fn a_build_with_no_packs_leaves_the_folder_packs_alone() {
-    if testing::NEXT_FORMAT {
-        println!("NOT RUN: this build has packs, and its sweep owns packs/ (a_folder_with_packs_follows_the_bucket)");
-        return;
-    }
-    let (_s3, bucket) = Faulty::bucket();
-    let dir = Folder::new();
-    let plain = Options { durability: Durability::Os, commit_interval: None, ..Default::default() };
-    let (store, up) = prepare(&bucket, &dir.join("store"), quick()).unwrap().open(plain).unwrap();
-    let mut uploaded = |spans: Vec<Span>, gone: Option<&str>| {
-        store.write(spans).unwrap();
-        if let Some(gone) = gone {
-            store.delete_trace(gone).unwrap();
-        }
-        store.commit().unwrap();
-        up.wait_uploaded(Duration::from_secs(60)).unwrap();
-        bucket.newest().unwrap().unwrap().0
-    };
-    let first = uploaded(run("a", 3, None), None);
-    let to = dir.join("copy");
-    restore(&bucket, &to, &first).unwrap();
-    let put = put_in_packs(&to);
-    assert_eq!(put.len(), IN_PACKS.len() + 1);
-
-    // A switch: its sweeps before and after take the old segment files, and nothing of packs/.
-    let second = uploaded(run("b", 3, None), Some("a"));
-    let done = sync(&bucket, &to, &second, &SyncOptions::default()).unwrap();
-    assert!(done.fetched_files > 0 && done.deleted_files > 0, "the test needs a switch that deletes old files: {done:?}");
-    assert_eq!(all_in_packs(&to), put, "packs/ after a switch");
-
-    // A download that stopped and goes on (`fill`): the same.
-    let third = uploaded(run("c", 3, None), Some("b"));
-    std::fs::write(to.join(crate::writer::RESTORING), "").unwrap();
-    let done = sync(&bucket, &to, &third, &SyncOptions::default()).unwrap();
-    assert!(done.fetched_files > 0 && done.deleted_files > 0, "the test needs a download that deletes old files: {done:?}");
-    assert_eq!(all_in_packs(&to), put, "packs/ after a download that went on");
-    let st = read_only(&to);
-    assert_eq!(texts(&st).keys().map(|k| k.0.as_str()).collect::<BTreeSet<_>>(), BTreeSet::from(["c"]));
-}
-
 /// The review of the whole branch, W16: the old list of the folder cannot be read, and a file of the new manifest is
 /// here under its name and is not whole. Nobody knows if the old state uses it, so its new bytes wait next to it until
 /// the switch (D-pack-int5-2). Seen with a download that fails before the switch: the file has the bytes it had.
 #[test]
 fn a_file_that_is_here_and_not_whole_waits_for_the_switch_when_the_old_list_cannot_be_read() {
-    if no_packs("a_file_that_is_here_and_not_whole_waits_for_the_switch_when_the_old_list_cannot_be_read") {
-        return;
-    }
     let mut r = Rig::new(quick());
     r.pack(&["a", "b", "c"], 6);
     let old = r.uploaded();
@@ -934,9 +844,6 @@ fn a_file_that_is_here_and_not_whole_waits_for_the_switch_when_the_old_list_cann
 /// has no mark), so the last one alone takes the files of the state before and what a pack job left.
 #[test]
 fn a_download_into_a_folder_that_lost_its_list_leaves_no_file_of_before() {
-    if no_packs("a_download_into_a_folder_that_lost_its_list_leaves_no_file_of_before") {
-        return;
-    }
     let mut r = Rig::new(quick());
     r.pack(&["a", "b", "c"], 6);
     let old = r.uploaded();

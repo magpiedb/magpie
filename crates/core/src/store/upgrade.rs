@@ -121,6 +121,8 @@ pub struct UpgradeProgress {
     done: AtomicU64,
     total: AtomicU64,
     stop: std::sync::atomic::AtomicBool,
+    /// The upgrade is a relink: steps 2 and 3 have other words (`SHOWN_RELINK`).
+    relink: std::sync::atomic::AtomicBool,
 }
 
 /// Where an upgrade is now.
@@ -139,6 +141,9 @@ pub struct UpgradeNow {
 /// short.
 const SHOWN: [&str; 5] = ["reading the old files", "copying the spans and scores", "comparing the copy with the old files", "applying the write log", "switching to the new files"];
 
+/// `SHOWN` for an upgrade that copies no span (a relink, `upgrade::Kind::Relink`).
+const SHOWN_RELINK: [&str; 5] = ["reading the old files", "giving the old files a second name", "comparing the new names with the old files", "applying the write log", "switching to the new files"];
+
 impl UpgradeProgress {
     pub fn new() -> UpgradeProgress {
         UpgradeProgress::default()
@@ -147,7 +152,7 @@ impl UpgradeProgress {
     /// None: the upgrade has not started.
     pub fn now(&self) -> Option<UpgradeNow> {
         let (step, [from, to]) = *self.at.lock().unwrap_or_else(|e| e.into_inner());
-        let what = SHOWN.get((step as usize).checked_sub(1)?)?;
+        let what = if self.relink.load(Relaxed) { &SHOWN_RELINK } else { &SHOWN }.get((step as usize).checked_sub(1)?)?;
         let (done, total) = (self.done.load(Relaxed), self.total.load(Relaxed).max(1));
         let part = (done.min(total) as u128 * (to - from) as u128 / total as u128) as u32;
         Some(UpgradeNow { step, steps: SHOWN.len() as u32, what, percent: from + part })
@@ -1140,6 +1145,7 @@ pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool, p
 #[allow(clippy::too_many_arguments)] // one caller
 fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crate::upgrade::Plan, keep_old: bool, mut steps: Steps, progress: &UpgradeProgress) -> Result<UpgradeReport> {
     let from_gen = crate::upgrade::generation(root, &live);
+    progress.relink.store(plan.kind == Kind::Relink, Relaxed);
     let gen = root.join(door::gen_name(from_gen + 1));
     let what = root.display().to_string();
     let owner = Owner::of(root);
@@ -1197,10 +1203,17 @@ fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crat
                 report.traces = steps.run("verify", || verify(&gen, &source, &sums, opts, progress))?;
             }
             Kind::Relink => {
-                progress.part(2, [0, 100], 1);
-                steps.run("link", || relink(root, &live, &gen, &source, tail.bytes, opts))?;
-                progress.part(3, [0, 100], 1);
-                (report.spans, report.scores, report.traces) = steps.run("verify", || verify_links(&live, &gen, &source))?;
+                steps.run("link", || {
+                    progress.part(2, [0, 100], 1);
+                    relink(root, &live, &gen, &source, tail.bytes, opts, progress)?;
+                    progress.add(1);
+                    Ok(())
+                })?;
+                (report.spans, report.scores, report.traces) = steps.run("verify", || {
+                    progress.go_on()?;
+                    progress.part(3, [0, 100], 1);
+                    verify_links(&live, &gen, &source)
+                })?;
             }
         }
         progress.go_on()?;
@@ -1432,7 +1445,7 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
 ///
 /// It refuses a source whose schema is not the start of the schema of this build, field for field (C5): then a
 /// field of a segment would be read under another number.
-fn relink(root: &Path, live: &Path, gen: &Path, source: &Source, tail_bytes: u64, opts: &Options) -> Result<()> {
+fn relink(root: &Path, live: &Path, gen: &Path, source: &Source, tail_bytes: u64, opts: &Options, progress: &UpgradeProgress) -> Result<()> {
     let ours = serde_json::to_value(schema()).map_err(std::io::Error::other)?;
     let ours = ours.as_array().ok_or_else(|| refuse("the schema of this build is not a list of fields".to_string()))?;
     let no_links = testing::UPGRADE_NO_LINKS.load(Relaxed);
@@ -1453,6 +1466,7 @@ fn relink(root: &Path, live: &Path, gen: &Path, source: &Source, tail_bytes: u64
         }
         let files = live_files(&meta);
         for (i, name) in files.iter().enumerate() {
+            progress.go_on()?;
             let (a, b) = (from.join(name), to.join(name));
             if no_links || fs::hard_link(&a, &b).is_err() {
                 // Copies need the room of the files: asked once, for this file and all after it of this index.

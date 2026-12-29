@@ -15,7 +15,7 @@ use super::magpie_s3::{self, prepare, restore, sync, Ack, Bucket, Manifest, Read
 use super::{found, look_into, PLANTED};
 
 fn options() -> Options {
-    Options { durability: Durability::Os, commit_interval: None, ..Default::default() }.packs_for_a_test(Duration::from_secs(1 << 32), Duration::from_secs(1 << 20))
+    testing::packs_for_a_test(Options { durability: Durability::Os, commit_interval: None, ..Default::default() }, Duration::from_secs(1 << 32), Duration::from_secs(1 << 20))
 }
 
 /// The whole export and the answers of questions with a text: two stores with the same of it have the same spans.
@@ -105,7 +105,7 @@ pub fn traffic_and_a_purge(b: &Arc<Bucket>, dir: &Path, ack: Ack, steps: usize) 
         let spans = told(&format!("first{k}"), k * 1_000_000, "nothing", 4);
         change(&|s| drop(s.write(spans.clone()).unwrap()), &|_| {});
     }
-    store.pack_for_a_test(&["first0".into(), "first1".into(), "first2".into(), "first3".into()]).unwrap();
+    testing::pack_for_a_test(&store, &["first0".into(), "first1".into(), "first2".into(), "first3".into()]).unwrap();
     up.wait_uploaded(Duration::from_secs(60)).unwrap();
     let is_a_state = |got: &(String, Vec<String>), from: usize, what: &str| {
         let w = world.read().unwrap();
@@ -145,7 +145,7 @@ pub fn traffic_and_a_purge(b: &Arc<Bucket>, dir: &Path, ack: Ack, steps: usize) 
                 }
                 if i % 4 == 3 {
                     let names: Vec<String> = world.read().unwrap().0.keys().cloned().collect();
-                    store.pack_for_a_test(&names).unwrap();
+                    testing::pack_for_a_test(&store, &names).unwrap();
                     n[0].fetch_add(1, Relaxed);
                 }
                 if i % 6 == 5 {
@@ -209,7 +209,7 @@ pub fn traffic_and_a_purge(b: &Arc<Bucket>, dir: &Path, ack: Ack, steps: usize) 
     let names: Vec<String> = world.read().unwrap().0.keys().cloned().chain(["other".into()]).collect();
     let spans = told("other", 2, "nothing", 5);
     change(&|s| drop(s.write(spans.clone()).unwrap()), &|_| {});
-    store.pack_for_a_test(&names).unwrap();
+    testing::pack_for_a_test(&store, &names).unwrap();
     up.wait_uploaded(Duration::from_secs(60)).unwrap();
     let (places, _) = in_the_bucket(b, &dir.join("look"), &[secret]);
     assert!(places.iter().any(|p| p.starts_with("a row of a pack")), "{ack:?}: the look does not find the word before the purge: {places:?}");
@@ -287,7 +287,7 @@ pub fn many_packs_and_a_large_one(b: &Arc<Bucket>, dir: &Path) -> String {
         control.write(spans.clone()).unwrap();
         store.write(spans).unwrap();
         store.commit().unwrap();
-        store.pack_for_a_test(&[format!("run{k:03}")]).unwrap();
+        testing::pack_for_a_test(&store, &[format!("run{k:03}")]).unwrap();
     }
     let large: Vec<Span> = (0..12)
         .map(|t| {
@@ -300,7 +300,7 @@ pub fn many_packs_and_a_large_one(b: &Arc<Bucket>, dir: &Path) -> String {
     control.commit().unwrap();
     store.write(large.clone()).unwrap();
     store.commit().unwrap();
-    let packs = store.pack_for_a_test(&large.iter().map(|s| s.trace_id.clone()).collect::<Vec<_>>()).unwrap();
+    let packs = testing::pack_for_a_test(&store, &large.iter().map(|s| s.trace_id.clone()).collect::<Vec<_>>()).unwrap();
     let size = packs.last().unwrap().3;
     assert!(packs.len() == 201 && size > 10 << 20, "{} packs, the last of {size} bytes", packs.len());
     up.wait_uploaded(Duration::from_secs(120)).unwrap();
@@ -357,7 +357,7 @@ pub fn many_packs_and_a_large_one(b: &Arc<Bucket>, dir: &Path) -> String {
         s.write(told("after", 7, PLANTED[3], 3)).unwrap();
         s.commit().unwrap();
     }
-    store.pack_for_a_test(&["after".into()]).unwrap();
+    testing::pack_for_a_test(&store, &["after".into()]).unwrap();
     up.wait_uploaded(Duration::from_secs(120)).unwrap();
     let want = answers(&control).unwrap();
     let last = newest(b);
