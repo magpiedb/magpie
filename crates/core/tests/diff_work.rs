@@ -117,12 +117,17 @@ fn store(batches: impl IntoIterator<Item = Vec<Span>>) -> Fixture {
 
 fn store_with(pieces: bool, batches: impl IntoIterator<Item = Vec<Span>>) -> Fixture {
     let dir = Tmp::new();
-    let st = Store::open(&dir.0, Options { durability: Durability::None, commit_interval: None, docstore_block_bytes: BLOCK, pieces, ..Default::default() }).unwrap();
+    let options = || Options { durability: Durability::None, commit_interval: None, docstore_block_bytes: BLOCK, pieces, ..Default::default() };
+    let st = Store::open(&dir.0, options()).unwrap();
     for b in batches {
         st.write(b).unwrap();
         st.commit().unwrap();
     }
-    Fixture(st, dir)
+    // The merges of the commits end here: `close` waits for them. A read-only store follows its writer on its own, and
+    // a merge that ends between the two diffs of a test takes the kept blocks of the old segments with it (seen once
+    // on a slow machine: the second diff unpacked 1 block).
+    st.close().unwrap();
+    Fixture(Store::open(&dir.0, options()).unwrap(), dir)
 }
 
 /// (blocks unpacked, the most bytes at one time) of the first diff of a store that was just opened, and of the same diff
