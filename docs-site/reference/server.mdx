@@ -57,6 +57,8 @@ A wrong flag prints its reason and one line that points to `--help`, with exit c
 | `--upgrade` | `never` | What the server does with a store of an older format. `never`: it does not start, changes nothing and names the commands. `auto`: it upgrades the store at its start (with tenants: at the first request of the tenant) and answers `503` until it is done; no old copy is kept.  See [Upgrade a store](/operations/upgrade). |
 | `--pieces` | `on` | Keep a repeated piece of a long text once (a pointer), in every store. `--pieces off` writes every new text whole. A store opens with either value. Up to 0.3.0 the default was off. |
 | `--store-block-kb` | `1024` | The stored spans are packed in blocks of about this size (4 to 16384), in every store. Smaller: faster reads of spans and previews, more disk. For new files only. Since 0.3.0. See [Block size](#block-size). |
+| `--pack-after` | not set | From the next release. The texts of a trace go into a pack file when each of its spans started longer ago than this (`7d`), in every store. Not set: no pack is made. See [The tight pack](/operations/tight-pack). |
+| `--pack-scan-mb` | `2048` | From the next release. The most packed text, in MiB, that one text search may open. A search over it gets `400`. |
 
 The default addresses accept local connections only. Before you accept traces from other machines (`--http-addr 0.0.0.0:4318`), turn on API keys and TLS, or use a private network.
 
