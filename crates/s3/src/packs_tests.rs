@@ -372,7 +372,7 @@ fn a_question_reads_a_pack_with_the_same_requests_in_every_run() {
                 // Warm: nothing is asked again.
                 assert_eq!((ask(&store), r.s3.take_gets()), (answer, vec![]), "{what}: a warm question made a request");
                 // Of each pack: the first request is the one for its end, and no byte comes twice.
-                let mut kinds = BTreeMap::from([("ends", 0u64), ("frames and lists", 0), ("other files", 0)]);
+                let mut kinds = BTreeMap::from([("ends", 0u64), ("frames and lists", 0), ("blocks of other files", 0)]);
                 for name in &packed {
                     let at = &m.files[name];
                     let of: Vec<_> = gets.iter().filter(|(k, _)| *k == at.key).map(|g| g.1.clone()).collect();
@@ -385,7 +385,11 @@ fn a_question_reads_a_pack_with_the_same_requests_in_every_run() {
                     let mut blocks = BTreeSet::new();
                     of.iter().flat_map(|g| g.start / block_bytes..g.end.div_ceil(block_bytes)).for_each(|b| assert!(blocks.insert(b), "{what}: block {b} came twice: {of:?}"));
                 }
-                *kinds.get_mut("other files").unwrap() = gets.iter().filter(|(k, _)| !k.ends_with(".pack")).count() as u64;
+                // Of the other files: the blocks. Since gate 7 the packs are asked on threads of their own, next to the live
+                // part, and two threads that need one block of a column at the same moment both ask for it (finding 8 of the
+                // review of gate 9b). So the count of those requests can be a few more in a run; what is read is the same.
+                let others: BTreeSet<(&String, u64)> = gets.iter().filter(|(k, _)| !k.ends_with(".pack")).flat_map(|(k, g)| (g.start / block_bytes..g.end.div_ceil(block_bytes)).map(move |b| (k, b))).collect();
+                *kinds.get_mut("blocks of other files").unwrap() = others.len() as u64;
                 let bytes: u64 = gets.iter().filter(|(k, _)| k.ends_with(".pack")).map(|g| g.1.end - g.1.start).sum();
                 seen.push((kinds, bytes));
             }

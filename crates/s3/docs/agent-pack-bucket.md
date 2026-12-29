@@ -160,7 +160,8 @@ A cloud container with 4 CPUs, Linux, as root. Counts, no times. `F` is `--featu
 
 ### Counts of requests
 
-`results/pack-gate9b/requests-memory.json` and `requests-minio.json`, the same in every run of one store. On MinIO, 6
+`results/pack-gate9b/requests-memory.json` and `requests-minio.json`, the same in every run of one store. Since gate 7
+a run can have a few requests more: two threads that need one block of a column at once both ask for it. On MinIO, 6
 packs, blocks of 4 KiB, an empty cache:
 
 | question | requests | packs opened | frames |
