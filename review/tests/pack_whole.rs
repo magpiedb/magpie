@@ -144,3 +144,54 @@ fn the_whole_way_of_a_user() {
         assert_eq!(named, files, "{}", when("the files of packs/ and the packs of the commit"));
     }
 }
+
+/// A late span of a packed trace, then a delete by a text that only packed spans hold, a close with the log, a purge.
+#[test]
+fn a_delete_by_a_text_of_packed_spans() {
+    testing::PACK_THREAD[3].store(1, Relaxed);
+    for pieces in [true, false] {
+        let when = |w: &str| format!("pieces {pieces}: {w}");
+        let opts = Options { durability: Durability::Os, ..options(pieces) };
+        let mut p = Pair::with("whole-delete", opts, None, false);
+        let mut rng = Rng(43);
+        for (i, t) in ["a", "b", "c"].iter().enumerate() {
+            p.write(run(&mut rng, t, 6, i as i64 * HOUR), false);
+        }
+        let words = ["zebrafinchone", "zebrafinchtwo", "zebrafinchlate"];
+        p.write(planted("secret1", words[0], 2 * HOUR), false);
+        p.write(planted("secret2", words[1], 3 * HOUR), false);
+        p.publish(&["a".to_string(), "secret1".into(), "secret2".into(), "b".into()]);
+        // A late span of a packed trace: live, next to its packed spans.
+        let mut late = Span::new("secret2", "secret2-late", "tool_call", 3 * HOUR + 50);
+        late.input = format!("a late span with {}", words[2]);
+        p.write(vec![late], false);
+        p.commit();
+        p.same(&when("a late span"));
+        let c = texts(&when("a late span"), &p, &words);
+        assert_eq!((c[0], c[6], c[12]), (4, 4, 1), "{c:?}");
+
+        // Delete every trace with a span that has the first word (packed) or the late word (live).
+        let what = |w: &str| DeleteTraces::Filter(TraceFilter { any_span: vec![Filter { text: Some(Text::Words(w.to_string())), ..Default::default() }], ..Default::default() });
+        let reports: Vec<_> = p.stores.as_ref().unwrap().iter().map(|st| st.delete_traces(&what(words[0])).unwrap()).collect();
+        assert_eq!((reports[0].traces_deleted, reports[0].spans_deleted), (reports[1].traces_deleted, reports[1].spans_deleted), "{}", when("the delete by a packed text"));
+        assert_eq!((reports[0].traces_deleted, reports[0].spans_deleted), (1, 4));
+        let reports: Vec<_> = p.stores.as_ref().unwrap().iter().map(|st| st.delete_traces(&what(words[2])).unwrap()).collect();
+        assert_eq!((reports[0].traces_deleted, reports[0].spans_deleted), (reports[1].traces_deleted, reports[1].spans_deleted), "{}", when("the delete by a late text"));
+        assert_eq!((reports[0].traces_deleted, reports[0].spans_deleted), (1, 5));
+        p.model.spans.retain(|k, _| !k.0.starts_with("secret"));
+        // The stores close with what the log has, and open again.
+        p.reopen();
+        p.same(&when("after the deletes and the open"));
+        assert!(texts(&when("after the deletes"), &p, &words).iter().step_by(3).all(|n| *n == 0));
+        p.packed().purge_deleted().unwrap();
+        p.control().purge_deleted().unwrap();
+        let live = magpiedb::internals::live_folder(&p.dirs[0]).unwrap();
+        let (places, looked) = found(&live, &words);
+        assert!(places.is_empty(), "{}: {places:?}", when("after the purge"));
+        assert!(looked.packs >= 1, "{looked:?}");
+        p.same(&when("after the purge"));
+        // The log too: a purge promises the index files; what does the folder of the store hold as a whole?
+        let (places, _) = found(&p.dirs[0], &words);
+        println!("{}: the whole store folder after the purge: {places:?}", when("note"));
+    }
+}
