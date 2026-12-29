@@ -242,15 +242,31 @@ fn one_writer_and_three_readers() {
     w.write_round(0);
     let history = w.history.clone();
     // Small blocks; the default; small blocks and a cache that is always full.
-    let opts = [(8u64 << 10, 1u64 << 30), (256 << 10, 1 << 30), (8 << 10, 48 << 10)];
-    let caches: Vec<PathBuf> = (0..3).map(|i| work.join(format!("cache-{i}"))).collect();
-    let readers: Vec<(Arc<Reader>, Arc<Store>)> = (0..3)
+    let mut opts = vec![(8u64 << 10, 1u64 << 30), (256 << 10, 1 << 30), (8 << 10, 48 << 10)];
+    let mut caches: Vec<PathBuf> = (0..3).map(|i| work.join(format!("cache-{i}"))).collect();
+    // `REVIEW_SHARED`: the readers 0 and 1 use ONE cache dir (not refused today). The end checks of the folder then
+    // say what two readers leave there.
+    let shared = std::env::var("REVIEW_SHARED").is_ok();
+    if shared {
+        (opts[1], caches[1]) = (opts[0], caches[0].clone());
+    }
+    // `REVIEW_COPY`: a fourth reader that keeps a full copy and answers from it.
+    let with_copy = std::env::var("REVIEW_COPY").is_ok();
+    if with_copy {
+        opts.push((8 << 10, 1 << 30));
+        caches.push(work.join("cache-3"));
+    }
+    let readers: Vec<(Arc<Reader>, Arc<Store>)> = (0..opts.len())
         .map(|i| {
             let r = Reader::open(&bucket(m, "stress"), &caches[i], ReaderOptions { block_bytes: opts[i].0, cache_bytes: opts[i].1, refresh: None }).unwrap();
             let s = Arc::new(r.store().unwrap());
+            if i == 3 {
+                r.keep_copy(&work.join("copy"), magpie_s3::CopyOptions { min_free_bytes: Some(0), ..Default::default() }).unwrap();
+            }
             (r, s)
         })
         .collect();
+    let (uploaded, copy_answered) = (AtomicU64::new(0), AtomicU64::new(0));
     let (stop, newest_round) = (AtomicBool::new(false), AtomicU64::new(0));
     let seen: Mutex<Vec<Seen>> = Mutex::default();
     let errors: Mutex<BTreeMap<String, u64>> = Mutex::default();
@@ -273,7 +289,7 @@ fn one_writer_and_three_readers() {
                 }
             });
             for k in 0..4u64 {
-                let (newest_round, seen) = (&newest_round, &seen);
+                let (newest_round, seen, uploaded, copy_answered) = (&newest_round, &seen, &uploaded, &copy_answered);
                 scope.spawn(move || {
                     let mut rng = Rng(100 + i as u64 * 10 + k);
                     let mut mine = Vec::new();
@@ -289,7 +305,12 @@ fn one_writer_and_three_readers() {
                             Ok((words, all, span.map(|sp| sp.input.starts_with(&format!("{WORD}{round} common ")))))
                         });
                         // The folders move before the store loads: no query that ended saw a newer manifest than this.
-                        let after = r.manifest();
+                        // (While a copy answers the folders stand still: there the bound is the newest manifest that the
+                        // writer waited for, and one state more, see the check.)
+                        let after = if i == 3 { u64::MAX - uploaded.load(Relaxed) } else { r.manifest() };
+                        if i == 3 && r.copy().is_some_and(|c| c.answers) {
+                            copy_answered.fetch_add(1, Relaxed);
+                        }
                         match res {
                             // A span with another text is its own kind of wrong: never "not there".
                             Ok((_, _, Some(false))) => panic!("reader {i}: the first span of round {round} has another text"),
@@ -311,6 +332,7 @@ fn one_writer_and_three_readers() {
                 w.delete_round(rounds - 2);
                 removed += w.purge();
             }
+            uploaded.store(w.history.lock().unwrap().last().unwrap().0, Relaxed);
             if rounds % 5 == 0 && caches.iter().any(|c| !dir_state(c, &HashSet::new()).3.is_empty()) {
                 planted_seen.fetch_add(1, Relaxed);
             }
@@ -340,8 +362,16 @@ fn one_writer_and_three_readers() {
         for _ in 0..3 {
             let _ = r.refresh(s);
         }
+        // A copy moves after its download.
+        let end = Instant::now() + Duration::from_secs(20);
+        while i == 3 && r.json()["manifest"].as_u64() != Some(n) && Instant::now() < end {
+            let _ = r.refresh(s);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = r.refresh(s);
         let j = r.json();
-        if j["manifest"].as_u64() != Some(n) {
+        // (A copy that has the files of a manifest keeps the number it shows when only the lease was renewed.)
+        if j["manifest"].as_u64() != Some(n) && i != 3 {
             broken.push(format!("reader {i} shows manifest {} and the newest is {n}", j["manifest"]));
         }
         let (strangers, bytes, files, planted) = dir_state(&caches[i], &names);
@@ -363,7 +393,11 @@ fn one_writer_and_three_readers() {
         println!("REVIEW-HISTORY {:?}", &history[..history.len().min(14)]);
     }
     let lowest = |n: u64| history.iter().rposition(|(m, _)| *m <= n).unwrap_or(0);
-    let highest = |n: u64| history.iter().position(|(m, _)| *m >= n).unwrap_or(history.len() - 1);
+    let highest = |n: u64| match n > u64::MAX / 2 {
+        // The reader with a copy: the newest manifest the writer had waited for, and the three points of its next round.
+        true => (history.iter().position(|(m, _)| *m >= u64::MAX - n).unwrap_or(history.len() - 1) + 3).min(history.len() - 1),
+        false => history.iter().position(|(m, _)| *m >= n).unwrap_or(history.len() - 1),
+    };
     let seen = seen.into_inner().unwrap();
     let mut wrong = 0;
     for a in &seen {
@@ -383,9 +417,12 @@ fn one_writer_and_three_readers() {
     println!(
         "REVIEW-STRESS {}",
         serde_json::json!({"seconds": secs, "graceMs": grace.as_millis() as u64, "rounds": rounds, "manifests": n, "docsPurged": removed, "answers": seen.len(), "answersCheckedAgainstOneState": one_state,
-            "wrongAnswers": wrong, "errors": *errors.lock().unwrap(), "refreshes": refreshes.load(Relaxed), "refreshErrors": refresh_errors.load(Relaxed),
+            "wrongAnswers": wrong, "twoReadersInOneCacheDir": shared, "answersWhileTheCopyAnswered": copy_answered.load(Relaxed), "errors": *errors.lock().unwrap(), "refreshes": refreshes.load(Relaxed), "refreshErrors": refresh_errors.load(Relaxed),
             "checksThatSawPlantedBytesInACacheDuringTheRun": planted_seen.load(Relaxed), "readersAtTheEnd": ends, "broken": broken})
     );
+    for (r, _) in &readers {
+        r.stop_copy();
+    }
     drop(readers);
     w.up.finish().unwrap();
     assert!(broken.is_empty(), "{broken:#?}");
