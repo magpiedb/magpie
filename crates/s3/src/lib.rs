@@ -210,7 +210,8 @@ pub mod testing {
             /// Every GET of a range: the key and the range.
             gets: Mutex<Vec<(String, std::ops::Range<u64>)>>,
             lists: AtomicUsize,
-            /// A PUT of a key with this ending takes 200 ms, and a PUT that is refused waits until one of them has begun.
+            /// A PUT of a key with this ending takes 200 ms, and a PUT that is refused waits until one of them has begun
+            /// (at the most 2 s).
             pub slow: Mutex<Option<&'static str>>,
             pub slow_begun: AtomicBool,
             /// While this is on, such a PUT does not end.
@@ -275,7 +276,10 @@ pub mod testing {
                     }
                 }
                 let no = (self.refuse.lock().unwrap())(key.as_ref());
-                while no && slow.is_some() && !self.slow_begun.load(Relaxed) {
+                // Not for ever: a renewal beside an upload stops the files while it waits for its manifest, so on a busy
+                // machine the slow PUT may not have begun and cannot begin. The client gives such a request up after 2 s.
+                let since = std::time::Instant::now();
+                while no && slow.is_some() && !self.slow_begun.load(Relaxed) && since.elapsed() < Duration::from_secs(2) {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
                 let fault = if key.as_ref().starts_with(crate::row::FOLDER) { self.creates.lock().unwrap().pop_front().flatten() } else { None };
