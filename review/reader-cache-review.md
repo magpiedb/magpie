@@ -1,4 +1,4 @@
-REVIEW IN WORK
+VERDICT: GO ON
 
 # Review of the reader cache repair (`claude/fix-reader-cache`, `7ff22905`)
 
@@ -16,7 +16,7 @@ Limits: a local MinIO from `go install`, one Linux machine with 4 cores, a small
 
 ## Findings
 
-No finding is a MUST FIX. Lines are of `crates/s3/src/reader.rs` at `7ff22905`.
+No finding is a MUST FIX, so the repair can go on. Findings 1 to 4 are worth a change before the release text promises the removal. Lines are of `crates/s3/src/reader.rs` at `7ff22905`.
 
 ### 1. SHOULD: a block file that is not removed stays, and nothing says so
 
@@ -104,14 +104,16 @@ No finding is a MUST FIX. Lines are of `crates/s3/src/reader.rs` at `7ff22905`.
 |---|---|
 | the builder's server test, 30 runs | 30 pass |
 | `cargo test --release -p magpie-s3` | 96 passed, 0 failed, 2 ignored (my two counts); my 4 MinIO tests pass |
-| `cargo test --release -p magpie-server` | SERVER-COUNTS |
-| `cargo check --workspace --all-targets` | CHECK-RESULT |
+| `cargo test --release -p magpie-server` | 637 passed, 0 failed, 3 ignored; in it `--test s3`: 97 passed, 0 failed, 11 NOT RUN |
+| `cargo check --workspace --all-targets` | passes |
 
 `the_flags_of_the_login_are_checked` was skipped: it hangs as root, as the builder said. I did not run it.
 
+The 11 NOT RUN: 9 upgrade tests (they need a build with `magpiedb/test-next-format`) and 2 that need a server of 0.4.0.
+
 ## What I did not check
 
-- Amazon S3, macOS, the MinIO of CI, the older servers, the 9 upgrade tests, `s3-planted.sh`.
+- Amazon S3, macOS, the MinIO of CI, the older servers, the 11 tests that were NOT RUN, `s3-planted.sh`.
 - Findings 6 and 7: by reading only.
 - A full disk, and a short block file after a crash of the machine (no flush before the rename; so before the repair too).
 - A large store. The files here have a few blocks each.
