@@ -320,7 +320,7 @@ fn a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay() {
     assert!(need > 0, "the phrase must need frames");
     st.close().unwrap();
     // The store before any delete: three copies of its folder.
-    let copies: Vec<PathBuf> = ["refused", "ran", "no-outcome", "no-outcome-with-room"].iter().map(|n| dir.0.join(n)).collect();
+    let copies: Vec<PathBuf> = ["refused", "ran", "no-outcome", "no-outcome-with-room", "two-deletes"].iter().map(|n| dir.0.join(n)).collect();
     for c in &copies {
         copy_dir(&first, c);
     }
@@ -348,6 +348,13 @@ fn a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay() {
     st.close().unwrap();
     let records: Vec<(u64, Vec<u8>)> = tape.0.lock().unwrap()[at..].to_vec();
     assert_eq!(records.len(), 2, "a delete and its outcome");
+    // A second delete, of the other runs, with its records.
+    let st = Store::open(&first, Options { log_sink: Some(tape.clone()), ..opts(u64::MAX) }).unwrap();
+    let more = DeleteTraces::Filter(TraceFilter { any_span: vec![phrase("please keep this run one two three four five six")], ..Default::default() });
+    assert_eq!(st.delete_traces(&more).unwrap().traces_deleted, 4);
+    st.close().unwrap();
+    let both: Vec<(u64, Vec<u8>)> = tape.0.lock().unwrap()[at..].to_vec();
+    assert_eq!(both.len(), 4, "two deletes, each with its outcome");
     // A replay with the outcome "ran", in an open with a limit of 1 byte: the limit is lifted, the same traces go.
     // And a replay of a log that stops before the outcome: that open decides, with its own limit.
     for (c, n, scan, want) in [(&copies[1], 2, 1, &kept), (&copies[2], 1, 1, &all), (&copies[3], 1, need, &kept)] {
@@ -366,6 +373,20 @@ fn a_delete_by_a_filter_over_the_work_limit_live_and_at_a_replay() {
             st.close().unwrap();
         }
     }
+    // The limit is lifted for ONE record (planted bug 7 of the review of gate 7: it stayed lifted). A log with the
+    // first delete and its outcome "ran", then the second delete with no outcome, in an open with a limit of 1 byte:
+    // the first runs again, and the second is decided by the limit of this open, so it is refused.
+    let wal = testing::live(&copies[4]).join("wal");
+    std::fs::create_dir_all(&wal).unwrap();
+    for (seq, bytes) in &both[..3] {
+        std::fs::write(wal.join(format!("{seq:020}.log")), bytes).unwrap();
+    }
+    let st = Store::open(&copies[4], opts(1)).unwrap();
+    assert_eq!(traces(&st), kept, "the second delete ran at a replay with a limit of 1 byte: the limit stayed lifted after the first");
+    st.close().unwrap();
+    let st = Store::open(&copies[4], opts(u64::MAX)).unwrap();
+    assert_eq!(traces(&st), kept, "the outcome of the second delete was not kept");
+    st.close().unwrap();
 }
 
 /// 200 PACKS WITH ROOM FOR 5. The account has room for the readers of five packs and the work of one thread. Counts

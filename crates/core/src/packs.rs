@@ -39,9 +39,10 @@ mod ask;
 /// The memory of the packs of the process (gate 7, 8.6).
 pub(crate) mod account;
 pub use account::{State as MemoryState, FLOOR as MEMORY_FLOOR, LIMIT as MEMORY_LIMIT, NAMES as MEMORY_NAMES};
-pub(crate) use ask::{fact_key, forget_segments, joined, limit_error, At, Joined, PackRows};
+pub(crate) use ask::{fact_key, forget_segments, joined, limit_error, At, Joined, Kept as KeptSegments, PackRows};
 pub use ask::{FIRST_GROUP, LARGEST_GROUP, MAX_HELPERS, SEARCH_NAMES, SETS as SEARCH_SETS, TOP_MOST};
-pub(crate) use ask::{FACTS as SEARCH_FACTS, ORDER as SEARCH_ORDER, SEARCHED, THREADS as SEARCH_THREADS};
+pub(crate) use ask::{FACTS as SEARCH_FACTS, LATER as SEARCH_LATER, ORDER as SEARCH_ORDER, PLANT as SEARCH_PLANT, SEARCHED, THREADS as SEARCH_THREADS};
+pub use ask::LATER_NAMES as SEARCH_LATER_NAMES;
 
 /// The folder of the pack files, in the folder of the span index.
 pub(crate) const DIR: &str = "packs";
@@ -436,6 +437,9 @@ pub(crate) struct Set {
     pub counts: Counts,
     /// Some: the set of a copy of the store (`Set::apart`), with the readers that it keeps, the last used last.
     apart: Option<Mutex<Vec<(u64, Arc<Pack>)>>>,
+    /// What the searches keep of the segments of this store (`ask::Kept`). It goes on from set to set, as the
+    /// counts do, and goes when the last set of the store does.
+    pub(crate) kept: Arc<KeptSegments>,
 }
 
 /// The readers that a set of `Set::apart` keeps. Its rows come in the order of time, and packs overlap in time only
@@ -462,7 +466,7 @@ impl Set {
     /// No pack: every store of a build with no packs, and a reader that has no store (the source of an upgrade).
     pub(crate) fn none() -> Arc<Set> {
         static NONE: OnceLock<Arc<Set>> = OnceLock::new();
-        NONE.get_or_init(|| Arc::new(Set { packs: Vec::new(), counts: Arc::default(), apart: None })).clone()
+        NONE.get_or_init(|| Arc::new(Set { packs: Vec::new(), counts: Arc::default(), apart: None, kept: Arc::default() })).clone()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -503,20 +507,22 @@ impl Set {
             }
             packs.push(Arc::new(open));
         }
-        // The counts of a store go on from set to set.
-        let counts = if had.packs.is_empty() { Arc::default() } else { had.counts.clone() };
-        Ok(Arc::new(Set { packs, counts, apart: None }))
+        // The counts of a store go on from set to set, and what its searches kept of its segments.
+        let (counts, kept) = if had.packs.is_empty() { (Arc::default(), KeptSegments::new()) } else { (had.counts.clone(), had.kept.clone()) };
+        Ok(Arc::new(Set { packs, counts, apart: None, kept }))
     }
 
     /// `open` for a COPY of the store that reads rows (the source of an upgrade in place, D-pack-int4-2): its readers
     /// are of `Open::apart`. It takes no byte of the account and never the lane, so the searches of other stores of
     /// the process do not wait for it, and it does not open a pack again for each row when the account has no room.
+    /// What the searches keep of its segments is its own too (`Set::open` after no set makes a new table): a copy has the
+    /// segment ids of the store it was made from, and counts its own deletes.
     pub(crate) fn apart(dir: &dyn Directory, named: &[Named]) -> Result<Arc<Set>> {
         let set = Set::open(dir, named, &Set::none())?;
         if set.is_empty() {
             return Ok(set);
         }
-        Ok(Arc::new(Set { packs: set.packs.clone(), counts: set.counts.clone(), apart: Some(Mutex::default()) }))
+        Ok(Arc::new(Set { packs: set.packs.clone(), counts: set.counts.clone(), apart: Some(Mutex::default()), kept: set.kept.clone() }))
     }
 
     fn reader(&self, open: &Arc<Open>) -> Result<RowReader> {

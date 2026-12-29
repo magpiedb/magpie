@@ -238,6 +238,9 @@ pub(crate) fn round(ctx: &Ctx, which: Which, shape: Shape) -> Result<AgainReport
     step(21);
     let folder = ctx.dir.join(packs::DIR);
     let mut changes: Vec<Change> = Vec::new();
+    // A pack that cannot be made again (a damaged file) does not stop the others (the review of gate 8, finding 3):
+    // they are made and committed, and then the round fails with the error of that pack.
+    let mut failed: Vec<(u64, Error)> = Vec::new();
     // The new files of this round go when the commit does not name them.
     let unnamed = |changes: &[Change], keep: &dyn Fn(usize) -> bool| {
         for (i, c) in changes.iter().enumerate() {
@@ -257,11 +260,21 @@ pub(crate) fn round(ctx: &Ctx, which: Which, shape: Shape) -> Result<AgainReport
                 report.skipped.push((old.id, "the store closes".into()));
                 break;
             }
-            Err(e) => {
-                unnamed(&changes, &|_| false);
-                return Err(e);
-            }
+            Err(e) => failed.push((old.id, e)),
         }
+    }
+    // The error of the round: of one pack as it came, of several with their ids and the first one.
+    let failure = |failed: Vec<(u64, Error)>| -> Option<Error> {
+        let ids: Vec<u64> = failed.iter().map(|f| f.0).collect();
+        let mut failed = failed.into_iter();
+        match (failed.next(), ids.len()) {
+            (None, _) => None,
+            (Some((_, e)), 1) => Some(e),
+            (Some((_, e)), n) => Some(refuse(format!("{n} packs were not made again (packs {ids:?}). The first: {e}"))),
+        }
+    };
+    if changes.is_empty() {
+        return failure(failed).map_or(Ok(report), Err);
     }
     step(24);
     let sent: Vec<(Named, Option<Named>)> = changes.iter().map(|c| (c.old.clone(), c.new.clone())).collect();
@@ -295,7 +308,13 @@ pub(crate) fn round(ctx: &Ctx, which: Which, shape: Shape) -> Result<AgainReport
     {
         let mut st = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
         st.packs_again += report.again.len() as u64;
+        if which == Which::Rule {
+            st.packs_again_rule += report.again.len() as u64;
+        }
         st.packs_let_go += report.let_go.len() as u64;
+    }
+    if let Some(e) = failure(failed) {
+        return Err(e);
     }
     if let Some(why) = not_removed {
         return Err(refuse(why));
@@ -309,6 +328,11 @@ pub(crate) fn tick(ctx: &Ctx, shape: Shape) {
     if ctx.closing() || ctx.shared.failed.lock().unwrap().is_some() {
         return;
     }
+    // After a round that failed the thread waits before the next one (the review of gate 8, finding 3): a pack that
+    // cannot be made again would be read, and every other due pack made and thrown away, after each job.
+    if WAIT.get().1.is_some_and(|until| std::time::Instant::now() < until) {
+        return;
+    }
     // A new file needs free disk, as a job does (section 11).
     if ctx.space.low(pending(&ctx.shared)).is_some() {
         return;
@@ -318,7 +342,7 @@ pub(crate) fn tick(ctx: &Ctx, shape: Shape) {
         round(ctx, Which::Rule, shape)
     }));
     let error = match ran {
-        Ok(Ok(_)) => return,
+        Ok(Ok(_)) => return WAIT.set((0, None)),
         Ok(Err(e)) => format!("a pack was not made again: {e}"),
         Err(_) => "the work that makes packs again panicked".to_string(),
     };
@@ -326,9 +350,19 @@ pub(crate) fn tick(ctx: &Ctx, shape: Shape) {
     if ctx.closing() || ctx.shared.failed.lock().unwrap().is_some() {
         return;
     }
+    // One minute after the first failure, then twice as long each time, to about an hour.
+    let failures = WAIT.get().0.saturating_add(1);
+    let wait = Duration::from_millis(testing::PACK_AGAIN_WAIT_MS.load(Relaxed)) * (1 << (failures - 1).min(6));
+    WAIT.set((failures, Some(std::time::Instant::now() + wait)));
     let mut st = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
     st.again_failed += 1;
     st.last_error = Some(error);
+}
+
+thread_local! {
+    /// For the thread of the jobs of ONE store (`tick` runs on no other thread): the rounds that failed in a row,
+    /// and the moment before which it starts no round.
+    static WAIT: std::cell::Cell<(u32, Option<std::time::Instant>)> = const { std::cell::Cell::new((0, None)) };
 }
 
 /// The shape of the packs that the purge and a test make again: `SHAPE`, or the small frames of the tests of the
@@ -471,10 +505,26 @@ impl Store {
     /// The part of `purge_deleted` for the packs (section 9, steps 3 and 4), after its merges: every pack with a
     /// dead row is made again from its live rows, a pack with no live row leaves, and one commit names the new
     /// generations. The call waits for it. The caller holds the turn of the pack work.
-    pub(super) fn purge_packs(&self, report: &mut PurgeReport) -> Result<()> {
+    ///
+    /// `turn`: the caller holds the turn (always, but for a purge from inside a job of a test). Then no pack work
+    /// runs, and at the end every name in `packs/` that the commit does not name is removed, as at an open
+    /// (`clean_packs`): the old file of an earlier purge or round that could not be removed, the new file of a round
+    /// that failed. A name that cannot be removed is the error of the purge (the review of gate 8, finding 2): it
+    /// may hold deleted text.
+    pub(super) fn purge_packs(&self, report: &mut PurgeReport, turn: bool) -> Result<()> {
         let Some(front) = &self.front else { return Ok(()) };
         step(33);
-        let done = round(&front.pack, Which::EveryDead, shape())?;
+        let done = round(&front.pack, Which::EveryDead, shape());
+        let swept = match turn && self.fields.pk.is_some() {
+            true => {
+                let named = front.pack.snap.lock().unwrap().2.named();
+                super::publish::clean_packs(&front.pack.dir, &named).map(drop)
+            }
+            false => Ok(()),
+        };
+        // The error of a pack that was not made again first: it says more than the file that it left.
+        let done = done?;
+        swept?;
         if let Some((id, why)) = done.skipped.first() {
             // Nothing was promised for a pack that another commit took away (a drop), but a pack that was not made
             // again still holds its dead rows.

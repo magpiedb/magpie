@@ -1520,6 +1520,16 @@ pub mod testing {
     pub fn pack_fact_counts() -> [u64; 2] {
         std::array::from_fn(|i| crate::packs::SEARCH_FACTS[i].load(std::sync::atomic::Ordering::Relaxed))
     }
+    /// What the repairs of the reviews of gates 7 and 8 count in this process (`PACK_LATER_NAMES`).
+    pub fn pack_later_counts() -> [u64; 3] {
+        std::array::from_fn(|i| crate::packs::SEARCH_LATER[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub use crate::packs::SEARCH_LATER_NAMES as PACK_LATER_NAMES;
+    /// Plants a fault in the searches of packs of the process, for a test that must see its guard work (0: none; the
+    /// numbers: `packs::ask::PLANT`). Returns what was set.
+    pub fn pack_ask_plant(fault: usize) -> usize {
+        crate::packs::SEARCH_PLANT.swap(fault, std::sync::atomic::Ordering::Relaxed)
+    }
     /// The memory account of the packs of the process (gate 7, packs/account.rs): its limit, its floor, what it
     /// holds, the most it held, its counts (`PACK_MEMORY_NAMES`).
     pub fn pack_memory() -> crate::packs::MemoryState {
@@ -1530,8 +1540,14 @@ pub mod testing {
     pub fn pack_loaded(store: &super::Store) -> crate::Result<(usize, usize, usize)> {
         store.spans().1.loaded()
     }
+    /// What the searches of this store keep of its segments (`packs::ask::Kept`): the segments in its table, and
+    /// the segments of its last commit of spans. The table is of the store and goes when it closes.
+    pub fn pack_kept_segments(store: &super::Store) -> (usize, usize) {
+        let (s, packs) = store.spans();
+        (packs.kept.len(), s.segment_readers().len())
+    }
     /// Sets the limit and the floor of that account for the whole process, and starts its counts again. Returns
-    /// what they were. Also forgets what the searches kept of the segments.
+    /// what they were. Also forgets what the searches kept of the segments, in every store.
     pub fn set_pack_memory(limit: usize, floor: usize) -> (usize, usize) {
         crate::packs::forget_segments();
         crate::packs::account::account().set(limit, floor)
@@ -1592,6 +1608,11 @@ pub mod testing {
     /// The thread of the pack jobs (`Options::pack_after`) starts a job this often (ms).
     #[cfg(feature = "test-next-format")]
     pub static PACK_PERIOD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+    /// How long the thread of the jobs waits after a round of packs made again that failed, before its next round
+    /// (store/pack_again.rs, `tick`). Twice as long after each further failure, to 64 times. A round that passes
+    /// ends the wait.
+    #[cfg(feature = "test-next-format")]
+    pub static PACK_AGAIN_WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
     /// For the jobs of that thread: the quiet time (ms), the least new text of a pack, the new text that closes one,
     /// and 1 for small frames and pages. `u64::MAX`: as the product (one hour, 16 MiB, 64 MiB).
     #[cfg(feature = "test-next-format")]
@@ -6579,7 +6600,7 @@ impl Store {
             }
             let dir = |p: &Path| -> Result<IndexDir> { Ok(IndexDir::open(p).map_err(tantivy::TantivyError::from)?) };
             let folders = [dir(&path)?, dir(&tpath)?];
-            return Store::read_only(Box::new(folders[0].clone()), Box::new(folders[1].clone()), Some((root, path, folders)));
+            return Store::read_only(Box::new(folders[0].clone()), Box::new(folders[1].clone()), Some((root, path, folders)), pack_scan_of(&opts));
         }
         // A generation folder is not a store folder (U10): asked before the lock, which makes a file.
         crate::door::not_a_generation(&root)?;
@@ -7171,11 +7192,13 @@ impl Store {
     // docs/S3.md. Before Tantivy opens the segments of a commit, the end of each of their files is read, all files at
     // once. `Store::open` read-only asks the writer lock of the store folder if a writer runs.
     pub fn open_on(spans: impl Directory, traces: impl Directory) -> Result<Store> {
-        Store::read_only(Box::new(spans), Box::new(traces), None)
+        Store::read_only(Box::new(spans), Box::new(traces), None, PACK_SCAN_BYTES)
     }
 
-    /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
-    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, on: Option<(PathBuf, PathBuf, [IndexDir; 2])>) -> Result<Store> {
+    /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own. `pack_scan`: the work
+    /// limit of a search in packs: `Options::pack_scan_bytes` of `Store::open`, the start value for `open_on`, which
+    /// takes no options.
+    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, on: Option<(PathBuf, PathBuf, [IndexDir; 2])>, pack_scan: u64) -> Result<Store> {
         crate::json::check_build()?;
         let (path, folders) = on.map(|(root, live, folders)| ((root, live), folders)).unzip();
         let what = path.as_ref().map_or("the store".to_string(), |p| p.0.display().to_string());
@@ -7227,7 +7250,7 @@ impl Store {
             term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1], false)),
             span_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[0], true)),
             word_limit: crate::contains::MAX_WORDS,
-            pack_scan: PACK_SCAN_BYTES,
+            pack_scan,
             fields: Fields::new(&follow.indexes[0].schema())?,
             front: None,
             commits: None,

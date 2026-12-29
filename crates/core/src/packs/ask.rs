@@ -75,6 +75,11 @@ pub(crate) static SEARCHED: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 /// What the conditions on facts read in this process (`testing::pack_fact_counts`): segments that one was asked of,
 /// and documents that it gave there.
 pub(crate) static FACTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// What the repairs of the reviews count (`testing::pack_later_counts`, `LATER_NAMES`).
+pub const LATER_NAMES: [&str; 3] = ["answers turned into document sets in the lane", "searches stopped: nobody waits for the answer", "searches of packs that waited for an earlier condition of their call"];
+pub(crate) static LATER: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// A test plants a fault here (`testing::pack_ask_plant`). 0: none. 1: the search of the packs panics.
+pub(crate) static PLANT: AtomicUsize = AtomicUsize::new(0);
 /// A test sets the number of threads of a search of packs (0: `Limits::default`).
 pub(crate) static THREADS: AtomicUsize = AtomicUsize::new(0);
 /// A test sets the order in which the packs of a group are asked (0: their order; else the seed of a shuffle).
@@ -130,6 +135,53 @@ struct AtIn {
     packs: Arc<Set>,
     /// Where the live documents of each pack are, read once for all conditions of one call.
     places: Mutex<Option<Arc<Places>>>,
+    /// The conditions of this call that began to ask the packs, in the order in which they began (`Turn`).
+    turns: Mutex<Vec<Arc<Told>>>,
+}
+
+/// What one condition of a call tells the later ones: the plain bytes of the frames that it must open (8.4).
+#[derive(Default)]
+struct Told {
+    need: Mutex<Option<u64>>,
+    told: Condvar,
+}
+
+/// The place of one condition among those of its call. THE WORK LIMIT IS OF ONE CALL (8.4; the review of gate 7,
+/// finding 4): a trace filter has a `PackRows` for each of its conditions, and each alone had the whole limit. A
+/// condition now waits, before it takes anything, until every condition that began before it has said what it
+/// needs, and has what they left. The order is the order in which the conditions began, on the thread of the call:
+/// so the same call is refused in every run, with the same words.
+struct Turn {
+    earlier: Vec<Arc<Told>>,
+    mine: Arc<Told>,
+}
+
+impl Turn {
+    /// The bytes that the conditions before this one need. It waits for each of them; none of them waits for this one.
+    fn before(&self) -> u64 {
+        let mut sum = 0u64;
+        for t in &self.earlier {
+            let mut need = t.need.lock().unwrap_or_else(|e| e.into_inner());
+            while need.is_none() {
+                need = t.told.wait(need).unwrap_or_else(|e| e.into_inner());
+            }
+            sum = sum.saturating_add(need.unwrap_or(0));
+        }
+        sum
+    }
+
+    /// Says what this condition needs. The first word counts.
+    fn tell(&self, bytes: u64) {
+        self.mine.need.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(bytes);
+        self.mine.told.notify_all();
+    }
+}
+
+impl Drop for Turn {
+    /// A condition that ended with no word (an error, a panic) needs nothing: nobody waits for ever.
+    fn drop(&mut self) {
+        self.tell(0)
+    }
 }
 
 /// One pack in one segment: the first and the last live document that names it, and the times of those documents.
@@ -150,10 +202,94 @@ struct SegPacks {
     packs: Vec<SegPack>,
     _lease: Lease,
 }
-type SegKey = (SegmentId, Option<u64>);
-static SEGMENTS: Mutex<Option<HashMap<SegKey, Arc<SegPacks>>>> = Mutex::new(None);
-/// The segments that are kept at most. With more, all go.
+/// The segments that one store keeps at most. With more, all go.
 const KEPT_SEGMENTS: usize = 4096;
+
+/// What the calls of ONE store keep of its segments: for each segment the packs of its live documents, at the
+/// highest delete number that a call saw. It belongs to the packs of the store (`Set::kept`) and goes with them
+/// when the store closes: a copy of the store folder has the same segment ids and counts its own deletes, so a
+/// table of the process gave one store the rows of the other (the review of gate 7, finding 1).
+#[derive(Default)]
+pub(crate) struct Kept {
+    segments: Mutex<HashMap<SegmentId, (Option<u64>, Arc<SegPacks>)>>,
+}
+
+/// Every table that lives, for the test door that counts memory from nothing (`forget_segments`).
+static TABLES: Mutex<Vec<std::sync::Weak<Kept>>> = Mutex::new(Vec::new());
+
+impl Kept {
+    pub(crate) fn new() -> Arc<Kept> {
+        let kept = Arc::new(Kept::default());
+        let mut all = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|k| k.strong_count() > 0);
+        all.push(Arc::downgrade(&kept));
+        kept
+    }
+
+    fn get(&self, seg: SegmentId, deletes: Option<u64>) -> Option<Arc<SegPacks>> {
+        self.segments.lock().unwrap_or_else(|e| e.into_inner()).get(&seg).filter(|k| k.0 == deletes).map(|k| k.1.clone())
+    }
+
+    /// One entry for a segment: a later delete number takes the place of the one before (finding 3). An older
+    /// snapshot that asks next to a newer one keeps nothing.
+    fn put(&self, seg: SegmentId, deletes: Option<u64>, made: &Arc<SegPacks>) {
+        let mut map = self.segments.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= KEPT_SEGMENTS && !map.contains_key(&seg) {
+            map.clear();
+        }
+        if map.get(&seg).is_none_or(|k| k.0 < deletes) {
+            map.insert(seg, (deletes, made.clone()));
+        }
+    }
+
+    /// The segments that a merge took away go, once they are more than the segments of the snapshot that asks.
+    fn only(&self, live: &[SegmentId]) {
+        let mut map = self.segments.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > 2 * live.len() + 8 {
+            map.retain(|seg, _| live.contains(seg));
+        }
+    }
+
+    /// For tests: the segments that are kept now.
+    pub(crate) fn len(&self) -> usize {
+        self.segments.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+/// The live packed documents of one segment, in their order, become one `SegPack` for each pack. The documents of
+/// a pack need not lie together (a segment that is sorted by trace mixes two packs): every run of them counts.
+#[derive(Default)]
+struct Fold {
+    by_id: HashMap<u64, SegPack>,
+    cur: Option<SegPack>,
+}
+
+impl Fold {
+    fn put(&mut self, p: SegPack) {
+        self.by_id.entry(p.id).and_modify(|q| (q.first, q.last, q.min, q.max, q.top) = (q.first.min(p.first), q.last.max(p.last), q.min.min(p.min), q.max.max(p.max), q.top.max(p.top))).or_insert(p);
+    }
+
+    fn add(&mut self, doc: DocId, id: u64, t: i64, row: u64) {
+        match &mut self.cur {
+            Some(p) if p.id == id => (p.last, p.min, p.max, p.top) = (doc, p.min.min(t), p.max.max(t), p.top.max(row)),
+            _ => {
+                if let Some(p) = self.cur.replace(SegPack { id, first: doc, last: doc, min: t, max: t, top: row }) {
+                    self.put(p);
+                }
+            }
+        }
+    }
+
+    /// The packs, by id.
+    fn done(mut self) -> Vec<SegPack> {
+        if let Some(p) = self.cur.take() {
+            self.put(p);
+        }
+        let mut packs: Vec<SegPack> = self.by_id.into_values().collect();
+        packs.sort_unstable_by_key(|p| p.id);
+        packs
+    }
+}
 
 /// One pack of a snapshot, as its live documents say.
 struct Place {
@@ -167,6 +303,14 @@ struct Place {
 }
 
 impl Place {
+    /// The documents of the pack in one more segment.
+    fn add(slot: &mut Option<Place>, ord: SegmentOrdinal, p: &SegPack) {
+        let place = slot.get_or_insert(Place { ranges: vec![], min: p.min, max: p.max, rows: 0 });
+        place.ranges.push((ord, p.first, p.last));
+        (place.min, place.max) = (place.min.min(p.min), place.max.max(p.max));
+        place.rows = place.rows.max(usize::try_from(p.top).unwrap_or(usize::MAX).saturating_add(1).min(crate::pack::format::MAX_PACK_ROWS));
+    }
+
     /// A set of rows of the pack, as the answer of a call keeps it: with no row after the last live one.
     fn cut(&self, rows: &Bits) -> Bits {
         Bits(rows.0[..self.rows.div_ceil(64).min(rows.0.len())].to_vec())
@@ -194,7 +338,7 @@ fn through(e: Error) -> TantivyError {
 impl At {
     /// `spans` and `packs` must come from ONE snapshot (`Store::spans`, `Store::all`).
     pub(crate) fn new(spans: &Searcher, packs: &Arc<Set>) -> At {
-        At(Arc::new(AtIn { spans: spans.clone(), packs: packs.clone(), places: Mutex::new(None) }))
+        At(Arc::new(AtIn { spans: spans.clone(), packs: packs.clone(), places: Mutex::new(None), turns: Mutex::default() }))
     }
 
     /// A searcher with no packs: only for a store that has none.
@@ -207,21 +351,27 @@ impl At {
         !self.0.packs.is_empty()
     }
 
+    /// The next place among the conditions of this call that ask the packs.
+    fn turn(&self) -> Turn {
+        let mut turns = self.0.turns.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = Arc::new(Told::default());
+        let earlier = turns.clone();
+        turns.push(mine.clone());
+        Turn { earlier, mine }
+    }
+
     /// The packs of the live documents of one segment: one pass over two columns, or the answer of a call before.
-    fn segment(fs: &Fields, seg: &SegmentReader) -> Result<Option<Arc<SegPacks>>> {
+    fn segment(&self, fs: &Fields, seg: &SegmentReader) -> Result<Option<Arc<SegPacks>>> {
         // What the index makes when a column is opened is memory of the index, as for every query.
         let _index = enter(Phase::None);
         let Some(rows) = row_column(fs, seg)? else { return Ok(None) };
-        let key: SegKey = (seg.segment_id(), seg.delete_opstamp());
-        if let Some(kept) = SEGMENTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)) {
-            return Ok(Some(kept.clone()));
+        // The table of this store alone. (A store with no pack has the one empty set of the process: nothing is kept.)
+        let table = (!self.0.packs.is_empty()).then(|| &self.0.packs.kept);
+        if let Some(kept) = table.and_then(|t| t.get(seg.segment_id(), seg.delete_opstamp())) {
+            return Ok(Some(kept));
         }
         let (ids, starts) = (seg.fast_fields().u64(f::PK_PACK)?, seg.fast_fields().i64(f::STARTED_AT)?);
-        let mut by_id: HashMap<u64, SegPack> = HashMap::new();
-        let mut cur: Option<SegPack> = None;
-        let put = |p: SegPack, by_id: &mut HashMap<u64, SegPack>| {
-            by_id.entry(p.id).and_modify(|q| (q.first, q.last, q.min, q.max, q.top) = (q.first.min(p.first), q.last.max(p.last), q.min.min(p.min), q.max.max(p.max), q.top.max(p.top))).or_insert(p);
-        };
+        let mut fold = Fold::default();
         for doc in 0..seg.max_doc() {
             let Some(row) = rows.first(doc) else { continue };
             if seg.is_deleted(doc) {
@@ -229,31 +379,15 @@ impl At {
             }
             let Some(id) = ids.first(doc) else { return Err(wrong("I4: a document has a row of a pack and names no pack".to_string())) };
             let Some(t) = starts.first(doc) else { return Err(wrong(format!("a packed document of pack {id} has no start"))) };
-            match &mut cur {
-                Some(p) if p.id == id => (p.last, p.min, p.max, p.top) = (doc, p.min.min(t), p.max.max(t), p.top.max(row)),
-                _ => {
-                    if let Some(p) = cur.replace(SegPack { id, first: doc, last: doc, min: t, max: t, top: row }) {
-                        put(p, &mut by_id);
-                    }
-                }
-            }
+            fold.add(doc, id, t, row);
         }
-        if let Some(p) = cur {
-            put(p, &mut by_id);
-        }
-        let mut packs: Vec<SegPack> = by_id.into_values().collect();
-        packs.sort_unstable_by_key(|p| p.id);
+        let packs = fold.done();
         // Kept for the next call when the account has room for it. Never from the floor: it outlives the lane.
-        let lease = if account::narrow() { None } else { account().take(packs.len() * size_of::<SegPack>() + 128) };
+        let lease = if account::narrow() || table.is_none() { None } else { account().take(packs.len() * size_of::<SegPack>() + 128) };
         let keep = lease.is_some();
         let made = Arc::new(SegPacks { packs, _lease: lease.unwrap_or_default() });
-        if keep {
-            let mut kept = SEGMENTS.lock().unwrap_or_else(|e| e.into_inner());
-            let map = kept.get_or_insert_with(HashMap::new);
-            if map.len() >= KEPT_SEGMENTS {
-                map.clear();
-            }
-            map.insert(key, made.clone());
+        if let Some(table) = table.filter(|_| keep) {
+            table.put(seg.segment_id(), seg.delete_opstamp(), &made);
         }
         Ok(Some(made))
     }
@@ -267,14 +401,14 @@ impl At {
         let set = &self.0.packs;
         let mut packs: Vec<Option<Place>> = set.packs.iter().map(|_| None).collect();
         for (ord, seg) in self.0.spans.segment_readers().iter().enumerate() {
-            let Some(of) = At::segment(fs, seg)? else { continue };
+            let Some(of) = self.segment(fs, seg)? else { continue };
             for p in &of.packs {
                 let i = set.place(Some(p.id))?;
-                let place = packs[i].get_or_insert(Place { ranges: vec![], min: p.min, max: p.max, rows: 0 });
-                place.ranges.push((ord as SegmentOrdinal, p.first, p.last));
-                (place.min, place.max) = (place.min.min(p.min), place.max.max(p.max));
-                place.rows = place.rows.max(usize::try_from(p.top).unwrap_or(usize::MAX).saturating_add(1).min(crate::pack::format::MAX_PACK_ROWS));
+                Place::add(&mut packs[i], ord as SegmentOrdinal, p);
             }
+        }
+        if !set.is_empty() {
+            set.kept.only(&self.0.spans.segment_readers().iter().map(|seg| seg.segment_id()).collect::<Vec<_>>());
         }
         let places = Arc::new(Places { packs });
         *kept = Some(places.clone());
@@ -282,9 +416,12 @@ impl At {
     }
 }
 
-/// Forgets what the calls before kept of the segments (a test that counts memory from nothing).
+/// Forgets what the calls before kept of the segments of every store (a test that counts memory from nothing).
 pub(crate) fn forget_segments() {
-    *SEGMENTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let all: Vec<Arc<Kept>> = TABLES.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|k| k.upgrade()).collect();
+    for kept in all {
+        kept.segments.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
 }
 
 impl Set {
@@ -347,6 +484,44 @@ struct Call {
     scan: u64,
     /// Bytes of the `Asked` that the first round keeps for the second.
     kept: AtomicUsize,
+    /// Nobody can read the answer any more (`Hold`): the work stops before its next pack and its next frame.
+    stop: Arc<AtomicBool>,
+}
+
+/// The words of a search that stopped because its call had ended. No caller reads them.
+fn stopped() -> Error {
+    Error::Io(std::io::Error::other("the search of the packs stopped: its call has ended"))
+}
+
+impl Call {
+    fn go_on(&self) -> Result<()> {
+        match self.stop.load(Relaxed) {
+            true => Err(stopped()),
+            false => Ok(()),
+        }
+    }
+}
+
+/// In the hands of everybody who can read the answer of a `PackRows`: the query, its weights. The thread that asks
+/// has none. When the last one goes, the call has ended (the live part refused it, say): the thread is told to
+/// stop, and the drop WAITS until it has (the review of gate 7, finding 5: 67 MB were read after the return of a
+/// refused call). Then the answer goes too, on this thread.
+struct Hold {
+    stop: Arc<AtomicBool>,
+    slot: Arc<(Mutex<Slot>, Condvar)>,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+        let mut slot = self.slot.0.lock().unwrap_or_else(|e| e.into_inner());
+        while matches!(*slot, Slot::Running) {
+            slot = self.slot.1.wait(slot).unwrap_or_else(|e| e.into_inner());
+        }
+        let answer = std::mem::replace(&mut *slot, Slot::Done(Err(through(stopped()))));
+        drop(slot);
+        drop(answer);
+    }
 }
 
 /// One pack in work: its reader, its live rows, and what it reserved.
@@ -573,7 +748,53 @@ struct Found {
     rows: Vec<Option<Bits>>,
     /// For each segment the packs that have a row in the answer and a document in it: (pack, first, last document).
     by_seg: HashMap<SegmentId, Vec<(usize, DocId, DocId)>>,
+    /// The answer of a call that took the lane (D-pack-fix78-1): the documents of each segment, as every query of
+    /// the index has them. Then `rows` and `by_seg` are empty and the lease holds nothing: an answer lives as long
+    /// as its query (an export that a client still reads), and bytes of the floor must be back when the lane is
+    /// free.
+    docs: Option<HashMap<SegmentId, BitSet>>,
     _lease: Lease,
+}
+
+impl Found {
+    /// The documents of one segment whose row is in the answer. None: no pack of the answer has a document there.
+    fn docs_of(&self, call: &Call, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
+        if let Some(docs) = &self.docs {
+            return Ok(docs.get(&seg.segment_id()).cloned());
+        }
+        let Some(packs) = self.by_seg.get(&seg.segment_id()) else { return Ok(None) };
+        let Some(rows) = row_column(&call.fs, seg).map_err(through)? else { return Ok(None) };
+        let set = &call.at.0.packs;
+        let ids = seg.fast_fields().u64(f::PK_PACK)?;
+        let mut docs = BitSet::with_max_value(seg.max_doc());
+        for &(i, first, last) in packs {
+            let (id, Some(bits)) = (set.packs[i].named.id, &self.rows[i]) else { continue };
+            for doc in first..=last {
+                if ids.first(doc) != Some(id) || seg.is_deleted(doc) {
+                    continue;
+                }
+                let Some(row) = rows.first(doc) else { continue };
+                if (row as usize) < bits.0.len() * 64 && bits.has(row as usize) {
+                    docs.insert(doc);
+                }
+            }
+        }
+        Ok(Some(docs))
+    }
+
+    /// Turns the rows of each pack into the documents of each segment and gives every byte of the account back.
+    /// The caller still holds the lane.
+    fn into_docs(self, call: &Call) -> Result<Found> {
+        // Sets of the index: its memory, as the set that each run of the query makes of them.
+        let _index = enter(Phase::None);
+        let mut docs = HashMap::new();
+        for seg in call.at.0.spans.segment_readers() {
+            if let Some(of) = self.docs_of(call, seg).map_err(Error::from)? {
+                docs.insert(seg.segment_id(), of);
+            }
+        }
+        Ok(Found { rows: Vec::new(), by_seg: HashMap::new(), docs: Some(docs), _lease: Lease::default() })
+    }
 }
 
 /// Where the answer of a call is: nobody asked yet, a thread works on it, or it is there.
@@ -589,6 +810,8 @@ pub(crate) struct PackRows {
     call: Arc<Call>,
     /// The answer, kept for the next run of this query on its snapshot.
     slot: Arc<(Mutex<Slot>, Condvar)>,
+    /// None only in the copy that the thread that asks has.
+    hold: Option<Arc<Hold>>,
 }
 
 impl std::fmt::Debug for PackRows {
@@ -689,16 +912,24 @@ impl PackRows {
             search::Error::Query(why) => Error::InvalidQuery(why),
             search::Error::Pack(fault) => wrong(fault.to_string()),
         })?;
-        let call = Call { at: at.clone(), fs, question, facts, weights: Mutex::default(), failed: Mutex::new(None), want: Want::All, scan, kept: AtomicUsize::new(0) };
-        Ok(PackRows { call: Arc::new(call), slot: Arc::new((Mutex::new(Slot::Idle), Condvar::new())) })
+        let call = Call { at: at.clone(), fs, question, facts, weights: Mutex::default(), failed: Mutex::new(None), want: Want::All, scan, kept: AtomicUsize::new(0), stop: Arc::default() };
+        Ok(PackRows::held(call))
+    }
+
+    fn held(call: Call) -> PackRows {
+        let slot = Arc::new((Mutex::new(Slot::Idle), Condvar::new()));
+        let hold = Hold { stop: call.stop.clone(), slot: slot.clone() };
+        PackRows { call: Arc::new(call), slot, hold: Some(Arc::new(hold)) }
     }
 
     /// The same question for a list by time (`Want::Top`). Only before the first run.
     pub(crate) fn top(self, newest: bool, limit: usize, after: Option<i64>) -> PackRows {
-        let PackRows { call, .. } = self;
+        let PackRows { call, hold, .. } = self;
+        // The hold of the query that was not run: nothing waits, and its word "stop" must not reach the new one.
+        drop(hold);
         let call = Arc::try_unwrap(call).unwrap_or_else(|_| unreachable!("a query that was not run has one holder"));
         let want = if limit > TOP_MOST { Want::All } else { Want::Top { newest, limit, after } };
-        PackRows { call: Arc::new(Call { want, ..call }), slot: Arc::new((Mutex::new(Slot::Idle), Condvar::new())) }
+        PackRows::held(Call { want, stop: Arc::default(), ..call })
     }
 
     /// Starts to ask the packs on a thread of its own, when nobody asked yet (8.7, change b). With no thread to
@@ -709,16 +940,23 @@ impl PackRows {
             return;
         }
         *slot = Slot::Running;
-        let me = self.clone();
-        if std::thread::Builder::new().name("magpie-pack-ask".into()).spawn(move || me.work()).is_err() {
-            *slot = Slot::Idle;
-        } else {
-            SEARCHED[14].fetch_add(1, Relaxed);
+        // The thread has no hold: it must not keep its own work alive.
+        let me = PackRows { call: self.call.clone(), slot: self.slot.clone(), hold: None };
+        // Its place among the conditions of the call is taken here, on the thread of the call.
+        let turn = Mutex::new(Some(self.call.at.turn()));
+        let spawned = std::thread::Builder::new().name("magpie-pack-ask".into()).spawn(move || {
+            let turn = turn.lock().unwrap_or_else(|e| e.into_inner()).take().expect("taken once");
+            me.work(turn)
+        });
+        match spawned {
+            // (The closure that was not run drops its turn: no later condition waits for it.)
+            Err(_) => *slot = Slot::Idle,
+            Ok(_) => drop(SEARCHED[14].fetch_add(1, Relaxed)),
         }
     }
 
     /// Asks, and puts the answer where every waiter finds it. A panic is an answer too: nobody waits for ever.
-    fn work(&self) {
+    fn work(&self, turn: Turn) {
         struct Tell<'a>(&'a PackRows, Option<tantivy::Result<Arc<Found>>>);
         impl Drop for Tell<'_> {
             fn drop(&mut self) {
@@ -728,7 +966,13 @@ impl PackRows {
             }
         }
         let mut tell = Tell(self, None);
-        tell.1 = Some(self.ask().map(Arc::new).map_err(through));
+        tell.1 = Some(self.ask(&turn).map(Arc::new).map_err(through));
+        // Counted before the answer is told: whoever waited for the stop reads the count after it.
+        if self.call.stop.load(Relaxed) {
+            LATER[1].fetch_add(1, Relaxed);
+        }
+        // After the answer is there: a later condition that waits for this one finds it done.
+        drop(turn);
     }
 
     /// The answer. Waits for the thread that asks, or asks on this thread.
@@ -741,7 +985,7 @@ impl PackRows {
                 Slot::Idle => {
                     *slot = Slot::Running;
                     drop(slot);
-                    self.work();
+                    self.work(self.call.at.turn());
                     slot = self.slot.0.lock().unwrap_or_else(|e| e.into_inner());
                 }
             }
@@ -760,6 +1004,7 @@ impl PackRows {
 
     /// One pack, with the room that the account has. With none: alone in the lane, where there is always room.
     fn alone<T>(&self, f: &dyn Fn() -> Step<T>) -> Result<T> {
+        self.call.go_on()?;
         match f() {
             Ok(t) => Ok(t),
             Err(Stop::Failed(e)) => Err(e),
@@ -813,6 +1058,7 @@ impl PackRows {
             }
         };
         for frame in asked.frames(&side.pack) {
+            self.call.go_on()?;
             let rows = side.look(asked, frame, &mut work)?;
             let mut into = into.lock().unwrap_or_else(|e| e.into_inner());
             rows.into_iter().for_each(|r| into.set(r as usize));
@@ -885,6 +1131,7 @@ impl PackRows {
                 out.over = true;
                 break;
             }
+            self.call.go_on()?;
             let found = side.look(&asked, frame, &mut out.work)?;
             if !found.is_empty() {
                 let starts = side.starts()?;
@@ -901,9 +1148,22 @@ impl PackRows {
     }
 
     /// Asks the packs.
-    fn ask(&self) -> Result<Found> {
+    fn ask(&self, turn: &Turn) -> Result<Found> {
         let _phase = enter(Phase::Packs);
         let call = &*self.call;
+        if PLANT.load(Relaxed) == 1 {
+            panic!("a test planted a panic in the search of the packs");
+        }
+        // What the conditions of this call that began before this one need of the work limit. It waits for them
+        // here, where it holds nothing: not the lane, no byte of the account. A replay has no limit.
+        let before = match (call.scan, turn.earlier.is_empty()) {
+            (u64::MAX, _) | (_, true) => 0,
+            _ => {
+                LATER[2].fetch_add(1, Relaxed);
+                turn.before()
+            }
+        };
+        call.go_on()?;
         let places = call.at.places(&call.fs)?;
         let set = &call.at.0.packs;
         let live: Vec<usize> = (0..set.packs.len()).filter(|i| places.packs[*i].is_some()).collect();
@@ -914,13 +1174,14 @@ impl PackRows {
             n => n,
         }
         .clamp(1, MAX_THREADS);
-        let mut found = Found { rows: set.packs.iter().map(|_| None).collect(), by_seg: HashMap::new(), _lease: Lease::default() };
-        // The whole call in the lane, from the moment that the account has no room for its answer.
+        // The whole call in the lane, from the moment that the account has no room for its answer. It stands before
+        // the answer: when the call fails, the bytes of the answer go back before the lane is free.
         let mut lane: Option<account::Lane> = None;
+        let mut found = Found { rows: set.packs.iter().map(|_| None).collect(), by_seg: HashMap::new(), docs: None, _lease: Lease::default() };
         let mut sum = Work::default();
         let r = match call.want {
-            Want::All => self.all(&places, &live, threads, &mut found, &mut lane, &mut sum),
-            Want::Top { newest, limit, after } => self.groups(&places, live, threads, (newest, limit, after), &mut found, &mut lane, &mut sum),
+            Want::All => self.all(&places, &live, threads, &mut found, &mut lane, &mut sum, (turn, before)),
+            Want::Top { newest, limit, after } => self.groups(&places, live, threads, (newest, limit, after), &mut found, &mut lane, &mut sum, (turn, before)),
         };
         for (slot, n) in SEARCHED[3..8].iter().zip([sum.left_out, sum.frames, sum.plain, sum.sure, sum.looked]) {
             slot.fetch_add(n, Relaxed);
@@ -935,6 +1196,12 @@ impl PackRows {
             for &(ord, first, last) in &place.ranges {
                 found.by_seg.entry(call.at.0.spans.segment_reader(ord).segment_id()).or_default().push((i, first, last));
             }
+        }
+        // An answer outlives the lane. One that has bytes of the floor is turned into the documents of the index
+        // here, and its bytes go back, while this thread still holds the lane (D-pack-fix78-1).
+        if found._lease.of_floor() {
+            found = found.into_docs(call)?;
+            LATER[0].fetch_add(1, Relaxed);
         }
         Ok(found)
     }
@@ -952,6 +1219,15 @@ impl PackRows {
             }
         };
         found._lease.join(lease);
+    }
+
+    /// The words of a call that needs more than the work limit. `need`: of this condition and of those before it.
+    fn over(&self, need: u64) -> String {
+        format!(
+            "text: this search must read {} of packed text, over the limit of {}. Use a shorter time range or one more condition, search for whole words, or raise `pack_scan_bytes`",
+            size(need, true),
+            size(self.call.scan, false)
+        )
     }
 
     /// The first error in the order of the packs: the same in every run.
@@ -972,7 +1248,12 @@ impl PackRows {
     }
 
     /// `Want::All`: two rounds (the head of this file).
-    fn all(&self, places: &Places, live: &[usize], threads: usize, found: &mut Found, lane: &mut Option<account::Lane>, sum: &mut Work) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn all(&self, places: &Places, live: &[usize], threads: usize, found: &mut Found, lane: &mut Option<account::Lane>, sum: &mut Work, (turn, before): (&Turn, u64)) -> Result<()> {
+        // The conditions before this one took the whole limit: no pack is asked.
+        if before > self.call.scan {
+            return Err(self.refuse(self.over(before)));
+        }
         SEARCHED[1].fetch_add(live.len() as u64, Relaxed);
         SEARCHED[13].fetch_add(1, Relaxed);
         // And what each round keeps of a pack until all packs of the round are done.
@@ -986,12 +1267,11 @@ impl PackRows {
         for l in &listed {
             sum.add_all(&l.work);
         }
+        // The later conditions of the call hear it now, also when this one is refused: they are refused too.
+        turn.tell(need);
+        let need = before.saturating_add(need);
         if need > self.call.scan {
-            return Err(self.refuse(format!(
-                "text: this search must read {} of packed text, over the limit of {}. Use a shorter time range or one more condition, search for whole words, or raise `pack_scan_bytes`",
-                size(need, true),
-                size(self.call.scan, false)
-            )));
+            return Err(self.refuse(self.over(need)));
         }
         let mut second: Vec<usize> = vec![];
         let mut asked: HashMap<usize, (Asked, Lease)> = HashMap::new();
@@ -1022,7 +1302,7 @@ impl PackRows {
 
     /// `Want::Top`: groups by time (the head of this file).
     #[allow(clippy::too_many_arguments)]
-    fn groups(&self, places: &Places, live: Vec<usize>, threads: usize, (newest, limit, after): (bool, usize, Option<i64>), found: &mut Found, lane: &mut Option<account::Lane>, sum: &mut Work) -> Result<()> {
+    fn groups(&self, places: &Places, live: Vec<usize>, threads: usize, (newest, limit, after): (bool, usize, Option<i64>), found: &mut Found, lane: &mut Option<account::Lane>, sum: &mut Work, (turn, earlier): (&Turn, u64)) -> Result<()> {
         SEARCHED[15].fetch_add(1, Relaxed);
         if limit == 0 {
             return Ok(());
@@ -1042,7 +1322,8 @@ impl PackRows {
         let before = order.len();
         order.retain(|x| cursor.is_none_or(|c| x.1 <= c));
         SEARCHED[8].fetch_add((before - order.len()) as u64, Relaxed);
-        let (mut kept, mut used): (Vec<i64>, u64) = (vec![], 0);
+        // What the conditions before this one need counts as read. (A list of spans has one condition: 0.)
+        let (mut kept, mut used): (Vec<i64>, u64) = (vec![], earlier);
         let (mut at, mut size_of_group) = (0, FIRST_GROUP);
         while at < order.len() {
             // Strictly worse than the worst kept row: no pack that is left can have a row of the list.
@@ -1084,6 +1365,7 @@ impl PackRows {
             (at, size_of_group) = (at + group.len(), (size_of_group * 2).min(LARGEST_GROUP));
         }
         SEARCHED[8].fetch_add((order.len() - at) as u64, Relaxed);
+        turn.tell(used - earlier);
         Ok(())
     }
 }
@@ -1104,7 +1386,9 @@ impl PackWeight {
     /// The documents of one segment whose row is in the answer. It waits for the answer of the packs.
     fn docs(&self, seg: &SegmentReader) -> tantivy::Result<Option<BitSet>> {
         let call = &*self.rows.call;
-        let Some(rows) = row_column(&call.fs, seg).map_err(through)? else { return Ok(None) };
+        if row_column(&call.fs, seg).map_err(through)?.is_none() {
+            return Ok(None);
+        }
         // The answer is of one snapshot: its dead rows came from the documents of that snapshot alone.
         if !call.at.0.spans.segment_readers().iter().any(|s| s.segment_id() == seg.segment_id() && s.delete_opstamp() == seg.delete_opstamp()) {
             return Err(TantivyError::InternalError(format!(
@@ -1112,24 +1396,7 @@ impl PackWeight {
                 seg.segment_id().short_uuid_string()
             )));
         }
-        let found = self.rows.answer()?;
-        let Some(packs) = found.by_seg.get(&seg.segment_id()) else { return Ok(None) };
-        let set = &call.at.0.packs;
-        let ids = seg.fast_fields().u64(f::PK_PACK)?;
-        let mut docs = BitSet::with_max_value(seg.max_doc());
-        for &(i, first, last) in packs {
-            let (id, Some(bits)) = (set.packs[i].named.id, &found.rows[i]) else { continue };
-            for doc in first..=last {
-                if ids.first(doc) != Some(id) || seg.is_deleted(doc) {
-                    continue;
-                }
-                let Some(row) = rows.first(doc) else { continue };
-                if (row as usize) < bits.0.len() * 64 && bits.has(row as usize) {
-                    docs.insert(doc);
-                }
-            }
-        }
-        Ok(Some(docs))
+        self.rows.answer()?.docs_of(call, seg)
     }
 }
 
@@ -1179,8 +1446,39 @@ pub(crate) fn joined(live: Box<dyn Query>, rows: PackRows) -> Joined {
 mod tests {
     use tantivy::collector::Count;
 
-    use super::At;
+    use super::{At, Fold, Place};
     use crate::{Durability, Filter, Options, Span, Store, Text};
+
+    /// Planted bug 8 of the review of gate 7: the documents of a pack in several runs of one segment, with another
+    /// pack between them. The first and the last document, the times and the highest row are of ALL its runs.
+    #[test]
+    fn the_runs_of_a_pack_in_one_segment_are_one_place() {
+        let mut fold = Fold::default();
+        // (document, pack, start, row): pack 7 has three runs, and its best values are in three different ones.
+        for (doc, id, t, row) in [(2, 7, 900, 3), (3, 7, 950, 4), (4, 9, 100, 0), (5, 9, 120, 1), (6, 7, 50, 9), (8, 9, 80, 2), (9, 7, 400, 1), (11, 7, 300, 0)] {
+            fold.add(doc, id, t, row);
+        }
+        let got: Vec<_> = fold.done().iter().map(|p| (p.id, p.first, p.last, p.min, p.max, p.top)).collect();
+        assert_eq!(got, [(7, 2, 11, 50, 950, 9), (9, 4, 8, 80, 120, 2)]);
+    }
+
+    /// Planted bug 9 of the review of gate 7: a pack whose documents stand in two segments. No job makes one today
+    /// (a job writes one segment, and a merge only joins), so the rule is held here: each segment is a range of its
+    /// own, and the times and the rows are of both.
+    #[test]
+    fn a_pack_in_two_segments_has_a_range_in_each() {
+        let mut fold = [Fold::default(), Fold::default()];
+        fold[0].add(4, 3, 700, 5);
+        fold[0].add(5, 3, 800, 6);
+        fold[1].add(0, 3, 100, 40);
+        fold[1].add(1, 3, 200, 2);
+        let mut place: Option<Place> = None;
+        for (ord, f) in fold.into_iter().enumerate() {
+            Place::add(&mut place, ord as u32, &f.done()[0]);
+        }
+        let place = place.unwrap();
+        assert_eq!((place.ranges.as_slice(), place.min, place.max, place.rows), ([(0, 4, 5), (1, 0, 1)].as_slice(), 100, 800, 41));
+    }
 
     /// The live part never stops on a packed document: not at its start, not after a step, not after a seek.
     #[test]

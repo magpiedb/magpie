@@ -374,7 +374,7 @@ impl Store {
         report.segments_with_deleted = left.len() as u64;
         // Steps 3 and 4 of section 9: every pack with a dead row is made again, in one commit.
         #[cfg(feature = "test-next-format")]
-        self.purge_packs(&mut report)?;
+        self.purge_packs(&mut report, _packs.is_some())?;
         report.bytes_after = self.disk_bytes()?;
         Ok(report)
     }

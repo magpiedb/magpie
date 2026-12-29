@@ -1,0 +1,12 @@
+test a_damaged_pack_does_not_keep_the_text_of_another_pack ... DAMAGED: the purge says Err("io: the pack was not published: pack: a block of a pack is damaged")
+DAMAGED: the purge says Err("io: the pack was not published: pack: a block of a pack is damaged")
+thread 'a_damaged_pack_does_not_keep_the_text_of_another_pack' (8339) panicked at crates/core/tests/pack_gate8_review.rs:606:5:
+assertion `left == right` failed: places of the deleted text of the WHOLE pack after a purge, with pack 0 and with pack 1 damaged
+  left: [36, 27]
+ right: [0, 0]
+test a_drop_between_the_snapshot_of_a_round_and_its_commit ... ok
+test a_drop_keeps_a_pack_whose_only_live_row_starts_at_the_cutoff ... ok
+test a_purge_that_is_done_again_after_a_file_that_could_not_be_removed ... STUCK: first Err("io: io: /tmp/magpie-pack-job-stuck-8338-5-18f58d4924ad0ee3/packed/packs/0-0-80654fd4824f8513.pack: a pack file that no commit names cannot be removed: Operation not permitted (os error 1)"); second Ok("ok"); places 24
+thread 'a_purge_that_is_done_again_after_a_file_that_could_not_be_removed' (8805) panicked at crates/core/tests/pack_gate8_review.rs:689:5:
+test the_thread_makes_a_pack_again_with_no_purge ... ok
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.57s

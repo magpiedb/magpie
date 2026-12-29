@@ -270,6 +270,7 @@ impl Account {
             limit: self.limit.load(Relaxed),
             floor: self.floor.load(Relaxed),
             held: self.wide.load(Relaxed) + self.narrow.load(Relaxed),
+            floor_held: self.narrow.load(Relaxed),
             high: self.high.load(Relaxed),
             counts: std::array::from_fn(|i| self.counts[i].load(Relaxed)),
         }
@@ -293,6 +294,8 @@ pub struct State {
     pub limit: usize,
     pub floor: usize,
     pub held: usize,
+    /// Of `held`, the bytes of the floor. With no call at work it is 0: only the holder of the lane has such bytes.
+    pub floor_held: usize,
     pub high: usize,
     pub counts: [u64; 8],
 }
