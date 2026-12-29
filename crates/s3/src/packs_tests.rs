@@ -805,3 +805,160 @@ fn a_bucket_with_200_packs_and_a_large_one() {
     let dir = Folder::new();
     println!("{}", joint::many_packs_and_a_large_one(&Faulty::bucket().1, &dir.0));
 }
+
+/// Names in `packs/` that a sweep of a build with packs takes: a pack, what a pack job left (a file and a folder), a
+/// file half written, a file that waits. And one that no build knows.
+const IN_PACKS: [&str; 6] = ["1-0-0123456789abcdef.pack", "5-0-00000000000000aa.pack.source.tmp", "pack-check-1.tmp", "x.restoring", "y.s3-new", "notes.txt"];
+
+fn put_in_packs(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    std::fs::create_dir_all(dir.join("packs/pack-1.tmp")).unwrap();
+    std::fs::write(dir.join("packs/pack-1.tmp/part"), "kept").unwrap();
+    for name in IN_PACKS {
+        std::fs::write(dir.join("packs").join(name), format!("kept {name}")).unwrap();
+    }
+    all_in_packs(dir)
+}
+
+/// Every file under `packs/` of the store folder `dir`, with its bytes.
+fn all_in_packs(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut todo = vec![dir.join("packs")];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                out.insert(path.strip_prefix(dir).unwrap().to_string_lossy().into_owned(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// The review of the whole branch, W2: a build with no packs never looks into `packs/`, as before the packs. Whatever is
+/// there stays over a switch to a newer manifest and over a download that goes on (both sweeps of `fill`).
+#[test]
+fn a_build_with_no_packs_leaves_the_folder_packs_alone() {
+    if testing::NEXT_FORMAT {
+        println!("NOT RUN: this build has packs, and its sweep owns packs/ (a_folder_with_packs_follows_the_bucket)");
+        return;
+    }
+    let (_s3, bucket) = Faulty::bucket();
+    let dir = Folder::new();
+    let plain = Options { durability: Durability::Os, commit_interval: None, ..Default::default() };
+    let (store, up) = prepare(&bucket, &dir.join("store"), quick()).unwrap().open(plain).unwrap();
+    let mut uploaded = |spans: Vec<Span>, gone: Option<&str>| {
+        store.write(spans).unwrap();
+        if let Some(gone) = gone {
+            store.delete_trace(gone).unwrap();
+        }
+        store.commit().unwrap();
+        up.wait_uploaded(Duration::from_secs(60)).unwrap();
+        bucket.newest().unwrap().unwrap().0
+    };
+    let first = uploaded(run("a", 3, None), None);
+    let to = dir.join("copy");
+    restore(&bucket, &to, &first).unwrap();
+    let put = put_in_packs(&to);
+    assert_eq!(put.len(), IN_PACKS.len() + 1);
+
+    // A switch: its sweeps before and after take the old segment files, and nothing of packs/.
+    let second = uploaded(run("b", 3, None), Some("a"));
+    let done = sync(&bucket, &to, &second, &SyncOptions::default()).unwrap();
+    assert!(done.fetched_files > 0 && done.deleted_files > 0, "the test needs a switch that deletes old files: {done:?}");
+    assert_eq!(all_in_packs(&to), put, "packs/ after a switch");
+
+    // A download that stopped and goes on (`fill`): the same.
+    let third = uploaded(run("c", 3, None), Some("b"));
+    std::fs::write(to.join(crate::writer::RESTORING), "").unwrap();
+    let done = sync(&bucket, &to, &third, &SyncOptions::default()).unwrap();
+    assert!(done.fetched_files > 0 && done.deleted_files > 0, "the test needs a download that deletes old files: {done:?}");
+    assert_eq!(all_in_packs(&to), put, "packs/ after a download that went on");
+    let st = read_only(&to);
+    assert_eq!(texts(&st).keys().map(|k| k.0.as_str()).collect::<BTreeSet<_>>(), BTreeSet::from(["c"]));
+}
+
+/// The review of the whole branch, W16: the old list of the folder cannot be read, and a file of the new manifest is
+/// here under its name and is not whole. Nobody knows if the old state uses it, so its new bytes wait next to it until
+/// the switch (D-pack-int5-2). Seen with a download that fails before the switch: the file has the bytes it had.
+#[test]
+fn a_file_that_is_here_and_not_whole_waits_for_the_switch_when_the_old_list_cannot_be_read() {
+    if no_packs("a_file_that_is_here_and_not_whole_waits_for_the_switch_when_the_old_list_cannot_be_read") {
+        return;
+    }
+    let mut r = Rig::new(quick());
+    r.pack(&["a", "b", "c"], 6);
+    let old = r.uploaded();
+    let to = r.dir.join("copy");
+    restore(&r.bucket, &to, &old).unwrap();
+    let meta = to.join("meta.json");
+    let text = std::fs::read_to_string(&meta).unwrap();
+    assert!(text.contains(".pack"));
+    std::fs::write(&meta, text.replace(".pack", ".pakk")).unwrap();
+    r.pack(&["d"], 6);
+    r.uploaded();
+    // The writer stops: no later manifest, and no cleanup while the test takes an object away.
+    r.store.take().unwrap().close().unwrap();
+    r.up.take().unwrap().finish().unwrap();
+    let new = r.bucket.newest().unwrap().unwrap().0;
+
+    // A file of both states, with one byte more than the manifest says. Files come in the order of their names, one at a
+    // time: it comes before the last new file, whose object is gone.
+    let shared = new.files.keys().find(|n| old.files.get(*n).is_some_and(|at| at.key == new.files[*n].key)).expect("a file of both states");
+    let last = new.files.keys().rfind(|n| !old.files.contains_key(*n)).expect("a file of the new state alone");
+    assert!(shared < last, "{shared} comes before {last}");
+    let mut not_whole = std::fs::read(to.join(shared)).unwrap();
+    not_whole.push(0);
+    std::fs::write(to.join(shared), &not_whole).unwrap();
+    let key = new.files[last].key.clone();
+    let bytes = r.s3.bytes(&key).unwrap();
+    crate::testing::delete(&r.bucket, &key).unwrap();
+    let one = SyncOptions { parallel: 1, ..Default::default() };
+    let e = sync(&r.bucket, &to, &new, &one).unwrap_err();
+    assert!(matches!(e.downcast_ref::<SyncError>(), Some(SyncError::Lost { .. })), "{e}");
+    assert!(std::fs::read(to.join(shared)).unwrap() == not_whole, "{shared} was replaced before the switch");
+    let waits = to.join(format!("{shared}.s3-new"));
+    assert_eq!(std::fs::metadata(&waits).map(|m| m.len()).ok(), Some(new.files[shared].size), "the new bytes of {shared} wait next to it");
+
+    // With the object back: the new state, and nothing waits.
+    r.bucket.block(object_store::ObjectStoreExt::put(&*r.s3.inner, &r.bucket.key(&key), bytes.into())).unwrap();
+    sync(&r.bucket, &to, &new, &one).unwrap();
+    assert!(!waits.exists() && std::fs::read(to.join(shared)).unwrap().len() as u64 == new.files[shared].size);
+    assert_eq!(in_folder(&to), pack_names(&new));
+    r.same(&read_only(&to), "after the switch");
+}
+
+/// The review of the whole branch, W17: the last sweep of a download (`fill`). A folder that lost its `meta.json` is no
+/// whole store, and with `LocalWrites::Drop` it is filled from the bucket. No sweep runs before the download (the folder
+/// has no mark), so the last one alone takes the files of the state before and what a pack job left.
+#[test]
+fn a_download_into_a_folder_that_lost_its_list_leaves_no_file_of_before() {
+    if no_packs("a_download_into_a_folder_that_lost_its_list_leaves_no_file_of_before") {
+        return;
+    }
+    let mut r = Rig::new(quick());
+    r.pack(&["a", "b", "c"], 6);
+    let old = r.uploaded();
+    let to = r.dir.join("copy");
+    restore(&r.bucket, &to, &old).unwrap();
+    r.delete("b");
+    r.pack(&["d"], 6);
+    r.purge();
+    let new = r.uploaded();
+    let gone: Vec<&String> = old.files.keys().filter(|n| !new.files.contains_key(*n)).collect();
+    assert!(gone.iter().any(|n| packs::is_name(n)) && gone.iter().any(|n| !packs::is_name(n)), "{gone:?}");
+    std::fs::remove_file(to.join("meta.json")).unwrap();
+    std::fs::create_dir(to.join("packs/pack-1.tmp")).unwrap();
+    std::fs::write(to.join("packs/pack-1.tmp/part"), "made-up text").unwrap();
+    std::fs::write(to.join("packs/5-0-00000000000000aa.pack.source.tmp"), "made-up text").unwrap();
+    let e = sync(&r.bucket, &to, &new, &SyncOptions::default()).unwrap_err();
+    assert!(matches!(e.downcast_ref::<SyncError>(), Some(SyncError::LocalWrites { .. })), "{e}");
+    assert!(gone.iter().all(|n| to.join(n).exists()), "a refused call changes nothing");
+    let done = sync(&r.bucket, &to, &new, &SyncOptions { local_writes: crate::LocalWrites::Drop, ..Default::default() }).unwrap();
+    let left: Vec<&&String> = gone.iter().filter(|n| to.join(n).exists()).collect();
+    assert!(left.is_empty(), "files of the state before stay after the download: {left:?}");
+    assert_eq!(in_folder(&to), pack_names(&new), "packs/ has the packs of the manifest and nothing else");
+    assert!(done.deleted_files >= gone.len() as u64, "{done:?}");
+    r.same(&read_only(&to), "after the download");
+}
