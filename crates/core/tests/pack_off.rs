@@ -128,7 +128,8 @@ fn on_packs_the_old_runs_and_off_again_keeps_them_readable() {
     let end = std::time::Instant::now() + Duration::from_secs(30);
     let status = loop {
         let status = st.pack_status().unwrap();
-        if status.rows_live == 30 {
+        // (The store shows a pack at its swap, and the job counts itself as done a moment after it.)
+        if status.rows_live == 30 && status.jobs_done >= 1 {
             break status;
         }
         assert!(std::time::Instant::now() < end, "the store did not pack its old runs: {status:?}");
