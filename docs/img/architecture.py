@@ -173,9 +173,13 @@ def engine():
           "An agent sends its whole chat again with each model call. The store cuts each long text into pieces and keeps "
           "a repeated piece once. Its memory has fixed limits: 128 MiB for the writer of a store, 64 MiB for a scan, 64 MiB for a reader. "
           "A user can turn it off, and a store opens with either value.", "built")
-    p.box(40, 1365, 1520, 115, "Next in the engine (planned)",
+    # The tight pack (crates/core/docs/pack-design.md; the format step: F231, D-pack-fs-1). Off by default.
+    p.box(40, 1365, 1520, 115, "The tight pack: the texts of old runs in pack files (off by default)",
+          "A run that is older than a set time keeps its facts in the store, and its texts move into a pack file with the texts of other runs. "
+          "Much less disk for old runs, the same answers. It came with file format 15; a store of 0.4.0 is upgraded in place, with no span copied.", "built")
+    p.box(40, 1505, 1520, 115, "Next in the engine (planned)",
           "Open one whole trace faster (needs a new file format; the upgrade in place is built). Rank by best match. Fewer open files at 1 billion spans.", "planned")
-    p.legend(1531)
+    p.legend(1671)
     p.save("engine.svg")
 
 
