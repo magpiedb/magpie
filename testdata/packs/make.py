@@ -3,7 +3,7 @@
     python3.14 testdata/packs/make.py          (from the repo root; Python 3.14 for compression.zstd)
 
 It writes, into this folder:
-  cases/NN-<name>.pack   every crafted file of `pack-trial/writer.py cases` (the 28 of review3_writer.py and more)
+  cases/NN-<name>.pack   every crafted file of `writer.py cases` (the 28 of review3_writer.py and more)
   cases.json             for each: its name in writer.py, must it open, must it read as `base` reads
   normal/<name>.pack     normal packs of writer.py, with other free choices each
   normal/<name>.json     what the second reader reads in a pack: every row, every list, every block. A set of rows
@@ -11,12 +11,13 @@ It writes, into this folder:
                          digits of the SHA-256 of its input, then the same of its output
   normal.json            for each normal pack the file of what is read in it (two packs with other pages read the same)
 
-The second reader is `pack-trial/spec.py`. It is a script that prints sums only, so `read` below is its reading code
+The second reader is `spec.py`, next to this file (as `writer.py` and `review3_writer.py`: the three were written
+from the format page alone, in the trial of the design, and moved here when the trial left the branch). It is a script that prints sums only, so `read` below is its reading code
 with a result that is kept. The unchanged spec.py is run over every normal pack too (`spec` in the json: its sums),
 and its sums must be the sums of what `read` gave: else this script fails.
 Made-up text only. The packed bytes depend on the version of zstd, so a new run can change the files."""
 import hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile, zlib
-here = os.path.dirname(os.path.abspath(__file__)); trial = os.path.join(here, '..', '..', 'pack-trial'); sys.path.insert(0, trial)
+here = os.path.dirname(os.path.abspath(__file__)); trial = here; sys.path.insert(0, here)
 from compression import zstd
 import writer
 

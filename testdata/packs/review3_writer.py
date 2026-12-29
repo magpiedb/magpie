@@ -79,7 +79,7 @@ def build(case):
     foot_order = sorted(parts) if case == 'footer-by-kind' else file_order
     body, place = b'', {}
     for k in file_order: place[k] = len(body); body += parts[k][0]
-    schema = 15 if case == 'schema-15' else 14
+    schema = 16 if case == 'schema-16' else 15
     foot = struct.pack('<IIIIQIIIII', 1, schema, 1, 0, 0, 1, 3, 2 if case == 'empty-run' else 1, 1, len(parts))
     for k in foot_order:
         flags = 1 if k in (7, 8, 9, 10, 11) else 0
@@ -90,7 +90,7 @@ def build(case):
 
 CASES = ['base', 'footer-by-kind', 'long-varint', 'long-varint-frame', 'varint-10-high', 'flag-bit-1', 'flag-skip-on-frames', 'mask-bit-7', 'cut-in-word',
          'cut-whole-not-equal', 'words-not-in-order', 'first-key-wrong', 'all-common', 'start-magic', 'start-empty', 'start-not-packed', 'unknown-skip-part',
-         'unknown-part', 'key-pages-variant-2', 'schema-15', 'frame-tail', 'two-zstd-frames-in-frame', 'two-zstd-frames-in-start', 'empty-run', 'directory-tail', 'names-tail', 'table-tail', 'start-trained']
+         'unknown-part', 'key-pages-variant-2', 'schema-16', 'frame-tail', 'two-zstd-frames-in-frame', 'two-zstd-frames-in-start', 'empty-run', 'directory-tail', 'names-tail', 'table-tail', 'start-trained']
 if __name__ == '__main__':
     for c in CASES:
         os.makedirs(f'{sys.argv[1]}/{c}', exist_ok=True)

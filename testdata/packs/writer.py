@@ -100,7 +100,7 @@ class Pack:
         for k in [k for k in (*order, *range(100, 100 + extra)) if k in parts]:
             z = parts[k] if k in (1, 5, 6, 8, 9) else pack(parts[k])
             foot += struct.pack('<HH', k, 1 if k > 6 else 0) + crc(z) + struct.pack('<QQQ', len(file), len(z), 0 if z is parts[k] else len(parts[k])); file += z
-        foot = struct.pack('<IIIIQIIIII', 1, 14, 1, 0, number, generation, sum(map(len, runs)), len(runs), len(s.frames), len(parts)) + foot
+        foot = struct.pack('<IIIIQIIIII', 1, 15, 1, 0, number, generation, sum(map(len, runs)), len(runs), len(s.frames), len(parts)) + foot
         s.file = file + foot + struct.pack('<I', len(foot)) + crc(foot) + b'MAGPACK\0'
     def rows(s, l, lengths): # the three streams of one key
         a, b, c, run = b'', b'', b'', 0
@@ -161,7 +161,7 @@ def cases(program, folder):
         print(f'{"ok   " if ok else "WRONG"} {"must open " if opens else "must refuse"} {name}: {says}'); return says
     base = try_('base', review3_writer.build('base'), True)
     # not the same words, or the same content and another way to write it: these must open, and give what `base` gives
-    same = ['flag-skip-on-frames', 'start-empty', 'unknown-skip-part', 'schema-15', 'key-pages-variant-2']
+    same = ['flag-skip-on-frames', 'start-empty', 'unknown-skip-part', 'schema-16', 'key-pages-variant-2']
     for c in review3_writer.CASES[1:]: try_(c, review3_writer.build(c), c in same or c == 'all-common', base if c in same else None)
     runs, first = {}, 1
     for s in spans(2, 30): runs.setdefault(s['traceId'], []).append((s['input'].encode(), s['output'].encode(), s['startedAt']))

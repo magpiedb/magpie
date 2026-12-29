@@ -43,7 +43,7 @@ for k in range(10**6):
     try: f = open(f'{folder}/{layout}/{k}.pack', 'rb').read()
     except FileNotFoundError: break
     n, crc = struct.unpack('<II', f[-16:-8]); assert f[-8:] == b'MAGPACK\0'; foot = f[-16 - n:-16]; assert zlib.crc32(foot) == crc
-    fmt, schema, tok, start_in, pid, gen, rows, runs, frames, parts = struct.unpack('<IIIIQIIIII', foot[:44]); assert (fmt, tok, start_in, pid) == (1, 1, 0, k) and schema in (14, 15) and gen in (1, 2)
+    fmt, schema, tok, start_in, pid, gen, rows, runs, frames, parts = struct.unpack('<IIIIQIIIII', foot[:44]); assert (fmt, tok, start_in, pid) == (1, 1, 0, k) and schema in (15, 16) and gen in (1, 2)
     assert n <= 4096 and n == 44 + 32 * parts and frames <= runs <= rows <= 1 << 19
     P, at = {}, 0
     for i in range(parts):

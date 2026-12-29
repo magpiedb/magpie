@@ -1,8 +1,8 @@
 //! Gate 1 of the tight pack (ANU-157): the reader of ONE pack file, `magpiedb::internals::pack`. No store uses it.
 //!
 //! The format: `crates/core/docs/pack-design.md`, section 3. The files: `testdata/packs/`, made by `make.py` there
-//! with the second writer of the trial (`pack-trial/writer.py`); `normal/*.json` is what the second reader
-//! (`pack-trial/spec.py`) reads in each normal pack.
+//! with the second writer of the trial (`testdata/packs/writer.py`); `normal/*.json` is what the second reader
+//! (`testdata/packs/spec.py`) reads in each normal pack.
 //!
 //! - `every_crafted_file_of_the_second_writer`: each file of `writer.py cases` opens or is refused as it says.
 //! - `every_row_and_every_list_of_the_normal_packs`: rows, lists, blocks, frames and runs equal to the second reader.
@@ -312,7 +312,7 @@ fn every_crafted_file_of_the_second_writer() {
     for c in cases {
         let (name, b) = (c["name"].as_str().unwrap(), file(&format!("cases/{}", c["file"].as_str().unwrap())));
         // The second writer takes schema 15 as a number of the list. This build has it in a build of the test format only.
-        let opens = c["opens"].as_bool().unwrap() && (name != "schema-15" || SCHEMAS.contains(&15));
+        let opens = c["opens"].as_bool().unwrap() && (name != "schema-16" || SCHEMAS.contains(&16));
         if opens {
             match catch_unwind(AssertUnwindSafe(|| read_all(&b))) {
                 Ok(Ok(r)) => {
@@ -330,7 +330,7 @@ fn every_crafted_file_of_the_second_writer() {
             continue;
         }
         refusals += 1;
-        let why = if name == "schema-15" { "a pack of a store with schema 15" } else { WHY.iter().find(|w| w.0 == name).unwrap_or_else(|| panic!("{name}: no rule is named for it")).1 };
+        let why = if name == "schema-16" { "a pack of a store with schema 16" } else { WHY.iter().find(|w| w.0 == name).unwrap_or_else(|| panic!("{name}: no rule is named for it")).1 };
         match refused(&b) {
             Ok((e, peak)) => {
                 if !e.contains(why) {

@@ -5,7 +5,7 @@
 //! - (a) Every file that the writer makes of made-up texts (a seed for each) is read by the reader, and the reader
 //!   gives the rows of the source and the lists that the texts give. The lists are counted here a third time, from
 //!   the words of the tokenizer, with no line of the writer or of the check.
-//! - (c) On every file of `python3 pack-trial/writer.py cases` and on every normal pack the check and the reader say
+//! - (c) On every file of `python3 testdata/packs/writer.py cases` and on every normal pack the check and the reader say
 //!   the same of the form: both take it, or both refuse it. So do they on files of the writer with a changed bit.
 //!
 //! (b), the right result of the reader on each of the 73 case files, is `every_crafted_file_of_the_second_writer` in
@@ -533,7 +533,7 @@ fn the_check_and_the_reader_agree_on_every_case_file() {
     for (file, name, opens) in &files {
         let b = std::fs::read(format!("{DATA}/{file}")).unwrap();
         // The second writer takes schema 15 as a number of the list. This build has it in a test format only.
-        let opens = *opens && (name != "schema-15" || SCHEMAS.contains(&15));
+        let opens = *opens && (name != "schema-16" || SCHEMAS.contains(&16));
         match (reader_takes(&b, 0, 1), check_takes(&dir, &b, 0, 1)) {
             (Ok(r), Ok(c)) if r == c && r == opens => n[r as usize] += 1,
             (Ok(r), Ok(c)) => wrong.push(format!("{name}: the reader takes it: {r}, the check takes it: {c}, the second writer says: {opens}")),
@@ -564,11 +564,11 @@ fn the_check_and_the_reader_agree_on_every_case_file() {
     }
     eprintln!("case files and normal packs: both take {}, both refuse {}; right in form and wrong in fact: {in_fact:?}", n[1], n[0]);
     assert!(wrong.is_empty(), "{wrong:#?}");
-    // The file `schema-15` is refused by a build of schema 14. A build of the test format (the test feature
-    // `test-next-format`, format 15) reads it (3.12), and then its list is wrong in fact, as the lists of the others.
+    // The file `schema-16` is refused by a build of schema 15. A build of the test format (the test feature
+    // `test-next-format`, format 16) reads it (3.12), and then its list is wrong in fact, as the lists of the others.
     let mut want = WRONG_IN_FACT.to_vec();
     if cfg!(feature = "test-next-format") {
-        want.insert(6, "schema-15");
+        want.insert(6, "schema-16");
     }
     assert_eq!(in_fact, want, "the files that only the check before a publish can refuse (3.11)");
 }

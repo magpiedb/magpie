@@ -419,7 +419,7 @@ fn corpus(seed: u64, n: usize, escapes: bool, large: bool) -> Vec<Vec<Row>> {
 /// The stores that the trial's writer packed too.
 const CORPORA: [(&str, u64, usize, bool, bool); 3] = [("lines", 11, 2500, false, false), ("escapes", 12, 600, true, false), ("limits", 13, 300, false, true)];
 
-/// Writes each store of `CORPORA` as the trial reads it, and its pack with the files that `pack-trial/spec.py` wants:
+/// Writes each store of `CORPORA` as the trial reads it, and its pack with the files that `testdata/packs/spec.py` wants:
 /// `PACK_TRIAL_DIR=<folder> cargo test --release -p magpiedb --test pack_write -- --ignored sources`. The commands
 /// that follow: `docs/agent-pack-write.md`.
 #[test]
@@ -460,7 +460,7 @@ fn sha256(path: &std::path::Path) -> String {
 }
 
 /// What the trial's writer made of each store of `CORPORA` (its file: bytes and SHA-256), and what the second reader
-/// `pack-trial/spec.py` counted in the file of this writer: (word, row) pairs, rows of common longer keys, runs of
+/// `testdata/packs/spec.py` counted in the file of this writer: (word, row) pairs, rows of common longer keys, runs of
 /// other longer keys, popular blocks. How they were made: `docs/agent-pack-write.md`, "The bytes of the trial".
 const THE_TRIAL: [(u64, &str, [u64; 4]); 3] = [
     (2_583_549, "a53191bef1ba874a2132b11d22e99b80042fab6d25eaf5147355a3e67e305e3b", [1_528_837, 30_859_557, 243_451, 11]),
@@ -478,10 +478,17 @@ fn the_bytes_of_the_trial() {
         let traces = corpus(seed, n, escapes, large);
         let dir = Folder::new("trial");
         let p = pack_as(&dir, &traces, SHAPE, 0).unwrap();
-        // A pack file holds the schema number of the build that wrote it (3.2), and the trial wrote 14. A build of
-        // the test format (the test feature `test-next-format`) writes 15: there only the length is the trial's.
-        let now = sha256(&dir.pack());
-        let hash = if cfg!(feature = "test-next-format") { now.as_str() } else { hash };
+        // A pack file holds the schema number of the build that wrote it (3.2), and the trial wrote 14, before the
+        // format step that made 15 the first schema with packs. So the file of this writer is the file of the trial
+        // but for that number: with 14 in its footer again (and the checksum of the footer that follows from it),
+        // every byte is the trial's.
+        let bytes_now = std::fs::read(dir.pack()).unwrap();
+        let mut foot = Footer::read(bytes_now.len() as u64, |at, n| Ok(bytes_now[at as usize..at as usize + n].to_vec())).unwrap();
+        let own = foot.bytes();
+        assert!(bytes_now.ends_with(&own) && foot.schema == *SCHEMAS.last().unwrap(), "{name}: the footer of the file");
+        foot.schema = 14;
+        let as_the_trial = [&bytes_now[..bytes_now.len() - own.len()], &foot.bytes()[..]].concat();
+        let now: String = ring::digest::digest(&ring::digest::SHA256, &as_the_trial).as_ref().iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!((p.made.bytes, now.as_str()), (bytes, hash), "{name}: not the bytes of the trial");
         assert_eq!(p.over.len(), large as usize, "{name}");
         let c = check::check(&dir.pack(), &dir.0, 0, GENERATION, p.rows.len() as u32, &mut |row: u32| {
