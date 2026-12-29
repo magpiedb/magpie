@@ -1,9 +1,9 @@
-//! The packs of a store in a bucket (ANU-157, gate 9b; crates/s3/docs/agent-pack-bucket.md). Only a build with the test
-//! format makes packs; the normal build prints NOT RUN:
+//! The packs of a store in a bucket (ANU-157, gate 9b; crates/s3/docs/agent-pack-bucket.md). The server of the tests
+//! packs every span at once, which the product never does: that switch is behind a cargo feature of the server, and
+//! without it these tests are NOT RUN (the harness says so, and `S3_TESTS=require` counts it):
 //!
 //! ```sh
-//! MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --features magpiedb/test-next-format \
-//!     --target-dir target/test-feature-test-next-format --test s3 -- pack_
+//! MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --features test-pack-thread --test s3 -- pack_
 //! ```
 //!
 //! The writer is a real server that packs every span it has, all the time (`MAGPIE_TEST_PACK_EVERY`). Its control is a
@@ -407,7 +407,7 @@ pub fn a_catch_up_killed_at_each_step(env: &Env) -> Res<Value> {
 /// The joint of gates 7, 8, 9a and 9b (review/pack-int4.md): the body of the two tests with a bucket in memory
 /// (crates/s3/src/packs_tests.rs), here on the S3 service of the run. The writer is in this process.
 mod joint {
-    include!("../../../s3/tests/support/pack_int4.rs");
+    include!("../../../s3/tests/support/pack_bucket_joint.rs");
 }
 use ::magpie_s3;
 

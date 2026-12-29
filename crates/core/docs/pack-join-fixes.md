@@ -25,7 +25,7 @@ Branch `claude/pack-join-fixes`, from `claude/pack-join` (`b269798`). The review
 Each was seen to fail first, on the code of `b269798`, with the reviewer's test moved into `tests/pack_review.rs`.
 
 ```sh
-cargo test --release -p magpiedb --test pack_review -- --nocapture --test-threads=1 <name>
+cargo test --release -p magpiedb --test pack_file_findings -- --nocapture --test-threads=1 <name>
 ```
 
 | # | finding | reproduced by | fixed in | proved by |
@@ -123,7 +123,7 @@ The stop rule of gate 2 is 512 MiB. Every number is the most bytes of Rust that 
 - **The most is 197 MiB**, in the check: every run has every common key of the pack, about a million. That is the worst case of one run, and it is what the room allows.
 - **Why these inputs.** Each makes one thing as large as it can be: the common keys (equal outputs), the different words of a run (four letters), the keys of a run that are not common (two letters), the positions with two words (escaped lines), the runs (one row each), the new text (17 outputs).
 - **The builders' pack has the same bytes as before** (36,369,690). Its check went from 55 MiB to 31 MiB.
-- **In every test run**, with a small room or a small input: the tests `e4_` and `e5_` of `pack_review.rs`. They need no 4 MiB of text, so they are fast.
+- **In every test run**, with a small room or a small input: the tests `e4_` and `e5_` of `pack_file_findings.rs`. They need no 4 MiB of text, so they are fast.
 - **`VmHWM` is one run each.** A second run of the first two rows gave 147 and 264 MiB with the same bytes of Rust.
 - **Limits.** One cloud machine (4 CPUs, Linux), made-up text. No real data set. zstd level 19. The times are not results.
 
@@ -161,7 +161,7 @@ Findings 1 to 3 had one root: two readings of the same bytes. So every rule of f
 `d_changed_files` asks of each changed file: do the reader and the check say the same? It changes frames, the directory, names, each stream of a page, tables, blocks, the start text, and the zstd frame of any block.
 
 ```sh
-REVIEW_CHANGES=100000 cargo test --release -p magpiedb --test pack_review d_changed -- --nocapture
+REVIEW_CHANGES=100000 cargo test --release -p magpiedb --test pack_file_findings d_changed -- --nocapture
 ```
 
 - **On the final code (`88b5bf5`): 100,000 files, 0 differ.** Both take 16,532, both refuse 83,468. 12,531 files had a changed zstd frame. Class `ROOM`: 0.
@@ -303,12 +303,12 @@ I may not change them. Their owners must.
 ## How to run it all
 
 ```sh
-cargo test --release -p magpiedb --test pack_read --test pack_write --test pack_join --test pack_review
+cargo test --release -p magpiedb --test pack_read --test pack_write --test pack_read_write --test pack_file_findings
 cargo test --release -p magpiedb --lib pack::
-cargo test -p magpiedb --test pack_read --test pack_write --test pack_join --test pack_review   # debug: overflow checks on
-cargo test --release -p magpiedb --test pack_review -- --ignored --nocapture --test-threads=1 e_memory_of_five_equal
+cargo test -p magpiedb --test pack_read --test pack_write --test pack_read_write --test pack_file_findings   # debug: overflow checks on
+cargo test --release -p magpiedb --test pack_file_findings -- --ignored --nocapture --test-threads=1 e_memory_of_five_equal
 ```
 
-- `pack_review`: 18 tests in every run, 9 ignored (the slow memory tests).
+- `pack_file_findings`: 18 tests in every run, 9 ignored (the slow memory tests).
 - Run a memory test alone to read its own `VmHWM`.
 - A debug run of the four files takes about 15 minutes on 4 CPUs.

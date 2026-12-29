@@ -13668,3 +13668,50 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 - A store that already has spans two times is not repaired by this change.
 
 **Run it.** `cargo test --release -p magpiedb-tantivy --test lost_merge`, `cargo test --release -p magpiedb --lib a_save_that_may`, `cargo test --release -p magpiedb --test disk_space a_commit_whose`.
+
+## F231. The tight pack is in the format: a store of 0.4.0 upgrades with no span copied, and the old text of packed spans leaves a quiet store
+
+**Status: BUILT, counts only (no times, no sizes).** Date: 2026-12-29. Branch `claude/pack-format-step`. One Linux machine with 4 cores, made-up text, the fixtures of the repo. The sizes and times of the feature are for the main session: NUMBER FROM THE MAIN SESSION.
+
+**What changed.** The normal build is format 15 (D-pack-fs-1). A store of format 14 (releases 0.1.0 to 0.4.0) needs the upgrade in place, and that upgrade is a relink: every file of the store gets a second name in the new generation, and two new `meta.json` are written.
+
+**What Tantivy does with a column that a segment does not have** (read in `crates/tantivy/src/fastfield/readers.rs`, then run):
+
+| Read of `pk_pack` or `pk_row` in a segment of format 14 | Answer |
+|---|---|
+| `fast_fields().u64(name)` | an error: "is missing or is not configured as a fast field" |
+| `fast_fields().column_opt::<u64>(name)` | no column |
+| a column of format 14 (`doc_type`) | one value for each document, as before |
+
+Test: `a_segment_of_format_14_has_neither_pack_column`. One strict read was left in the engine (the check of rule I4): `packs_deletes_and_merges_work_on_segments_of_format_14` failed on it, and it is repaired.
+
+**The step on the stores of 0.4.0.**
+
+| What | Test | Result |
+|---|---|---|
+| each of the 7 fixtures `v14-*` gives its expected answers after the step; an undo gives the fixture back byte for byte | `fixtures_more.rs`, `fixtures.rs` | pass |
+| no segment file is written: each is one file with two names | `a_relink_gives_each_file_a_second_name_and_writes_no_segment` | pass |
+| a volume with no hard link: copies with the same bytes; too little room is refused before a byte | `a_volume_with_no_hard_links_gets_copies` | pass |
+| a kill after each of the 14 steps, three fixtures; and in the upgrade of an open | `a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens` | pass |
+| packs, a purge, a merge of every segment into one, a rebuild, on segments of 14 | `packs_deletes_and_merges_work_on_segments_of_format_14` | pass |
+| the server of release 0.4.0 makes the store; it opens it after a kill at each of 12 steps, is refused after the step, and opens it after an undo | `scripts/upgrade-from-release.sh`, `results/pack-format-step/from-release-0.4.0.txt` | OK, 75 spans |
+
+**The old text of packed spans (D-pack-fs-8).** A pack job deletes the documents of the spans that it packed. The merge rule lets an open segment with an open neighbour wait for 8 neighbours, and in a store with no more writes they never come.
+
+| `a_segment_that_packing_left_mostly_dead_is_written_again_in_a_quiet_store` | Before | Now |
+|---|---|---|
+| the segment with 10 live and 20 dead documents, 20 s after the pack job | still there | gone; one segment of 10 documents in its place |
+| the two segments that the job did not touch | the same files | the same files |
+| dead documents in the span index | 20 | 0 |
+
+**What it costs in writes.** Only a segment that the swap took documents out of, and only when more than 30% of it is dead after the swap. Its live documents are written once. So for 3 documents removed at most 7 are written. A segment under the line is not written (`a_segment_under_the_line_is_not_written_again`). Bytes and time: not measured.
+
+**Limits.**
+
+- No timed run and no real data set. The 57.7% of the report that named the fault was not made again here.
+- A stop of the process between the swap and the end of the rewrite leaves the dead text until the next merge of the rule or a purge.
+- A segment that several pack jobs take documents out of can be written more than once: each time it is over the line.
+- The relink runs no checksum of the old files: it reads no segment file. A file that was damaged before the step is damaged after it.
+- Windows and macOS were not run here. On a volume with no hard link the step copies every file.
+
+**Run it.** `cargo test --release -p magpiedb --test upgrade_relink --test fixtures_more --test pack_dead_text --test pack_off`.

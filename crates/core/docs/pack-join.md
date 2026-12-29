@@ -120,7 +120,7 @@ Proposed text, a line below the table of the gates:
 
 > The files of `writer.py` are files for the FORM. Their lists are right only for ASCII text with no escape. A test of the check against them uses `check_named`.
 
-The 10 files are named in `pack_join.rs` (`WRONG_IN_FACT`).
+The 10 files are named in `pack_read_write.rs` (`WRONG_IN_FACT`).
 
 ## Part 3: the tests of the join
 
@@ -143,7 +143,7 @@ All in `tests/pack_join.rs`, but (b) and one of (c), which need the tools of `pa
 
 ## Part 4: the planted bugs of the join
 
-`python3 results/pack-join/plant.py` plants one bug at a time and runs `pack_join`, `pack_read` and `pack_write`, every test to its end. The result of the last run is `results/pack-join/planted.json`.
+`python3 results/pack-join/plant.py` plants one bug at a time and runs `pack_read_write`, `pack_read` and `pack_write`, every test to its end. The result of the last run is `results/pack-join/planted.json`.
 
 | # | the bug | in | tests that fail | of them, tests of the join |
 |---|---|---|---|---|

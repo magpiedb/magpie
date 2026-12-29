@@ -1,7 +1,7 @@
 //! The tests of the review of the pack join (`review/pack-join.md` on the branch `claude/review-pack-join`), moved into
 //! the crate. They share no line with the tests of the builders. What each finding was, and its fix:
 //! `docs/pack-join-fixes.md`. `c_files_by_hand` of the review is here one test for each finding (`c1_` to `c4_`).
-//! Run: `cargo test --release -p magpiedb --test pack_review -- --nocapture --test-threads=1`
+//! Run: `cargo test --release -p magpiedb --test pack_file_findings -- --nocapture --test-threads=1`
 //! `REVIEW_SEEDS=from..to` (random packs), `REVIEW_CHANGES=n` (changed files). Made-up text only.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
@@ -626,7 +626,7 @@ fn c4_a_popular_block_in_no_run_is_taken_by_both() {
 /// What is changed: the plain bytes of a frame, the numbers of the directory, the names and each of the three streams of
 /// a page, the first key and the number of common keys in a table, the popular blocks, the start text, and the header or
 /// the end of the zstd frame of any packed block. 20,000 files in every test run; the run of the fixes had 100,000:
-/// `REVIEW_CHANGES=100000 cargo test --release -p magpiedb --test pack_review d_changed -- --nocapture`.
+/// `REVIEW_CHANGES=100000 cargo test --release -p magpiedb --test pack_file_findings d_changed -- --nocapture`.
 ///
 /// CLASSES THAT MUST DIFFER BY DESIGN, each by name. A file of one of them is counted for itself and is no difference:
 ///
@@ -856,7 +856,7 @@ fn e5_the_check_reads_the_entries_of_many_small_runs_in_parts() {
 
 // Worst cases of the memory of the writer and of the check, with the room and the choices of the product (`SHAPE`,
 // zstd 19). Slow, so ignored: run each alone to read its own `VmHWM`:
-// `cargo test --release -p magpiedb --test pack_review -- --ignored --nocapture --test-threads=1 <name>`.
+// `cargo test --release -p magpiedb --test pack_file_findings -- --ignored --nocapture --test-threads=1 <name>`.
 /// Five EQUAL outputs of 4 MiB of ids: every word and every key is in every frame, so the pack has as many common keys
 /// as the room takes, and every run has them all. The most entries of one run that the check reads.
 #[test]

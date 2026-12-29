@@ -439,8 +439,8 @@ One cloud machine, 4 CPUs, Linux, as root. Made-up text only. Counts, no times.
 - **Which commit.** The whole modes ran on `e776bc57` and `c903381c`. The engine code (`crates/core/src`) is the
   same from `e776bc57` to `2e14aaa6`: only tests, pages and the merge of `claude/pack-int2` came after.
 - **On `2e14aaa6`** the pack tests of the search and of this gate ran again in both modes with the test format:
-  `pack_lists` 8, `pack_lists_memory` 1, `pack_store_search` 9, `pack_store_search_l1` 2, `pack_search` 9,
-  `pack_search_review` 14, `pack_docs` 15, `pack_pages` 14. All pass.
+  `pack_lists` 8, `pack_lists_memory` 1, `pack_store_search` 9, `pack_delete_not_text` 2, `pack_search` 9,
+  `pack_search_control` 14, `pack_docs` 15, `pack_pages` 14. All pass.
 - `cargo check --workspace --all-targets`: passes. With `--features test-next-format` it passes without the two
   bindings (`--exclude magpie-node --exclude magpie-python`), as on the base (`review/pack-int2.md`).
 - `python3 docs/agents/check-split.py`: OK after the merge of `claude/pack-int2`.

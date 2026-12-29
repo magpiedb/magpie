@@ -1,5 +1,5 @@
 //! The step from format 14 (releases 0.1.0 to 0.4.0) to format 15 (release 0.5.0, the tight pack) is a RELINK
-//! (docs/DESIGN-UPGRADE.md B6, `upgrade::STEPS`, D-pack-10-1): the files of the store get a second name in the new
+//! (docs/DESIGN-UPGRADE.md B6, `upgrade::STEPS`, D-pack-fs-1): the files of the store get a second name in the new
 //! generation folder, under a `meta.json` with the schema of this build. No span is read or written.
 //!
 //! This file is the proof that the kind is right, on the stores that 0.4.0 left (`testdata/stores/v14-*`):

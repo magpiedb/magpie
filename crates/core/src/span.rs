@@ -690,7 +690,7 @@ pub(crate) fn schema() -> Schema {
     for name in f::PIECE_PREVIEWS {
         b.add_text_field(name, STORED);
     }
-    // Format 15 (the tight pack, docs/agent-pack-docs.md, D-pack-10-1): the two columns of a packed span. The LAST
+    // Format 15 (the tight pack, docs/agent-pack-docs.md, D-pack-fs-1): the two columns of a packed span. The LAST
     // fields, no terms, no fieldnorms: so every field of format 14 keeps its number, and a segment that a store of 14
     // wrote is read as it is (docs/DESIGN-UPGRADE.md B6, C5). Such a segment has neither column.
     for name in f::PACK_COLUMNS {
@@ -840,7 +840,7 @@ fn before_pieces() -> SchemaBuilder {
 /// `tr_root_span_id` a column only (D282, F80).
 /// 14: the postings (`.idx`) and positions (`.pos`) files of both indexes are packed: blocks of 16 KiB, each zstd
 /// level 1 or raw, with a checked table (packed.rs, D-s2-1). The schema is the schema of 13.
-/// 15 (release 0.5.0, the tight pack, ANU-157, D-pack-10-1): two columns of a packed span, `pk_pack` and `pk_row`,
+/// 15 (release 0.5.0, the tight pack, ANU-157, D-pack-fs-1): two columns of a packed span, `pk_pack` and `pk_row`,
 /// the LAST two fields of the schema, with no terms and no fieldnorms; and the commit payload of the span index can
 /// name packs (`packs`, `next_pack`). Nothing of a store of 14 changes its meaning, and a segment of 14 has neither
 /// column: the step from 14 is a relink (`upgrade::STEPS`), and every reader of the two columns takes a segment

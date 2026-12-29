@@ -82,7 +82,7 @@ and refuses a manifest that names a pack.
 - **New functions in `crates/core/src/packs.rs`**, hidden from the docs: `Options::packs_for_a_test` and
   `Store::pack_for_a_test`. They do nothing, or give an error, in a normal build.
 - **`PACK_TESTS=require`** makes a pack test of this crate that cannot run fail. The CI step with the test format sets it.
-- **The joint tests** have one body, `tests/support/pack_int4.rs`: in memory here, on MinIO in `magpie-server`.
+- **The joint tests** have one body, `tests/support/pack_bucket_joint.rs`: in memory here, on MinIO in `magpie-server`.
 - **A new part of a pack that an open reads** must be in the list of `packs::end_of`
   (`the_end_of_a_pack_is_what_its_open_reads`).
 - **The look for a planted text** is the one of gate 8 (`crates/core/tests/pack_purge_support/scan.rs`, included). It takes

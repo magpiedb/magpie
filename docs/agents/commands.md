@@ -165,7 +165,7 @@ cargo test --release -p magpiedb --features test-next-format --target-dir target
 results/pack-gate3/bytes.sh <a scratch folder>   # packs off: the same input written by origin/main and by this tree, the files compared
 python3 results/pack-gate3/plant.py <a scratch folder>   # the planted bugs of gate 3, in a worktree of HEAD (CHECK=1: only a look that every bug has its one place)
 # The tight pack, gate 5 (ANU-157): the job and the publish, in the test format only (crates/core/docs/agent-pack-job.md).
-cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_job --test pack_job_check --test pack_job_stops --test pack_job_race --test pack_job_fixes --test pack_job_memory -- --test-threads=4 --nocapture   # the table of 6.2, the touched rule, the check, a stop at each step, the races with the thread; PACK_RACE_SEEDS=12..100 for more seeds
+cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_job --test pack_job_check --test pack_job_stops --test pack_job_race --test pack_job_edges --test pack_job_memory -- --test-threads=4 --nocapture   # the table of 6.2, the touched rule, the check, a stop at each step, the races with the thread; PACK_RACE_SEEDS=12..100 for more seeds
 cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test model model_packs -- --nocapture   # the model test with pack jobs between its commits
 cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --lib a_ready_segment   # the guard of the old delete (5.4), in bulk.rs
 python3 results/pack-gate5/plant.py <a scratch folder>   # the planted bugs of gate 5, in a worktree of HEAD (CHECK=1: only a look that every bug has its one place)
@@ -265,8 +265,8 @@ PACK_READ_SAYS=1 cargo test --release -p magpiedb --test pack_read each_rule -- 
 python3.14 testdata/packs/make.py   # makes the files of testdata/packs/ again with pack-trial/writer.py (Python 3.14: `uv python install 3.14`); a new zstd can change their bytes
 python3 results/pack-gate1/plant.py   # plants 63 bugs in the reader, one at a time (about 35 minutes): results/pack-gate1/planted.json
 cargo test --release -p magpiedb --test pack_write -- --nocapture   # gate 2, the writer and the check before a publish: made-up stores, every limit, the 21 wrong writers, the bytes of the trial
-cargo test --release -p magpiedb --test pack_join -- --nocapture   # the join: files of the writer read by the reader (160 seeds), the check and the reader on every case file, the wrong writers with the reader
-PACK_JOIN_SEEDS=160..3000 cargo test --release -p magpiedb --test pack_join every_file -- --nocapture   # other seeds (about a minute for 2,840)
+cargo test --release -p magpiedb --test pack_read_write -- --nocapture   # the join: files of the writer read by the reader (160 seeds), the check and the reader on every case file, the wrong writers with the reader
+PACK_JOIN_SEEDS=160..3000 cargo test --release -p magpiedb --test pack_read_write every_file -- --nocapture   # other seeds (about a minute for 2,840)
 python3 results/pack-join/plant.py   # plants the bugs of the join, one at a time (about 40 minutes): results/pack-join/planted.json
 cargo run --release -p magpiedb --example pack-check -- <file>   # the check for one pack file (its top says the arguments)
 ```

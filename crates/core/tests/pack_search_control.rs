@@ -5,7 +5,7 @@
 //! - `damage`: damaged packs, a caller that fails, no thread left, deep filters, the words of a refusal.
 //! - `memory`: what one question holds, counted by an allocator, and the threads of a count.
 //!
-//! Run: `cargo test --release -p magpiedb --test pack_search_review -- --nocapture`
+//! Run: `cargo test --release -p magpiedb --test pack_search_control -- --nocapture`
 //! The tables of the review (slow): add `--ignored --test-threads=1 table`.
 //! More: `REVIEW_SEEDS=0..200`, `REVIEW_BIG=1000..1006`, `REVIEW_ASK=400`, `REVIEW_CHANGES=6000`. Made-up text only.
 use std::alloc::{GlobalAlloc, Layout, System};

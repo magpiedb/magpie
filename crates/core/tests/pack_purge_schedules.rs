@@ -2,7 +2,7 @@
 //! purges, rounds of packs made again and opens, against a control with no packs; and made moments that no test of
 //! the gate makes.
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --test pack_gate8_review -- --nocapture`
+//! `cargo test --release -p magpiedb --features test-next-format --test pack_purge_schedules -- --nocapture`
 //! `GATE8_SEEDS=a..b`: the seeds of the random schedules (default 0..40).
 #![allow(dead_code)]
 

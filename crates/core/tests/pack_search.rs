@@ -18,7 +18,7 @@ use magpiedb::internals::pack::write::{Shape, Writer, SHAPE};
 use magpiedb::{Filter, Text};
 use tantivy::tokenizer::TokenStream;
 
-// ---- made-up texts (the cases of `pack-trial/src/synth.rs` and of `pack_join.rs`) ----
+// ---- made-up texts (the cases of `pack-trial/src/synth.rs` and of `pack_read_write.rs`) ----
 
 struct Rng(u64);
 impl Rng {

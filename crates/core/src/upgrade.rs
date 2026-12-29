@@ -117,7 +117,7 @@ pub(crate) struct Step {
 /// Every step from `door::OLDEST_SOURCE` to `SCHEMA_VERSION` of this build, in order. A real change of the format
 /// adds its row here, its fixture of the release before it, and its own test (B16).
 ///
-/// 14 to 15 (release 0.5.0, the tight pack, D-pack-10-1): a RELINK. The step adds the two columns of a packed span at
+/// 14 to 15 (release 0.5.0, the tight pack, D-pack-fs-1): a RELINK. The step adds the two columns of a packed span at
 /// the end of the schema (no terms, no fieldnorms) and two optional lists in the commit payload. No document of a
 /// store of 14 is packed, so every document means what it meant, no analyzer and no summary changes, and a segment
 /// of 14 is read as it is (`packs::column`). The proof is `tests/upgrade_relink.rs`, on the fixtures of 0.4.0.

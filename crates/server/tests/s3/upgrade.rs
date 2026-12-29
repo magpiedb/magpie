@@ -1,14 +1,14 @@
 //! The upgrade in place of a store in a bucket (ANU-118, gate S; docs/DESIGN-UPGRADE.md B9). The old side is always a
-//! real server of format 14 (`MAGPIE_OLD_BIN`: the release 0.2.1, or the normal build), never this build pretending.
-//! Its writes are counted by its own rule (`old_delete_records`). The new side is the server of this build, with the
-//! test format 15.
+//! real server of format 14 (`MAGPIE_OLD_BIN`: a release from 0.2.1 to 0.4.0), never this build pretending.
+//! Its writes are counted by its own rule (`old_delete_records`). The new side is the server of this build: the
+//! normal build (format 15, the step of release 0.5.0, a relink), or a build with the test format 16 (a rebuild).
 
 use super::*;
 
 /// The flags of a writer in these tests: it uploads often, and its cleanup deletes nothing.
 const WRITER: [&str; 8] = ["--s3-upload-interval", "100ms", "--s3-lease", "4s", "--s3-gc-grace", "1h", "--s3-gc-interval", "10m"];
 const OLD: u32 = 14;
-const NEW: u32 = 15;
+const NEW: u32 = magpiedb::internals::SCHEMA_VERSION;
 
 fn old_bin() -> Option<PathBuf> {
     std::env::var_os("MAGPIE_OLD_BIN").map(PathBuf::from).filter(|p| p.is_file())
@@ -17,9 +17,8 @@ fn old_bin() -> Option<PathBuf> {
 /// Err: why these tests cannot run here. (With `S3_TESTS=require` in a build with the test format: an end of the run.)
 pub fn can_run(can_proxy: bool) -> Result<(), String> {
     let why = match () {
-        () if !magpiedb::testing::NEXT_FORMAT => return Err("this build has no older format to upgrade from: --features magpiedb/test-next-format".into()),
         () if !can_proxy => return Err("the fault proxy needs a plain http:// endpoint".into()),
-        () if old_bin().is_none() => "MAGPIE_OLD_BIN names no server of format 14 (the normal build, or the release 0.2.1)",
+        () if old_bin().is_none() => "MAGPIE_OLD_BIN names no server of format 14 (a release from 0.2.1 to 0.4.0)",
         () => return Ok(()),
     };
     if std::env::var("S3_TESTS").is_ok_and(|v| v == "require") {
@@ -208,7 +207,7 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
     let formats: Vec<u32> = direct.manifests().map_err(s)?.iter().map(|(k, _)| direct.manifest(*k).map_err(s)?.number("the bucket").map_err(s)).collect::<Res<_>>()?;
     ensure!(formats.windows(2).all(|w| w[0] <= w[1]) && formats.contains(&OLD), "the formats of the manifests in order: {formats:?}");
     // The old reader: its answers are those of before, and its status says why.
-    wait_for("the old reader to look at the new manifest", 30, || Ok(r.storage()?["refused"].as_str().is_some_and(|w| w.contains("format version 15"))))?;
+    wait_for("the old reader to look at the new manifest", 30, || Ok(r.storage()?["refused"].as_str().is_some_and(|w| w.contains(&format!("format version {NEW}")))))?;
     ensure!(answers(&r, live, gone, &word)? == before, "the old reader answers differ after the upgrade");
     wait_for("the line that says what to do next", 30, || Ok(n.output().contains("the upgraded store is in s3://")))?;
     ensure!(n.output().contains("still holds the store with format version 14") && n.output().contains("Now upgrade and restart the read-only servers"), "{}", n.output());
@@ -262,7 +261,7 @@ pub fn and_the_copy_of_a_reader(env: &Env) -> Res<Value> {
     let args = ["--s3-gc-grace", "1s", "--s3-gc-interval", "200ms", "--s3-take-over"];
     let n = new_auto(env, env.endpoint.as_deref(), "up-copy-new", p, &dir, &args, &[])?.served("up-copy-new")?;
     wait_for("the cleanup to delete the old files", 60, || Ok(n.storage()?["gc"]["deletedFiles"].as_u64() > Some(0) && env.bucket(p)?.list("manifest").map_err(s)?.len() <= 6))?;
-    wait_for("the old reader to look at the new manifest", 30, || Ok(r.storage()?["refused"].as_str().is_some_and(|w| w.contains("format version 15"))))?;
+    wait_for("the old reader to look at the new manifest", 30, || Ok(r.storage()?["refused"].as_str().is_some_and(|w| w.contains(&format!("format version {NEW}")))))?;
     check(&r, &st, usize::MAX, "the copy of the old reader after the cleanup")?;
     ensure!(r.storage()?["copy"]["answers"] == true, "{}", r.storage()?["copy"]);
     r.stop()?;
@@ -395,7 +394,7 @@ pub fn by_the_command_and_back(env: &Env) -> Res<Value> {
     // The old build, after a local upgrade with no upload.
     let folder = tree(&dir);
     let e = old_writer(env, "cmd-old-2", p, &dir, &[]).err().ok_or("the old build took the upgraded folder")?;
-    ensure!(e.contains("format version 15") || e.contains("this build cannot read it"), "the refusal of the old build: {e}");
+    ensure!(e.contains(&format!("format version {NEW}")) || e.contains("this build cannot read it"), "the refusal of the old build: {e}");
     ensure!(objects(&direct)? == before && changes(&folder, &tree(&dir)).is_empty(), "the refused old build changed something");
     // The new build needs no flag: the store has its format.
     let n = Srv::writer(env, "cmd-new", p, &dir, &WRITER)?;
@@ -408,7 +407,7 @@ pub fn by_the_command_and_back(env: &Env) -> Res<Value> {
     ensure!(ok && said.contains("No write was lost") && said.contains("Go back after an upgrade"), "the undo: {said}");
     let before = objects(&direct)?;
     let e = old_writer(env, "cmd-old-3", p, &dir, &[]).err().ok_or("the old build took a bucket of the new format")?;
-    ensure!(e.contains("format version 15") && objects(&direct)? == before, "the old build on the old prefix: {e}");
+    ensure!(e.contains(&format!("format version {NEW}")) && objects(&direct)? == before, "the old build on the old prefix: {e}");
     let w = old_writer(env, "cmd-old-4", "cmd-back", &dir, &[])?;
     check(&w, &st, usize::MAX, "the old writer after the undo")?;
     let r = old_reader(env, "cmd-old-r", "cmd-back", &[])?;

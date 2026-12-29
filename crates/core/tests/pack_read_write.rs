@@ -11,7 +11,7 @@
 //! (b), the right result of the reader on each of the 73 case files, is `every_crafted_file_of_the_second_writer` in
 //! `pack_read.rs`: it names the rule that must refuse each file.
 //!
-//! One seed again: `PACK_JOIN_SEEDS=17..18 cargo test --release -p magpiedb --test pack_join`. Made-up text only.
+//! One seed again: `PACK_JOIN_SEEDS=17..18 cargo test --release -p magpiedb --test pack_read_write`. Made-up text only.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};

@@ -744,7 +744,7 @@ fn the_end_of_a_pack_is_what_its_open_reads() {
 /// the same body on MinIO.
 mod joint {
     #![allow(clippy::unused_unit)]
-    include!("../tests/support/pack_int4.rs");
+    include!("../tests/support/pack_bucket_joint.rs");
 }
 use crate as magpie_s3;
 

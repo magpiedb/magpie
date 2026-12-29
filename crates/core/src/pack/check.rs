@@ -103,7 +103,7 @@ pub fn check_alone(path: &Path, tmp: &Path) -> Res<Checked> {
 /// The FORM alone, of the file that a commit names: every rule of section 3 that a reader can test, and that the file
 /// is the pack `id` of this generation (3.11). A list, a block or a mask that is wrong in fact is passed over: the
 /// other two calls stop at the first fault of either kind, so a `Fault::Differs` of them does not say that the form
-/// is right. This call gives `Fault::Wrong` exactly for a file that a reader refuses (the tests `pack_join` and
+/// is right. This call gives `Fault::Wrong` exactly for a file that a reader refuses (the tests `pack_read_write` and
 /// `the_check_and_the_reader_agree_on_every_made_file`). Never a check before a publish: use `check`.
 pub fn check_named(path: &Path, tmp: &Path, id: u64, generation: u32) -> Res<Checked> {
     run(path, tmp, Some((id, generation)), None, true)

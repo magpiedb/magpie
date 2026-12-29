@@ -26,19 +26,19 @@
 //! `results/` are made this way).
 //!
 //! **The upgrade of a store in a bucket** (`s3/upgrade.rs`, ANU-118): an old server, its readers and the new server on
-//! one bucket. These tests need a build with the test format, and a server of format 14 next to it: the normal build,
-//! or the server of the release 0.2.1 (`gh release download v0.2.1`, check its SHA-256):
+//! one bucket. These tests need a server of format 14 next to this build: the server of a release from 0.2.1 to 0.4.0
+//! (`gh release download v0.4.0`, check its SHA-256). This build is the new side: the normal build (format 15, the
+//! step of release 0.5.0), or a build with the test format 16.
 //!
 //! ```sh
-//! cargo build --release -p magpie-server
-//! MAGPIE_OLD_BIN=$PWD/target/release/magpie-server MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server \
-//!     --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade
+//! MAGPIE_OLD_BIN=<magpie-server of 0.4.0> MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3 -- upgrade
 //! ```
 //!
-//! **Packs** (`s3/packs.rs`, ANU-157) need the test format too, and no older server: `-- pack_` with the same feature.
+//! **Packs** (`s3/packs.rs`, ANU-157) need the feature `test-pack-thread` of the server, and no older server:
+//! `--features test-pack-thread --test s3 -- pack_`.
 //!
-//! Without the two they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
-//! `MAGPIE_OLD_BIN` may be the server of a release (0.2.1, from its GitHub release) or of the normal build: a delete
+//! Without what they need they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
+//! `MAGPIE_OLD_BIN` is the server of a release (from its GitHub release): a delete
 //! takes one log record in 0.2.1 and two since D699. The run asks the older server once which it is (ANU-153), and
 //! counts the writes of each server by the rule of its own build.
 //!
@@ -4233,8 +4233,8 @@ fn main() {
             results.push(json!({"test": name, "result": format!("not run: {why}")}));
             continue;
         }
-        if *needs == Needs::Packs && !magpiedb::testing::NEXT_FORMAT {
-            let why = "this build makes no packs: --features magpiedb/test-next-format";
+        if *needs == Needs::Packs && !cfg!(feature = "test-pack-thread") {
+            let why = "the server of this build has no switch for its pack thread: --features test-pack-thread";
             println!("test {name} ... NOT RUN ({why})");
             not_run.push(*name);
             results.push(json!({"test": name, "result": format!("not run: {why}")}));

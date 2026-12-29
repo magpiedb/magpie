@@ -1,7 +1,7 @@
 //! The review of gate 6b (search in a store with packs): tests of the reviewer, not of the builder, taken over by the
 //! third integration (review/pack-int3.md), which repaired finding 1 and added the test of `costAbove` alone.
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_store_search_review -- --nocapture`
+//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_store_search_control -- --nocapture`
 //!
 //! The rule: a control store gets the same writes and never a pack. Every answer must be the same.
 //! Made-up text only. More seeds: `PACK_REVIEW_SEEDS=16..200`.

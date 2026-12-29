@@ -159,7 +159,7 @@ more place: `why` (below).
 
 ## Tests
 
-`cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_store_search --test pack_store_search_l1 -- --nocapture`
+`cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_store_search --test pack_delete_not_text -- --nocapture`
 prints every count below. Made-up text only. The files build only with the test format.
 
 | test | what it holds | counts of one run |
@@ -173,7 +173,7 @@ prints every count below. Made-up text only. The files build only with the test 
 | `a_dead_row_is_never_counted` | a replaced packed span: the old text, the new text, `not` and `or` around them | 6 filters |
 | `a_damaged_pack_is_an_error_and_a_delete_takes_nothing` | a changed byte in a frame: an error with the name of the file, also under `not`. The delete by a filter fails and deletes nothing | |
 | `why_says_what_it_could_not_count_on_every_run` | D-pack-6b-5: each of 20 runs is the one packed run in its turn | 20 stores |
-| `a_delete_with_not_around_a_text` (`pack_store_search_l1.rs`) | finding L1: the test of the reviewer, with a compare | 2 filters |
+| `a_delete_with_not_around_a_text` (`pack_delete_not_text.rs`) | finding L1: the test of the reviewer, with a compare | 2 filters |
 | `a_replayed_delete_with_not_around_a_text` (the same file) | the same delete applied again at an open: with its outcome in the log, and with a log that stops before it | 4 opens |
 | `packs::ask::tests::a_query_with_a_text_is_refused_on_another_snapshot` (unit test) | D-pack-6b-11 | |
 | `a_text_condition_finds_a_packed_span_through_its_pack` (`pack_docs.rs`) | the test of gate 3 that held a count of 0, with the new truth | |
@@ -229,7 +229,7 @@ The report below is of the day when the gate was done. Later work changed these 
 | no review | `review/pack-gate6b.md` on `claude/review-pack-gate6b`. Its five findings: `review/pack-int3.md` |
 
 **The planted bugs.** The review planted 12 more, and 7 of them failed no test of this gate. Its tests are in the tree now
-(`pack_store_search_review.rs`), with new ones for the bugs that no test of the review caught.
+(`pack_store_search_control.rs`), with new ones for the bugs that no test of the review caught.
 
 ## Report
 
@@ -250,8 +250,8 @@ GATE 6B DONE fc8ffb80
 - The page came later (`SEARCH FIXES DONE 1aaf65b8`). The head with it, `ce0e8c0a`, is merged in too.
 - **No library code came with the two merges:** one assertion of `tests/pack_search_review.rs`, pages, a script,
   a result file. The test runs of this report were made before the second merge.
-- **After the second merge** two files ran again in the test format: `pack_search_review` (14 passed, 2
-  ignored) and `pack_store_search_l1` (2 passed). The four modes did not run again.
+- **After the second merge** two files ran again in the test format: `pack_search_control` (14 passed, 2
+  ignored) and `pack_delete_not_text` (2 passed). The four modes did not run again.
 
 ### The callers
 
@@ -283,7 +283,7 @@ commit with target folders of its own. Each row is one run.
   `git diff ee45d648 fc8ffb80 -- crates/core/src crates/server crates/tantivy crates/s3` is empty.
 - **The tests that came after `ee45d648`** are in the two files of the gate, which only the test format builds:
   `readers_count..`, `a_replayed_delete..`, and the new form of the `why` test. They ran on `fc8ffb80`:
-  `pack_store_search` 9 passed, `pack_store_search_l1` 2 passed, with pieces on. With `test-next-format,pieces-off-default` too: 9 and 2 passed.
+  `pack_store_search` 9 passed, `pack_delete_not_text` 2 passed, with pieces on. With `test-next-format,pieces-off-default` too: 9 and 2 passed.
 - **The server:** 1 test was left out by `--skip` (it waits for ever as root, known). 86 lines say SKIPPED: the S3 tests, no MinIO here. That is not a pass.
 - `cargo check --workspace --all-targets`: no error. Two warnings of unused names in `crates/server/tests/s3/sync.rs`, a file that this branch does not change.
 
@@ -306,7 +306,7 @@ commit with target folders of its own. Each row is one run.
 ### The planted bugs
 
 `python3 results/pack-gate6b/plant.py <scratch folder>` plants each bug alone in a worktree of its own and runs
-`pack_store_search` and `pack_store_search_l1` with 4 seeds of the property test. Result:
+`pack_store_search` and `pack_delete_not_text` with 4 seeds of the property test. Result:
 `results/pack-gate6b/planted.json`. **33 of 34 caught**
 
 All 34 ran on `fc8ffb80`.
@@ -350,7 +350,7 @@ All 34 ran on `fc8ffb80`.
 
 **The short names:** P `every_caller..`, X the shared examples, O the orders and threads, F the fast paths, R the
 readers, N `a_pack_with_no_row_inside..`, DR `a_dead_row..`, D the damaged pack, W the `why` test, L1 and L1 replay the
-two tests of `pack_store_search_l1.rs`, G the unit test of the guard (run with `--lib packs::`).
+two tests of `pack_delete_not_text.rs`, G the unit test of the guard (run with `--lib packs::`).
 
 - **Bug 13 is not caught, and changes no answer.** A deleted document names a dead row, or no row at all. The
   search cuts the rows of a condition on facts to the rows that are not dead (`b.and(inside)` in `search.rs`). That

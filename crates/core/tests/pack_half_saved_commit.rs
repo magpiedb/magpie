@@ -1,7 +1,7 @@
 //! The fifth integration of the packs (ANU-157): a save of `meta.json` that half worked (F230 of main) in a store with
 //! packs, and the kept segments of a copy next to an upgrade (gates 7 and 9a). Only in a build with the test format:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_int5`
+//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_half_saved_commit`
 //!
 //! After such a save the caller gets an error, the memory has the commit of before, and the disk has the new one. So
 //! nothing may remove a pack file by what the memory says: the new `meta.json` can name it.
