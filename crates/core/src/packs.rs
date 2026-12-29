@@ -698,7 +698,7 @@ pub(crate) fn rule(fs: &Fields, s: &tantivy::Searcher, packs: &Set) -> Result<Ru
     let listed: Vec<(tantivy::schema::Field, &str)> = [fs.input, fs.output, fs.w[0], fs.w[1], fs.x[0], fs.x[1], fs.r_piece].into_iter().map(|field| (field, schema.get_field_name(field))).collect();
     for seg in s.segment_readers() {
         let ff = seg.fast_fields();
-        let (packs_of, rows_of) = (ff.u64(name_pack)?, ff.u64(name_row)?);
+        let (packs_of, rows_of) = (column(seg, name_pack)?, column(seg, name_row)?);
         let stored = seg.get_store_reader(1)?;
         let mut packed_here: HashSet<DocId> = HashSet::new();
         for doc in (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d)) {
