@@ -263,8 +263,8 @@ fn child_flags() -> Vec<String> {
 /// is (the review of H1: the copy must get every record that the local log has and the copy lacks). After every
 /// kill: a restore from the first backup of the store (`.base`) and the copy alone must be the state of the store.
 /// `upgrade-crash --old-bin <magpie-stress of an OLDER build>` (ANU-118 gate N): the writer of every kill is that
-/// binary, which writes the older store format; this binary (a build with a newer format, today the test feature
-/// `test-next-format`) upgrades the store in place, is killed in it, checks the store, and takes the upgrade back
+/// binary, which writes the older store format; this binary (a build with a newer format: the normal build
+/// against a build of a release up to 0.4.0, or the test feature `test-next-format` against the normal build) upgrades the store in place, is killed in it, checks the store, and takes the upgrade back
 /// (`undo`) so that the older build can write again. None: one build does everything.
 fn old_bin() -> Option<PathBuf> {
     static OLD: OnceLock<Option<PathBuf>> = OnceLock::new();

@@ -153,7 +153,7 @@ fn a_rebuild_gives_the_same_store() -> Result<()> {
         st.close()?;
         assert!(want.contains("spans ") && !want.contains("spans 0 "), "{case}: the fixture is empty");
         let report = rebuild_same(&dir, &Options { pieces: false, ..opts() })?;
-        assert_eq!((report.kind.as_str(), report.generation, report.from, report.to), ("rebuild", 2, 14, magpiedb::internals::SCHEMA_VERSION), "{report:?}");
+        assert_eq!((report.kind.as_str(), report.generation, report.from, report.to), ("rebuild", 2, 15, magpiedb::internals::SCHEMA_VERSION), "{report:?}");
         assert_eq!(report.apart.is_some(), case == "damaged", "{report:?}");
         assert!(record(&dir).contains(r#""generation":2"#));
         assert_eq!(answers_of(&dir)?, want, "{case}: after the rebuild");
