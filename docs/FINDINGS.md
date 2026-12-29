@@ -13630,11 +13630,11 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 
 **Run it.** With MinIO as in CI: `cargo test --release -p magpie-server --test s3 a_reader_lets_go_of_purged_files`.
 
-## F230. A commit that could not save left its segments for a later merge to save; now the file comes first
+## F230. A commit that could not save left its segments for a later merge to save; now the file comes first, and a save that half worked ends the changes of its store
 
 **Status: REPRODUCED in our Tantivy and REPAIRED** (counts; no times). Date: 2026-12-29. "Before" is main at f8952920. In the core it was seen once, on a slow Mac of GitHub; 9 runs of that test on one Mac here did not show it.
 
-**What was seen.** Run 52422579871 of main, job `macos (core_rest)`: `a_write_on_a_full_disk_fails_the_writer_and_the_next_open_has_every_accepted_span` accepted 40 spans, and the store had 47 after the next open. The close of the failed store wrote 11 MB (0 in the runs here): a merge ended there.
+**What was seen.** Run 52422579871 of main, job `macos (core_rest)`: `a_write_on_a_full_disk_fails_the_writer_and_the_next_open_has_every_accepted_span` accepted 40 spans, and the store had 47 after the next open. In the close of the failed store the free space went down by 11 MB (by 0 in the runs here). A merge that ended there can explain both numbers; the job did not record one.
 
 **What was wrong.** A commit of Tantivy put its segments into the committed list in memory, and saved `meta.json` after. When the save failed (a full disk), the list kept them. The end of a later merge saved that list, under the payload of the commit before.
 
@@ -13644,14 +13644,26 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 |---|---|---|
 | `a_merge_after_a_commit_that_failed_does_not_publish_its_segments` (60 documents, then a commit of 5 that cannot save, then a merge) | the folder has 65 documents | 60 |
 
-**The change (D765, row 22).** The commit saves the file first and changes the list after. The same two lines are in the tag v0.4.0.
+**The change (D765, row 22).** The commit saves the file first and changes the list after. The old order is in the tag v0.4.0.
 
-**A second test of that run** failed for a reason of the test: `the_room_check_of_an_upgrade_reads_the_volume_of_the_store` read the size of the store while a merge ran. It now reads it with the store closed.
+**The review** (another model) found the case that the new order alone made worse: `meta.json` gets its new name, and the flush of the folder after it fails. The caller gets an error, the lists in memory are the old ones, and the file on the disk is the new one. A merge that ended then removed segments that the new file names, and a reader could not open (its run with our Tantivy alone; the test is not in this repo).
+
+**The second change.** After such a save, the folder of the core (`IndexDir`) closes the fence of its store: nothing of that store deletes, makes or replaces a file of its folders any more. The next open reads what the disk has.
+
+| Test of the core | Without the fence | Now |
+|---|---|---|
+| `a_save_that_may_or_may_not_be_there_ends_the_changes_of_its_store` (`dir.rs`) | a file is deleted after the save | refused |
+| `a_commit_whose_folder_flush_fails_loses_and_repeats_nothing` (traces index, span index) | not run | every span one time after the open |
+
+**A second test of that run** failed most likely for a reason of the test: `the_room_check_of_an_upgrade_reads_the_volume_of_the_store` read the size of the store while it was open, when a merge can make it larger for a moment. It now reads it with the store closed.
 
 **Limits.**
 
-- The core case is not forced by a test: it needs a merge that ends between the failed commit and the close.
+- The core case of the first fault is not forced by a test: it needs a merge that ends between the failed commit and the close.
+- The failed flush of the folder is made by a test switch, not by a real disk.
+- Our Tantivy alone, with another folder type, still has the case of the review. Magpie uses `IndexDir` for every writer.
+- Three more findings of the review are about calls that Magpie does not make (`rollback`, the same segment added two times): ANU-81.
 - The count 47 of the GitHub run fits the cause; it was not made again.
 - A store that already has spans two times is not repaired by this change.
 
-**Run it.** `cargo test --release -p magpiedb-tantivy --test lost_merge`.
+**Run it.** `cargo test --release -p magpiedb-tantivy --test lost_merge`, `cargo test --release -p magpiedb --lib a_save_that_may`, `cargo test --release -p magpiedb --test disk_space a_commit_whose`.

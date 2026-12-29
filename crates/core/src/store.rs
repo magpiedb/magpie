@@ -1172,6 +1172,16 @@ pub mod testing {
             }
         }
     }
+    /// The flush of this index folder fails, once, after its next `meta.json` took its name (F230).
+    pub static FAIL_FOLDER_FLUSH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+    pub(crate) fn fail_folder_flush(root: &std::path::Path) -> bool {
+        let mut folder = FAIL_FOLDER_FLUSH.lock().unwrap_or_else(|e| e.into_inner());
+        let hit = folder.as_deref() == Some(root);
+        if hit {
+            *folder = None;
+        }
+        hit
+    }
     pub static HOLD_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub static HOLD_RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub(crate) fn hold(at: u8) {
@@ -5220,7 +5230,7 @@ impl Fence {
         Ok(gone)
     }
 
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         *self.0.write().unwrap_or_else(|e| e.into_inner()) = true;
     }
 }

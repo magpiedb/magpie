@@ -488,6 +488,35 @@ fn the_reserve_is_an_option_and_health_says_every_state() -> Result<()> {
     Ok(())
 }
 
+/// The flush of an index folder fails after the `meta.json` of a commit took its name: nobody knows if the commit is on
+/// stable storage (F230). The commit is an error and the writer fails. The next open has every accepted span one
+/// time and writes again, when the first index of the commit (traces) had the fault, and when the second (spans) had.
+#[test]
+fn a_commit_whose_folder_flush_fails_loses_and_repeats_nothing() -> Result<()> {
+    for traces in [true, false] {
+        let d = dir(if traces { "flush-traces" } else { "flush-spans" });
+        let st = Store::open(&d, opts(Durability::Os))?;
+        st.write(vec![sp("t1", "s1", 1, "u", "needle1")])?;
+        st.commit()?;
+        st.write(vec![sp("t2", "s2", 2, "u", "needle2")])?;
+        let live = magpiedb::testing::live(&d);
+        *testing::FAIL_FOLDER_FLUSH.lock().unwrap() = Some(if traces { live.join("traces") } else { live });
+        assert!(st.commit().is_err(), "traces {traces}: the commit did not meet the flush that fails");
+        assert!(matches!(st.health(), Health::Failed(_)), "{:?}", st.health());
+        assert!(st.close().is_err());
+        let st = Store::open(&d, opts(Durability::Os))?;
+        assert_eq!((st.health(), st.span_count(), ids(&st)), (Health::Ok, 2, vec!["t1".to_string(), "t2".to_string()]), "traces {traces}");
+        st.write(vec![sp("t3", "s3", 3, "u", "needle3")])?;
+        st.commit()?;
+        for n in 1..=3 {
+            assert_eq!(st.count(&Filter { text: Some(Text::words(format!("needle{n}"))), ..Default::default() })?, 1, "traces {traces}, span {n}");
+        }
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 #[path = "shared/disk_image.rs"]
 mod disk_image;
