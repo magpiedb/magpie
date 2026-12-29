@@ -458,12 +458,19 @@ impl Drop for Unfinished<'_> {
 /// which puts every file that was written before with a plain `fsync` there too).
 fn flush_folder(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()?;
-    flushed(dir);
+    tell_flushed(dir);
+    Ok(())
+}
+
+/// The data of a file of the copy goes to the disk (`dir::to_disk`).
+fn file_to_disk(file: &File, path: &Path) -> io::Result<()> {
+    crate::dir::to_disk(file)?;
+    tell_flushed(path);
     Ok(())
 }
 
 /// The tests read what a backup flushed, in order (`testing::BACKUP_FLUSHED`).
-fn flushed(path: &Path) {
+fn tell_flushed(path: &Path) {
     testing::BACKUP_FLUSHED.with_borrow_mut(|f| {
         if let Some(f) = f {
             f.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()));
@@ -562,9 +569,7 @@ fn copy_file(h: &Held, to: &Path, buf: &mut [u8]) -> io::Result<()> {
         return Err(io::Error::other(format!("{}: {n} bytes copied, the file had {} when it was opened", h.rel.display(), h.len)));
     }
     crate::dir::release_slack(&out)?;
-    crate::dir::to_disk(&out)?;
-    flushed(to);
-    Ok(())
+    file_to_disk(&out, to)
 }
 
 /// A new file with these bytes, moved to the disk.

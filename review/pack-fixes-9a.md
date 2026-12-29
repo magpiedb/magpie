@@ -20,3 +20,7 @@ In work: repaired, the counts come at the end.
 ## 4. SHOULD: planted bugs that no test caught
 
 In work: the tests are there, the planted bugs come at the end.
+
+## 5. LATER: a payload that cannot be read
+
+In work: repaired, the counts come at the end.

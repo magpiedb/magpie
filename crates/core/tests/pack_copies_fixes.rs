@@ -430,3 +430,30 @@ fn a_backup_stops_at_a_pack_that_it_cannot_open() {
     let copy = Store::open(&to, p.opts[0].clone()).unwrap();
     same_reads("the copy with the file back", &reads(&copy, &p.model), &reads(p.control(), &p.model));
 }
+
+// ------------------------------------------------------------------------------- 5. a payload that cannot be read
+
+/// A commit whose payload cannot be read is an error of `files` and of `packs`: a list with no pack would be a copy
+/// that lacks them, with no word of it.
+#[test]
+fn a_commit_whose_payload_cannot_be_read_gives_no_list() {
+    let _one = alone();
+    let mut p = Pair::new("payload", false, true);
+    let last: std::sync::Arc<std::sync::Mutex<Option<CommitPoint>>> = Default::default();
+    let keep = last.clone();
+    p.packed().on_commit(move |cp| *keep.lock().unwrap() = Some(cp.clone())).unwrap();
+    traffic(&mut p, &mut Rng(11), "a", 4);
+    p.publish(&p.model.traces());
+    p.packed().commit().unwrap();
+    let cp = last.lock().unwrap().clone().expect("a commit");
+    assert_eq!((cp.packs().unwrap().len(), cp.files().unwrap().iter().filter(|f| f.starts_with("packs")).count()), (1, 1));
+    let meta: serde_json::Value = serde_json::from_slice(&cp.spans_meta).unwrap();
+    let payload = meta["payload"].as_str().unwrap().to_string();
+    assert!(payload.contains("\"packs\""), "{payload}");
+    for bad in [payload[..payload.len() - 1].to_string(), payload.replace("\"packs\":[", "\"packs\":[7,"), "not a payload".into(), "{}".into()] {
+        let mut meta = meta.clone();
+        meta["payload"] = bad.clone().into();
+        let wrong = CommitPoint { spans_meta: serde_json::to_vec(&meta).unwrap(), ..cp.clone() };
+        assert!(wrong.packs().is_err() && wrong.files().is_err(), "the payload {bad:?} gave {:?}", wrong.packs());
+    }
+}
