@@ -79,8 +79,15 @@ fn off_by_default_and_then_nothing_of_the_packs_is_there() {
 
     // On, with spans that are not old enough: the thread is there, and still no folder and no pack.
     let st = Store::open(&d, Options { pack_after: Some(Duration::from_secs(100 * 365 * 86_400)), ..quiet() }).unwrap();
+    // (A new thread gets its name a moment after it starts: wait for it.)
     #[cfg(target_os = "linux")]
-    assert_eq!(pack_threads(), 1, "a store with the option on has one pack thread");
+    {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while pack_threads() != 1 && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(pack_threads(), 1, "a store with the option on has one pack thread");
+    }
     assert_eq!(st.pack_status().unwrap().packs, 0);
     st.close().unwrap();
     #[cfg(target_os = "linux")]
