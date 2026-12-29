@@ -189,7 +189,22 @@ impl Directory for IndexDir {
         }
         res?;
         if !quick {
-            self.sync_directory()?; // the new name is on stable storage too
+            // The new name is on stable storage too.
+            let flushed = match path == Path::new(META) && crate::store::testing::fail_folder_flush(&self.root) {
+                true => Err(io::Error::other("the flush of the folder failed (a test)")),
+                false => self.sync_directory(),
+            };
+            if let Err(e) = flushed {
+                // The file has its new name, and nobody knows if that is on stable storage. The caller gets the error,
+                // and its lists in memory stay those of the file before. So from here nothing of this store deletes
+                // or replaces a file of its folders: a merge that ends would remove files that the new `meta.json`
+                // names (F230). The writer has failed, and the next open reads what the disk has.
+                drop(_open);
+                if let Some((c, _)) = &self.commits {
+                    c.fence().fail(&e);
+                }
+                return Err(e);
+            }
         }
         if path == Path::new(META) {
             if let Some((c, i)) = &self.commits {
@@ -318,6 +333,26 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         let m = std::fs::metadata(path).unwrap();
         (m.len(), m.blocks() * 512)
+    }
+
+    /// The flush of the folder fails after `meta.json` took its new name: the save is an error, the file is the new
+    /// one, and after it this store deletes and makes no file of the folder (F230).
+    #[test]
+    fn a_save_that_may_or_may_not_be_there_ends_the_changes_of_its_store() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("magpie-dir-flush-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&d).unwrap();
+        let dir = IndexDir::open(&d).unwrap().telling(&Arc::new(Commits::default()), 0);
+        let (meta, old) = (Path::new(META), Path::new("old.term"));
+        dir.atomic_write(meta, b"one").unwrap();
+        drop(dir.open_write(old).unwrap().into_inner().map_err(|_| ()).unwrap());
+        *crate::store::testing::FAIL_FOLDER_FLUSH.lock().unwrap() = Some(d.clone());
+        assert!(dir.atomic_write(meta, b"two").is_err());
+        assert_eq!(std::fs::read(d.join(META)).unwrap(), b"two");
+        assert!(dir.delete(old).is_err() && d.join("old.term").exists(), "a file that the new meta.json can name was deleted");
+        assert!(dir.open_write(Path::new("new.term")).is_err() && dir.atomic_write(meta, b"three").is_err());
+        assert_eq!(std::fs::read(d.join(META)).unwrap(), b"two");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A segment file that holds blocks past its end when Tantivy ends it gives them back (D-s2-10): after its end

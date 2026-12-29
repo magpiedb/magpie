@@ -488,6 +488,66 @@ fn the_reserve_is_an_option_and_health_says_every_state() -> Result<()> {
     Ok(())
 }
 
+/// The flush of an index folder fails after the `meta.json` of a commit took its name: nobody knows if the commit is on
+/// stable storage (F230). The commit is an error and the writer fails. The next open has every accepted span one
+/// time and writes again, when the first index of the commit (traces) had the fault, and when the second (spans) had.
+#[test]
+fn a_commit_whose_folder_flush_fails_loses_and_repeats_nothing() -> Result<()> {
+    for traces in [true, false] {
+        let d = dir(if traces { "flush-traces" } else { "flush-spans" });
+        let st = Store::open(&d, opts(Durability::Os))?;
+        st.write(vec![sp("t1", "s1", 1, "u", "needle1")])?;
+        st.commit()?;
+        st.write(vec![sp("t2", "s2", 2, "u", "needle2")])?;
+        let live = magpiedb::testing::live(&d);
+        *testing::FAIL_FOLDER_FLUSH.lock().unwrap() = Some(if traces { live.join("traces") } else { live });
+        assert!(st.commit().is_err(), "traces {traces}: the commit did not meet the flush that fails");
+        assert!(matches!(st.health(), Health::Failed(_)), "{:?}", st.health());
+        assert!(st.close().is_err());
+        let st = Store::open(&d, opts(Durability::Os))?;
+        assert_eq!((st.health(), st.span_count(), ids(&st)), (Health::Ok, 2, vec!["t1".to_string(), "t2".to_string()]), "traces {traces}");
+        st.write(vec![sp("t3", "s3", 3, "u", "needle3")])?;
+        st.commit()?;
+        for n in 1..=3 {
+            assert_eq!(st.count(&Filter { text: Some(Text::words(format!("needle{n}"))), ..Default::default() })?, 1, "traces {traces}, span {n}");
+        }
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// The same fault at the end of a MERGE of a purge, whose error goes to no caller: the purge is an error and the
+/// writer has failed. It said `Ok` with 0 segments left once, with the old files still in the folder.
+#[test]
+fn a_purge_whose_merge_cannot_flush_its_folder_is_an_error() -> Result<()> {
+    let d = dir("flush-purge");
+    let st = Store::open(&d, opts(Durability::Os))?;
+    st.write((0..20).map(|n| sp(&format!("t{n}"), "s", n, "u", "hello")).collect::<Vec<_>>())?;
+    st.commit()?;
+    st.delete_trace("t0")?;
+    st.commit()?;
+    // The purge commits first. The hook runs at once (one), and then in that commit (two): the next save of the
+    // traces index after it is the end of a merge of the purge.
+    let (calls, traces) = (std::sync::atomic::AtomicUsize::new(0), magpiedb::testing::live(&d).join("traces"));
+    st.on_commit(move |_| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            *testing::FAIL_FOLDER_FLUSH.lock().unwrap() = Some(traces.clone());
+        }
+    })?;
+    let purge = st.purge_deleted();
+    assert!(testing::FAIL_FOLDER_FLUSH.lock().unwrap().is_none(), "no save of the traces index met the flush that fails");
+    assert!(purge.is_err(), "{purge:?}");
+    assert!(matches!(st.health(), Health::Failed(_)), "{:?}", st.health());
+    assert!(st.close().is_err());
+    let st = Store::open(&d, opts(Durability::Os))?;
+    assert_eq!((st.health(), st.span_count()), (Health::Ok, 19));
+    assert_eq!(st.purge_deleted()?.segments_with_deleted, 0);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 #[path = "shared/disk_image.rs"]
 mod disk_image;
@@ -907,22 +967,29 @@ mod real_disk {
         let disk = Disk::new("upgrade-room", 40);
         let o = Options { min_free_bytes: Some(MIB), durability: Durability::Disk, ..Default::default() };
         let dir = disk.mnt.join("store");
-        let st = Store::open(&dir, o.clone())?;
+        let mut st = Store::open(&dir, o.clone())?;
         // The store grows until two more copies of it have no room on the volume (far from a full volume: the
-        // writes and the commits of the store itself have room).
+        // writes and the commits of the store itself have room). Its size is read when it is closed: a merge that
+        // runs makes it larger for a moment, and then two copies had room after all (seen once on a slow machine:
+        // the loop ended at 24 spans, and the rebuild was not refused).
+        let at_rest = || files(&dir).iter().map(|(_, bytes)| bytes.as_ref().map_or(0, |b| b.len() as u64)).sum::<u64>();
         let mut taken = 0;
-        for i in 1..=400 {
-            st.write(vec![big(i, 256 << 10)])?;
-            taken = i;
-            if i % 4 == 0 {
-                st.commit()?;
-                if 2 * st.disk_bytes()? > disk.free() {
+        loop {
+            for _ in 0..4 {
+                taken += 1;
+                st.write(vec![big(taken, 256 << 10)])?;
+            }
+            st.commit()?;
+            assert!(taken < 400, "the store took {taken} spans");
+            if 2 * st.disk_bytes()? > disk.free() {
+                st.close()?;
+                if 2 * at_rest() > disk.free() {
                     break;
                 }
+                st = Store::open(&dir, o.clone())?;
             }
         }
-        assert!((8..400).contains(&taken), "the store took {taken} spans");
-        st.close()?;
+        assert!(taken >= 8, "the store took {taken} spans");
         magpiedb::upgrade::finalize(&dir)?;
         let before = files(&dir);
         testing::UPGRADE_STEPS.with_borrow_mut(|s| *s = Some(vec![]));

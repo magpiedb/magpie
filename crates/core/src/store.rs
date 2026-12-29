@@ -1220,6 +1220,16 @@ pub mod testing {
             }
         }
     }
+    /// The flush of this index folder fails, once, after its next `meta.json` took its name (F230).
+    pub static FAIL_FOLDER_FLUSH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+    pub(crate) fn fail_folder_flush(root: &std::path::Path) -> bool {
+        let mut folder = FAIL_FOLDER_FLUSH.lock().unwrap_or_else(|e| e.into_inner());
+        let hit = folder.as_deref() == Some(root);
+        if hit {
+            *folder = None;
+        }
+        hit
+    }
     pub static HOLD_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub static HOLD_RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub(crate) fn hold(at: u8) {
@@ -5640,7 +5650,7 @@ pub(crate) struct Commits(Mutex<CommitsInner>, Fence);
 /// of a file through `IndexDir` holds the read side while it runs; `close` takes the write side (so it waits for a
 /// change that is in work) and sets the flag. `WriterLock` closes the fence before it frees the folder.
 #[derive(Default)]
-pub(crate) struct Fence(std::sync::RwLock<bool>);
+pub(crate) struct Fence(std::sync::RwLock<bool>, std::sync::OnceLock<Arc<Shared>>);
 
 impl Fence {
     /// For one change of a file: an error when the store is gone, or else a guard to hold until the change is done.
@@ -5655,6 +5665,16 @@ impl Fence {
 
     fn close(&self) {
         *self.0.write().unwrap_or_else(|e| e.into_inner()) = true;
+    }
+
+    /// A `meta.json` has its new name, and the flush of its folder failed (dir.rs, F230): the fence closes, and the
+    /// writer has failed from now on. Also when the save was the end of a merge: its error goes to no caller, and a
+    /// purge would say that it went well with the old files still in the folder.
+    pub(crate) fn fail(&self, why: &std::io::Error) {
+        if let Some(shared) = self.1.get() {
+            shared.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| format!("a save of meta.json may or may not be on the disk: {why}"));
+        }
+        self.close();
     }
 }
 
@@ -6775,6 +6795,7 @@ impl Store {
             // The reserve of free space (space.rs), and what the callers and the writer thread share: both merge
             // rules look at them before they start a merge (`merge_room`).
             let shared = Arc::new(Shared::default());
+            let _ = commits.fence().1.set(shared.clone());
             // The queue of the log sink, on the log before the replay and its commit: from here no file of the log
             // goes before the sink has its records (`Wal::committed`).
             let sink = match &opts.log_sink {

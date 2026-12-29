@@ -13597,3 +13597,74 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 - A read-only store in another process was not tested.
 
 **Run it.** `PURGE_LEAVES=520 cargo test --release -p magpiedb --test purge_leaves -- --nocapture`. For "before", the same test on main at e40d0230 (100 rounds).
+
+## F229. A read-only server on S3 kept purged files in its cache; now a block lives as long as its name
+
+**Status: REPRODUCED and REPAIRED** (counts; no times). Date: 2026-12-29. "Before" is main at 1a806ef0. A local MinIO on one Linux machine, a store of 60 made-up traces.
+
+**What was wrong.** A read-only server on S3 keeps blocks of bucket files in `--cache-dir`. A block left only when the cache was full (1 GiB by default). After a delete, a purge and the cleanup of the bucket, the bucket was clean, and the cache dir was not.
+
+| Run | Before | Now |
+|---|---|---|
+| Server test `a_reader_lets_go_of_purged_files` | fails 20 of 20 | passes 50 of 50 |
+
+**What the cache held.** 36 to 45 blocks of files that the newest manifest did not name, of both indexes. One `.fast` block of the traces index had the deleted word as plain bytes, in all 20 runs.
+
+**Since 0.1.0.** Read in the code of the tags v0.1.0 to v0.4.0: `reader.rs` deletes a block only when the cache is full. The old servers were not run.
+
+**The change (D764).** A block stays while the newest manifest names its file, or while a running query has the file open. The cache looks at its list at a start and when the server shows a newer manifest.
+
+**Tests.** The server test checks three servers: one that runs all the time, one that starts after the cleanup, and one that answers from a full copy. Seven unit tests in `crates/s3/src/reader.rs`. Eight planted bugs, each found.
+
+**The review** (another model) found no must-fix point. It planted eight more bugs: one passed every test (a cache that kept only the files of the spans index). The start test now reads a file of the traces index too, and fails with that bug.
+
+**Limits.**
+
+- A stopped server keeps its blocks until its next start. One that cannot reach the bucket keeps them until it can.
+- A long query keeps the blocks of its files until it ends.
+- The files are removed, not overwritten.
+- A block file that the system refuses to remove stays, and the status does not say so (ANU-81).
+- The cache removes the files while it holds its lock. With `--cache-block-kb 8` and a full cache, reads wait for it. Not measured here (ANU-81).
+- Two servers with one cache dir are not refused. One can delete blocks of the other, which then fetches them again (read, not run).
+- Not run on Amazon S3.
+
+**Run it.** With MinIO as in CI: `cargo test --release -p magpie-server --test s3 a_reader_lets_go_of_purged_files`.
+
+## F230. A commit that could not save left its segments for a later merge to save; now the file comes first, and a save that half worked ends the changes of its store
+
+**Status: REPRODUCED in our Tantivy and REPAIRED** (counts; no times). Date: 2026-12-29. "Before" is main at f8952920. In the core it was seen once, on a slow Mac of GitHub; 9 runs of that test on one Mac here did not show it.
+
+**What was seen.** Run 52422579871 of main, job `macos (core_rest)`: `a_write_on_a_full_disk_fails_the_writer_and_the_next_open_has_every_accepted_span` accepted 40 spans, and the store had 47 after the next open. In the close of the failed store the free space went down by 11 MB (by 0 in the runs here). A merge that ended there can explain both numbers; the job did not record one.
+
+**What was wrong.** A commit of Tantivy put its segments into the committed list in memory, and saved `meta.json` after. When the save failed (a full disk), the list kept them. The end of a later merge saved that list, under the payload of the commit before.
+
+**Why it matters for Magpie.** The payload holds the place in the write log. The folder then had documents of the failed commit, and a payload that said they were not there. The next open applied their records again.
+
+| Test of our Tantivy | Before | Now |
+|---|---|---|
+| `a_merge_after_a_commit_that_failed_does_not_publish_its_segments` (60 documents, then a commit of 5 that cannot save, then a merge) | the folder has 65 documents | 60 |
+
+**The change (D765, row 22).** The commit saves the file first and changes the list after. The old order is in the tag v0.4.0.
+
+**The review** (another model) found the case that the new order alone made worse: `meta.json` gets its new name, and the flush of the folder after it fails. The caller gets an error, the lists in memory are the old ones, and the file on the disk is the new one. A merge that ended then removed segments that the new file names, and a reader could not open (its run with our Tantivy alone; the test is not in this repo).
+
+**The second change.** After such a save, the folder of the core (`IndexDir`) closes the fence of its store: nothing of that store deletes, makes or replaces a segment file or a `meta.json` of its two index folders any more. The writer has failed from that moment, also when the save was the end of a merge. The next open reads what the disk has.
+
+| Test of the core | Without the fence | Now |
+|---|---|---|
+| `a_save_that_may_or_may_not_be_there_ends_the_changes_of_its_store` (`dir.rs`) | a file is deleted after the save | refused |
+| `a_commit_whose_folder_flush_fails_loses_and_repeats_nothing` (traces index, span index) | not run | every span one time after the open |
+| `a_purge_whose_merge_cannot_flush_its_folder_is_an_error` (the fault at the end of a merge of a purge) | with the fence alone: the purge says `Ok` | an error, and the writer has failed |
+
+**A second test of that run** failed most likely for a reason of the test: `the_room_check_of_an_upgrade_reads_the_volume_of_the_store` read the size of the store while it was open, when a merge can make it larger for a moment. It now reads it with the store closed.
+
+**Limits.**
+
+- The core case of the first fault is not forced by a test: it needs a merge that ends between the failed commit and the close.
+- The failed flush of the folder is made by a test switch, not by a real disk.
+- Our Tantivy alone, with another folder type, still has the case of the review. Magpie uses `IndexDir` for every writer.
+- Three more findings of the review are about calls that Magpie does not make (`rollback`, the same segment added two times): ANU-81.
+- The count 47 of the GitHub run fits the cause; it was not made again.
+- A store that already has spans two times is not repaired by this change.
+
+**Run it.** `cargo test --release -p magpiedb-tantivy --test lost_merge`, `cargo test --release -p magpiedb --lib a_save_that_may`, `cargo test --release -p magpiedb --test disk_space a_commit_whose`.
