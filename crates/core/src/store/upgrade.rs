@@ -1484,6 +1484,11 @@ fn relink(root: &Path, live: &Path, gen: &Path, source: &Source, tail_bytes: u64
                 }
                 let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&b)?;
                 std::io::copy(&mut File::open(&a)?, &mut out)?;
+                if testing::UPGRADE_LINK_WRONG.load(Relaxed) && name.extension().is_some_and(|e| e == "store") {
+                    use std::io::{Seek, SeekFrom};
+                    out.seek(SeekFrom::Start(0))?;
+                    out.write_all(b"!")?; // the test switch: one byte of the copy is not the byte of the source
+                }
                 flushed(&out, &b)?;
                 testing::UPGRADE_LINKS[1].fetch_add(1, Relaxed);
             } else {
@@ -1841,7 +1846,7 @@ pub(crate) fn check(root: &Path, opts: &Options) -> Result<UpgradeCheck> {
     let tail = wal::tail(&live, source.base_seq(), opts.strict_log)?;
     (out.kind, out.queries_change) = (plan.kind.name().into(), plan.queries_change);
     (out.source_bytes, out.tail_bytes, out.tail_records, out.deletes_by_filter) = (source.bytes(&live)?, tail.bytes, tail.records, tail.deletes_by_filter);
-    if let Some((need, free, _)) = room_numbers(root, out.source_bytes, out.tail_bytes, opts.min_free_bytes) {
+    if let Some((need, free, _)) = room_numbers_of(plan.kind, root, out.source_bytes, out.tail_bytes, opts.min_free_bytes) {
         (out.need_bytes, out.free_bytes, out.enough_room) = (Some(need), Some(free), free >= need);
     }
     Ok(out)

@@ -784,6 +784,8 @@ fn made_files() -> Vec<(&'static str, Want, Make)> {
         ("3.12 format 2", No("a pack of format 2"), |r| r.file_with(|f| f.format = 2)),
         ("3.12 a schema number after the list", No("a pack of a store with schema"), |r| r.file_with(|f| f.schema = SCHEMAS[SCHEMAS.len() - 1] + 1)),
         ("3.12 a schema number before the list", No("a pack of a store with schema"), |r| r.file_with(|f| f.schema = SCHEMAS[0] - 1)),
+        // No release wrote a pack before schema 15 (D-pack-fs-6): the number of releases 0.1.0 to 0.4.0 is refused.
+        ("3.12 schema 14, of a store before the packs", No("a pack of a store with schema 14"), |r| r.file_with(|f| f.schema = 14)),
         ("3.12 the last schema number of the list", Opens, |r| r.file_with(|f| f.schema = SCHEMAS[SCHEMAS.len() - 1])),
         ("3.12 another tokenizer", No("tokenizer 2"), |r| r.file_with(|f| f.tokenizer += 1)),
         ("3.2 the start text is in an unknown place", No("in a place that is not known"), |r| r.file_with(|f| f.start_in = 1)),

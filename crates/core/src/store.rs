@@ -2469,7 +2469,10 @@ pub mod testing {
     /// What the last upgrade of this process did with packs: [packs carried by a hard link, packs carried by a copy,
     /// packs whose rows became live spans, packed spans carried, previews of them read from a pack, frames of the
     /// source that it unpacked, readers of packs that it opened].
+    /// What the last relink of this process did with the files of the source: [hard links, copies].
     pub static UPGRADE_LINKS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+    /// A relink that copies (no hard links) writes a copy with one wrong byte: its check must refuse the generation.
+    pub static UPGRADE_LINK_WRONG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub static UPGRADE_PACKS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
     /// The rules of this build refuse a span that an older build took (`upgrade::Step::rules_change`): with this
     /// on, `Span::rules` refuses a span of the kind `RULES_CHANGE_KIND`. For the whole process (the rules are asked

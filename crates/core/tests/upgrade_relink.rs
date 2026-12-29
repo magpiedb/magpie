@@ -190,6 +190,48 @@ fn a_volume_with_no_hard_links_gets_copies() -> Result<()> {
     Ok(())
 }
 
+/// The check of a relink compares each file of the new generation with its source. A copy with one wrong byte (the
+/// test switch) is found before the record moves: the upgrade fails, names the file, and the folder is the folder of
+/// before.
+#[test]
+fn a_copy_that_is_not_its_source_stops_the_upgrade() -> Result<()> {
+    let _one = one();
+    let dir = copy_of("clean", "wrong-copy");
+    let before = files(&dir);
+    testing::UPGRADE_NO_LINKS.store(true, Relaxed);
+    testing::UPGRADE_LINK_WRONG.store(true, Relaxed);
+    let wrong = magpiedb::upgrade::run(&dir, &opts("clean"));
+    testing::UPGRADE_LINK_WRONG.store(false, Relaxed);
+    testing::UPGRADE_NO_LINKS.store(false, Relaxed);
+    let words = wrong.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(words.contains("is not the file") && words.contains("nothing of it was changed"), "{words}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "the failed upgrade changed the folder");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// The room that a relink asks for (B15): 1 MiB for its own files, three times the write log, and the reserve. Not
+/// the room of a rebuild (two times the files of the store).
+#[test]
+fn a_relink_asks_for_little_room() -> Result<()> {
+    let _one = one();
+    for case in ["clean", "tail-filter"] {
+        let dir = copy_of(case, "room");
+        let c = magpiedb::upgrade::check(&dir, &Options { min_free_bytes: Some(12_345), ..opts(case) })?;
+        assert_eq!(c.kind, "relink");
+        if let Some(need) = c.need_bytes {
+            assert_eq!(need, (1 << 20) + 3 * c.tail_bytes + 12_345, "{case}: {c:?}");
+        }
+        // A volume with room for that, and not for the store a second time, is enough.
+        testing::FREE_BYTES.set(Some((1 << 20) + 3 * c.tail_bytes + 12_345));
+        let report = magpiedb::upgrade::run(&dir, &Options { min_free_bytes: Some(12_345), ..opts(case) });
+        testing::FREE_BYTES.set(None);
+        assert_eq!(report?.kind, "relink", "{case}");
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
 fn trace_ids(st: &Store) -> Vec<String> {
     let mut ids: Vec<String> = st.find_traces(&magpiedb::TraceQuery { limit: 10_000, ..Default::default() }).unwrap().traces.into_iter().map(|t| t.trace_id).collect();
     ids.sort();
