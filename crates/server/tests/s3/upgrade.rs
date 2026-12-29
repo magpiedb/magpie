@@ -9,6 +9,8 @@ use super::*;
 const WRITER: [&str; 8] = ["--s3-upload-interval", "100ms", "--s3-lease", "4s", "--s3-gc-grace", "1h", "--s3-gc-interval", "10m"];
 const OLD: u32 = 14;
 const NEW: u32 = magpiedb::internals::SCHEMA_VERSION;
+/// The upgrade of this build from format 14 is a relink (the normal build); with the test format it is a rebuild.
+const RELINK: bool = !magpiedb::testing::NEXT_FORMAT;
 
 fn old_bin() -> Option<PathBuf> {
     std::env::var_os("MAGPIE_OLD_BIN").map(PathBuf::from).filter(|p| p.is_file())
@@ -205,6 +207,21 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
     // Every manifest is whole, and each is of one format: a reader never meets half a store.
     let (manifests, _, _) = bucket_is_whole(&direct, false)?;
     let formats: Vec<u32> = direct.manifests().map_err(s)?.iter().map(|(k, _)| direct.manifest(*k).map_err(s)?.number("the bucket").map_err(s)).collect::<Res<_>>()?;
+    // What the first uploads after the upgrade sent. A relink (the normal build) keeps every file of the old store
+    // under its name, so the new manifests name the OBJECTS of the old writer for them, and only what is new goes up.
+    // A rebuild (the test format) makes every file new: no object is shared.
+    let keys_of = |format: u32| -> Res<std::collections::BTreeSet<String>> {
+        let mut keys = std::collections::BTreeSet::new();
+        for (k, _) in direct.manifests().map_err(s)? {
+            let m = direct.manifest(k).map_err(s)?;
+            if m.number("the bucket").map_err(s)? == format {
+                keys.extend(m.files.values().map(|f| f.key.clone()));
+            }
+        }
+        Ok(keys)
+    };
+    let shared = keys_of(OLD)?.intersection(&keys_of(NEW)?).count();
+    ensure!((shared > 0) == RELINK, "{shared} objects of the old store are named by a manifest of the new format (a relink shares them, a rebuild shares none)");
     ensure!(formats.windows(2).all(|w| w[0] <= w[1]) && formats.contains(&OLD), "the formats of the manifests in order: {formats:?}");
     // The old reader: its answers are those of before, and its status says why.
     wait_for("the old reader to look at the new manifest", 30, || Ok(r.storage()?["refused"].as_str().is_some_and(|w| w.contains(&format!("format version {NEW}")))))?;
@@ -242,10 +259,13 @@ pub fn of_a_writer_and_its_readers(env: &Env) -> Res<Value> {
             _ => return Err(format!("the old reader gave a wrong answer after the cleanup: trace {t}: {code}, {} spans of {}", got.len(), want.spans.len())),
         }
     }
-    ensure!(errors > 0, "the cleanup deleted nothing that the old reader needed: the test shows nothing ({right} right answers)");
+    // After a rebuild every old object goes, and the old reader meets a deleted one. After a relink the new store
+    // still names the old objects, so the old reader can go on right for as long as no merge replaces them: both are
+    // fine, and a wrong answer (above) never is.
+    ensure!(errors > 0 || RELINK, "the cleanup deleted nothing that the old reader needed: the test shows nothing ({right} right answers)");
     check(&n, &st, usize::MAX, "the new writer after the cleanup")?;
     n.stop()?;
-    Ok(json!({"writes": ops.len(), "manifests": manifests, "formats": formats, "oldReaderAfterTheCleanup": {"right": right, "errors": errors, "wrong": 0}}))
+    Ok(json!({"writes": ops.len(), "manifests": manifests, "formats": formats, "objectsSharedWithTheOldStore": shared, "oldReaderAfterTheCleanup": {"right": right, "errors": errors, "wrong": 0}}))
 }
 
 /// The full copy of a read-only server (`--copy-dir`) over an upgrade of the bucket. The old reader goes on with every
