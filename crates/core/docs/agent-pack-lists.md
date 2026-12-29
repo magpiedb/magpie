@@ -224,6 +224,8 @@ work. About 13 readers more stay in memory. With 200 packs most readers are open
 
 | D-pack-fix78-3 | The work limit of a call with several conditions | One limit. The conditions take from it in the order in which they began, on the thread of the call | Finding 4: 5 conditions read 5 times the limit. A fixed order gives the same refusal and the same words in every run |
 | D-pack-fix78-4 | The thread that asks when its call has ended | The last holder of the query sets a flag and waits for the thread | Finding 5: 67 MB were read after the return. A wait makes "nothing runs after the call" true at the return |
+| D-pack-fixw-1 | What goes on of the packs over a switch of the folder | Nothing: the set is opened from no set (`Follow::load`, `switched`) | The review of the whole, M1: two writers from one commit give a segment the same id and delete number, with other deletes (D62). The kept table of the other state left live rows out |
+| D-pack-fixw-2 | The same for a store on a bucket (`open_on`) | No change | A bucket has one line of manifests (below). No test could fail |
 
 **What D-pack-fix78-3 costs.** The first rounds of the conditions of one call run one after the other. Each still
 asks its packs at once. The frames of an earlier condition and the lists of a later one run together.
@@ -247,6 +249,14 @@ When they fill it, every later call works alone in the lane, one at a time, unti
   pack and each frame of new work.
 - **The kept packs of a segment** are in `Set::kept` (`ask::Kept`). `Set::open` carries the table on, as it does
   the counts. Never make it a `static` again.
+- **Not over a switch** (D-pack-fixw-1, `tests/pack_switch.rs`). After a switch of the folder a reader opens its set
+  with `Set::none()` as the set before: new files, a new table, new counts.
+- **A store on a bucket carries the table on** from manifest to manifest (D-pack-fixw-2). That is right while each
+  manifest comes from the one before it.
+- **Why a bucket has one line.** A writer makes manifest `n + 1` only from manifest `n`, and only when no such
+  object is there (`prepare`, `Up::put`). A reader takes the highest number (`newest_after`).
+- **The limit of D-pack-fixw-2.** A bucket that a person puts back to an older state, with a reader that stays open
+  over it, was not tested. Start the reader again after that.
 
 - **`Open::pack` gives a `Loaded`**, not a `&Pack`. Hold it while you read. It can hold the lane: never keep
   one over a wait, and never open a second pack while you hold one that came from the lane.

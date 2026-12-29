@@ -137,7 +137,8 @@ pub use load::probe as load_probe;
 /// changes what the store does.
 #[doc(hidden)]
 pub mod internals {
-    /// The tight pack (ANU-157, `src/pack/`): the reader of one file, the writer, the check. No store uses it yet.
+    /// The tight pack (ANU-157, `src/pack/`): the reader of one file, the writer, the check. Only a store of the test format
+    /// uses it (the feature `test-next-format`).
     pub mod pack {
         pub use crate::pack::{check, format, read, search, util, write};
     }

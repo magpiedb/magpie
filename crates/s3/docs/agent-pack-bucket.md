@@ -75,6 +75,7 @@ and refuses a manifest that names a pack.
 | D-pack-9b-6 | May `sync` delete in `packs/`? | Packs and files of a pack job, nothing else | The rule of `sync`: never a file that nobody here knows |
 | D-pack-9b-7 | How does a test make a server pack? | `MAGPIE_TEST_PACK_EVERY=<ms>`, only in the test format | The crates around the core cannot see its features. As `MAGPIE_UPGRADE_HOLD` |
 | D-pack-int5-2 | `sync`: the files of an old state that cannot be read | All of them stay until the switch | An error of `CommitPoint::files` was taken as "the old state has no file": they went before the room was asked |
+| D-pack-fixw-3 | Does a normal build look into `packs/`? | No: `ours` lists the folder only in the test format | The review of the whole, W2: a sweep of a normal build took names there that the build before the packs never touched |
 
 ## Facts for whoever changes it
 
@@ -109,7 +110,7 @@ The first line names the last commit of code and tests. This page came after it.
 
 ### The tests
 
-In memory, `crates/s3/src/packs_tests.rs` (8 tests):
+In memory, `crates/s3/src/packs_tests.rs` (15 tests: 8 of the gate, 4 of the integrations, 3 after the review of the whole):
 
 | test | part |
 |---|---|
@@ -119,6 +120,12 @@ In memory, `crates/s3/src/packs_tests.rs` (8 tests):
 | `a_question_reads_a_pack_with_the_same_requests_in_every_run`, `the_end_of_a_pack_is_what_its_open_reads` | 3 |
 | `the_cleanup_takes_an_old_generation_after_the_wait`, `a_reader_whose_pack_is_gone_takes_the_newest_manifest` | 4 |
 | `a_pack_made_again_during_an_upload_leaves_no_manifest_without_its_files` | 5 |
+| `a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again` | 3, the cache after a purge |
+| `traffic_with_packs_a_reader_backups_and_a_purge`, `a_bucket_with_200_packs_and_a_large_one` | the joints of the fourth integration |
+| `a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch` | 2, D-pack-int5-2 |
+| `a_file_that_is_here_and_not_whole_waits_for_the_switch_when_the_old_list_cannot_be_read` | 2, D-pack-int5-2 (W16) |
+| `a_download_into_a_folder_that_lost_its_list_leaves_no_file_of_before` | 2, the last sweep of a download (W17) |
+| `a_build_with_no_packs_leaves_the_folder_packs_alone` (ONLY in a normal build) | D-pack-fixw-3 (W2) |
 
 On MinIO with real servers, `crates/server/tests/s3/packs.rs` (5 tests):
 
@@ -198,5 +205,6 @@ and its tests: `results/pack-gate9b/planted.json`. 19 of them are caught by one 
 - **Amazon S3.** Only MinIO on this machine. No time was measured.
 - **A loss of power.** The flush of `packs/` in a download has no test. A stop of the process has one.
 - **An upgrade in place** of a store with packs in a bucket: gate 9a carries the packs. The two gates did not run together.
-- **After the merge with 9a:** `names` works when `CommitPoint::files` names packs too. No test had both.
+- **After the merge with 9a:** `names` works when `CommitPoint::files` names packs too. Every upload of the tests in
+  memory goes through both since the fourth integration (D-pack-9b-5).
 - **Pages for users**, `docs/S3.md`, `docs/FINDINGS.md`, Linear: not written. No user can have packs yet.

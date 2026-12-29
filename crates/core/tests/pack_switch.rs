@@ -1,5 +1,6 @@
-//! Review of the whole pack branch, question 2 (a): what the searches keep of the segments of a store (`Set::kept`,
-//! by segment id and delete number) over a SWITCH of the folder of a read-only store (switch.rs, ANU-145).
+//! A read-only store that stays open over a SWITCH of its folder (switch.rs, ANU-145), with packs: what the searches
+//! keep of the segments of a store (`Set::kept`, by segment id and delete number) must not go on over the switch.
+//! From the review of the whole pack branch, M1 (D-pack-fixw-1).
 //!
 //! The two states are the hard case of tests/switch.rs (D62): two writers start from one commit, the first deletes
 //! trace `t0`, the second trace `t9`. The segment has the same id and the same delete number in both.
@@ -7,8 +8,7 @@
 //! What is kept of a segment is the FIRST and the LAST live document of each pack (`ask::SegPack`), so the two deleted
 //! traces are the first and the last of the pack: a table of the other state then leaves live documents out.
 //!
-//! Run: copy this file to crates/core/tests/, then
-//! `cargo test --release -p magpiedb --features test-next-format --test review_switch_packs`.
+//! `cargo test --release -p magpiedb --features test-next-format --test pack_switch`
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ mod folder;
 use folder::copy_dir;
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("magpie-review-switch-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("magpie-pack-switch-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
 }
