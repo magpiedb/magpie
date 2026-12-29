@@ -5,6 +5,9 @@
 //!
 //! Without `MINIO_BIN` each test prints SKIPPED, which is not a pass. `REVIEW_SECS` (60): how long the stress runs.
 //! `REVIEW_KILLS` (50): how many kills. Made-up texts only.
+//!
+//! The MinIO of a run is not stopped at the end (a static is never dropped): stop it by hand, and delete
+//! `magpie-review-<pid>` in the temp dir.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};

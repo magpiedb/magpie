@@ -98,10 +98,10 @@ index d8e52b04..febef4ef 100644
  }
 diff --git a/crates/s3/tests/reader_cache_review.rs b/crates/s3/tests/reader_cache_review.rs
 new file mode 100644
-index 00000000..2a00c6bc
+index 00000000..513e4b44
 --- /dev/null
 +++ b/crates/s3/tests/reader_cache_review.rs
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,635 @@
 +//! Review tests of the reader cache repair (ANU-160): a real MinIO, the public API only, so the same file also builds
 +//! on a commit before the repair.
 +//!
@@ -109,6 +109,9 @@ index 00000000..2a00c6bc
 +//!
 +//! Without `MINIO_BIN` each test prints SKIPPED, which is not a pass. `REVIEW_SECS` (60): how long the stress runs.
 +//! `REVIEW_KILLS` (50): how many kills. Made-up texts only.
++//!
++//! The MinIO of a run is not stopped at the end (a static is never dropped): stop it by hand, and delete
++//! `magpie-review-<pid>` in the temp dir.
 +
 +use std::collections::{BTreeMap, BTreeSet, HashSet};
 +use std::path::{Path, PathBuf};

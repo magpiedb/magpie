@@ -120,6 +120,8 @@ The 11 NOT RUN: 9 upgrade tests (they need a build with `magpiedb/test-next-form
 - The default cache (4,096 blocks of 256 KiB): its wait under `keep` was not counted.
 - The lock times are one run on one machine, with other tests idle.
 
+A flaw of my tests: a run leaves its MinIO process and its folder in the temp dir. I stopped mine by hand.
+
 ## The tries with a real MinIO
 
 MinIO is `go install github.com/minio/minio@latest`, not the one of CI. One machine (4 cores, Linux), made-up texts. The tests: `crates/s3/tests/reader_cache_review.rs`.
