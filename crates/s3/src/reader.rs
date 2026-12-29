@@ -1034,4 +1034,93 @@ mod tests {
         assert!(r.refresh(&store).unwrap());
         assert!(!r.cache.lock().unwrap().blocks.contains_key("no-such-file@0"));
     }
+
+    /// REVIEW (not a benchmark, one machine): how long `keep` and the last `close` hold the lock of the cache, which
+    /// every read of every query takes. `cargo test --release -p magpie-s3 --lib review_ -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn review_how_long_keep_holds_the_lock() {
+        let (_s3, bucket, dir) = a_store_in_a_bucket(false, false);
+        let m = bucket.newest().unwrap().unwrap().0;
+        let named_file = block_prefix(&m.files.values().next().unwrap().key);
+        // (64 bytes each: the cost of the list and of the removal of a small file. The last row: 1 GiB of 1 MiB blocks.)
+        for (blocks, size) in [(1_000u64, 64usize), (100_000, 64), (1024, 1 << 20)] {
+            for gone in [blocks / 2, blocks] {
+                let at = dir.0.join(format!("keep-{blocks}-{gone}-{size}"));
+                std::fs::create_dir_all(&at).unwrap();
+                // Blocks of 100 files; `gone` of them belong to files that the manifest does not name.
+                for b in 0..blocks {
+                    let name = if b < gone { format!("old{}.store@{}", b % 100, b / 100) } else { format!("{named_file}@{b}") };
+                    std::fs::write(at.join(name), vec![7u8; size]).unwrap();
+                }
+                let t = std::time::Instant::now();
+                let mut c = Cache::open(&at, 1 << 40).unwrap();
+                let open = t.elapsed();
+                // A query thread that only asks the list (`touch`), as each block of each read does: its longest wait.
+                let c = {
+                    assert_eq!(c.blocks.len() as u64, blocks);
+                    let shared = Arc::new(Mutex::new(c));
+                    let (stop, longest) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+                    let t2 = { let (shared, stop, longest) = (shared.clone(), stop.clone(), longest.clone()); std::thread::spawn(move || while stop.load(Relaxed) == 0 {
+                        let t = std::time::Instant::now();
+                        shared.lock().unwrap().touch("no-such@0");
+                        longest.fetch_max(t.elapsed().as_micros() as u64, Relaxed);
+                        std::thread::sleep(Duration::from_micros(200));
+                    }) };
+                    std::thread::sleep(Duration::from_millis(20));
+                    longest.store(0, Relaxed);
+                    let t = std::time::Instant::now();
+                    shared.lock().unwrap().keep(&Manifest { n: m.n + 1, ..m.clone() }, false);
+                    let keep = t.elapsed();
+                    std::thread::sleep(Duration::from_millis(5));
+                    stop.store(1, Relaxed);
+                    t2.join().unwrap();
+                    println!("REVIEW-KEEP blocks {blocks} of {size} bytes, to let go {gone}: Cache::open {:.1} ms, keep {:.1} ms, the longest wait of a read for the lock {:.1} ms", open.as_secs_f64() * 1e3, keep.as_secs_f64() * 1e3, longest.load(Relaxed) as f64 / 1e3);
+                    shared
+                };
+                assert_eq!(c.lock().unwrap().blocks.len() as u64, blocks - gone);
+                // A second keep with nothing to let go of, but a new manifest: the walk alone.
+                let t = std::time::Instant::now();
+                c.lock().unwrap().keep(&Manifest { n: m.n + 2, ..m.clone() }, false);
+                println!("REVIEW-KEEP blocks {}, to let go 0 (the walk alone): keep {:.2} ms", blocks - gone, t.elapsed().as_secs_f64() * 1e3);
+            }
+        }
+        // The last close of a file that the manifest does not name: one lookup per block of the FILE, cached or not.
+        for (size, block) in [(10u64 << 30, 256u64 << 10), (10 << 30, 8 << 10), (100 << 30, 8 << 10)] {
+            let mut c = Cache::open(&dir.0.join("keep-1000-1000-64"), 1 << 40).unwrap();
+            c.open.insert("old-file.store".into(), 1);
+            let t = std::time::Instant::now();
+            c.close("old-file.store", size.div_ceil(block));
+            println!("REVIEW-CLOSE a file of {} GiB with blocks of {} KiB, none cached: the last close holds the lock {:.1} ms", size >> 30, block >> 10, t.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+
+    /// REVIEW: `Reader::store` calls `show` without the lock of the refresh. Two `show` at once: the folders can show
+    /// the newer manifest while `named` of the cache is of the older one.
+    #[test]
+    #[ignore]
+    fn review_two_shows_at_once() {
+        let (_s3, bucket, dir) = a_store_in_a_bucket(false, false);
+        let r = Reader::open(&bucket, &dir.0.join("cache"), SMALL).unwrap();
+        let whole = r.current();
+        let (name, _) = a_large_file(&whole);
+        let mut behind = 0;
+        for round in 0..300 {
+            let m = next_manifest(&bucket, &whole, |n| n != name || round % 2 == 0);
+            *r.newest.lock().unwrap() = Arc::new(m);
+            let m2 = next_manifest(&bucket, &whole, |n| n != name || round % 2 == 1);
+            std::thread::scope(|s| {
+                s.spawn(|| r.show());
+                s.spawn(|| {
+                    *r.newest.lock().unwrap() = Arc::new(m2.clone());
+                    r.show()
+                });
+            });
+            let c = r.cache.lock().unwrap();
+            if c.manifest != r.current().n {
+                behind += 1;
+            }
+        }
+        println!("REVIEW-SHOWS in {behind} of 300 rounds the cache kept the files of an older manifest than the folders show");
+    }
 }
