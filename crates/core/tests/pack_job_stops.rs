@@ -5,7 +5,6 @@
 //! to a step (`testing::PACK_STEPS`, `testing::PACK_ABORT_AT`). The parent opens the folder that it left. THE RULE:
 //! no lost text, no half state, and a leftover file is removed. A control store with the same writes and no pack
 //! gives the answers.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

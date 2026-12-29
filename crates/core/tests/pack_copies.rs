@@ -11,7 +11,6 @@
 //! - An upgrade in place carries the packs: a hard link, a copy, or live spans for a pack that is not carried.
 //!
 //! The races are in `tests/pack_copies_race.rs`, the stops of an upgrade in `tests/pack_copies_stops.rs`.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of the support files: each test file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

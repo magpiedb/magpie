@@ -510,8 +510,8 @@ fn the_dictionaries_of_the_release_fixtures_agree() {
                 std::fs::copy(e.path(), dir.0.join(sub).join(e.file_name())).unwrap();
             }
         }
-        // A build of a later format upgrades the fixture first (the test feature `test-next-format`).
-        let upgrade = if testing::NEXT_FORMAT { crate::Upgrade::Auto } else { crate::Upgrade::Never };
+        // A build of a later format than the fixture upgrades it first.
+        let upgrade = crate::Upgrade::Auto;
         let st = Store::open(&dir.0, Options { commit_interval: None, durability: Durability::None, upgrade, ..Default::default() }).unwrap();
         strings += check_dictionaries(&st, name)[0];
         for sort in [Sort::Newest, Sort::Oldest] {

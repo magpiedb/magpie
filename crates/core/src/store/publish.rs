@@ -14,7 +14,7 @@
 //! and the segment were checked before the first change; the pack is open as a file BEFORE the commit that names
 //! it; the commit has the write-log number of the commit before; `forget_nums`, then `show`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicU64;
 
 use tantivy::SegmentMeta;
@@ -225,7 +225,7 @@ pub(crate) struct Packer {
     keep: Option<Duration>,
     /// `testing::pack_swaps`: publishes, and commits that a publish made first because a write waited (5.4, step 1).
     /// Then `testing::pack_writer_counts`: `Bulk::settled` at the last publish, and the length of `recent`.
-    pub swaps: Arc<[AtomicU64; 4]>,
+    pub swaps: Arc<[AtomicU64; 5]>,
 }
 
 /// The time of 5.1: this process saw no write to a candidate for this long.
@@ -367,6 +367,8 @@ impl Writer {
             None => return Err(before(refuse("the span index has no commit to publish a pack at".into()))),
         };
         step(4);
+        // (For step 8: the deleted documents of each segment before the delete of this swap.)
+        let had: HashMap<SegmentId, u32> = self.index.index().searchable_segment_metas().map_err(|e| before(e.into()))?.iter().map(|m| (m.id(), m.num_deleted_docs())).collect();
         // 4. One delete: "the trace number is one of these AND the document has no `pk_row`".
         let nums = Arc::new(nums);
         self.bulk.delete_before_ready(&self.index, Box::new(packs::Unpacked(Box::new(ByNum::new(nums.clone(), true))))).map_err(after)?;
@@ -403,6 +405,19 @@ impl Writer {
         self.packer.swaps[0].fetch_add(1, Relaxed);
         self.packer.swaps[2].store(self.bulk.settled, Relaxed);
         step(9);
+        // 8. The old text leaves the disk (5.6, D-pack-10-4): a segment that this swap took documents out of, and
+        // that is now more than 30% dead, is written again alone, in the background. The merge rule would let it
+        // wait for 8 neighbours, which never come in a store with no more writes. An error here loses nothing: the
+        // pack is published, and the segment waits for the rule or for a purge.
+        if let Ok(now) = self.index.index().searchable_segment_metas() {
+            let touched: HashSet<SegmentId> = now.iter().filter(|m| m.num_deleted_docs() > had.get(&m.id()).copied().unwrap_or(0)).map(|m| m.id()).collect();
+            for id in self.span_rule.dead_alone(&touched) {
+                drop(self.index.merge(&[id]));
+                // The readers follow the end of the merge with no commit (`follow_merges`): then the old files go.
+                self.joining = true;
+                self.packer.swaps[4].fetch_add(1, Relaxed);
+            }
+        }
         out.pack = Some(named.id);
         out.file = named.file;
         (out.rows, out.bytes, out.new_text) = (made.rows, made.bytes, made.new_text);

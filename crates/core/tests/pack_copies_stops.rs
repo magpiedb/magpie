@@ -10,7 +10,6 @@
 //! THE RULE at each stop: the store opens, every read is the read of the control (the same writes into a store
 //! with no packs), rule I4 holds, `packs/` of the live folder has the named files and no other, and no folder of an
 //! upgrade that did not finish is left. Then the upgrade is done (again), and undone: the same reads each time.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of the support files: each test file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

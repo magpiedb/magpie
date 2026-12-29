@@ -3,7 +3,6 @@
 //!
 //! The three probes of copies of that patch only print which reader opens a frame twice (findings 1 to 3 of
 //! `review/pack-gate4.md`, open): they are not here. `review/pack-int2.md` names them.
-#![cfg(feature = "test-next-format")]
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

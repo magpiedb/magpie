@@ -2,7 +2,6 @@
 //! and open, drop), next to a control with no pack. From the review of the whole pack branch, question 3.
 //!
 //! `cargo test --release -p magpiedb --features test-next-format --test pack_whole_way`
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};

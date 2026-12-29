@@ -5,7 +5,6 @@
 //!
 //! The test publish writes wrong documents on purpose (`testing::publish_wrong`). That switch is for the whole process:
 //! this file has ONE test, and no other file sets the switch.
-#![cfg(feature = "test-next-format")]
 
 use magpiedb::testing;
 use magpiedb::*;

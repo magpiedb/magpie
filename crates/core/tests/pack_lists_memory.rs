@@ -12,7 +12,6 @@
 //! bytes that are reserved at that moment (reserve first, then use).
 //!
 //! Not seen by the recorder: the context of zstd (C code), about 100 KB for each thread that unpacks.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
 mod gate6_support;

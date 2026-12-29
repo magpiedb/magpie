@@ -6,7 +6,6 @@
 //! is the only guard, with rule I4, against two documents that name one row: no reader sees that fault.
 //!
 //! The switch of the wrong documents is for the whole process (`testing::publish_wrong`): this file has one test.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -2,7 +2,6 @@
 //! a store with packs in `crates/core`. Only in a build with the test format.
 //!
 //! The tests of the gate itself: `tests/pack_copies.rs`, `tests/pack_copies_stops.rs`, `tests/pack_copies_race.rs`.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of the support files: each test file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

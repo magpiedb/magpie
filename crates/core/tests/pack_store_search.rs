@@ -8,7 +8,6 @@
 //! count that depends on the order of the packs, one deleted trace that the control keeps.
 //!
 //! Made-up text only. More seeds: `PACK_STORE_SEARCH_SEEDS=12..200`.
-#![cfg(feature = "test-next-format")]
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

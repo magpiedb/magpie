@@ -66,10 +66,6 @@ fn answer(st: &Store, word: &Filter) -> (u64, BTreeSet<String>) {
 
 #[test]
 fn a_reader_over_a_switch_answers_from_the_packs_of_the_new_state() {
-    if !testing::NEXT_FORMAT {
-        println!("NOT RUN: this build makes no packs");
-        return;
-    }
     let word = Filter { text: Some(Text::words("made-up common")), ..Default::default() };
     let base = dir("base");
     let st = Store::open(&base, opts()).unwrap();
@@ -85,7 +81,7 @@ fn a_reader_over_a_switch_answers_from_the_packs_of_the_new_state() {
         st.write(spans).unwrap();
     }
     st.commit().unwrap();
-    let packs = st.pack_for_a_test(&all).unwrap();
+    let packs = testing::pack_for_a_test(&st, &all).unwrap();
     assert_eq!(packs.len(), 1, "the test needs one pack with both traces: {packs:?}");
     assert_eq!(answer(&st, &word).0, 30);
     st.close().unwrap();

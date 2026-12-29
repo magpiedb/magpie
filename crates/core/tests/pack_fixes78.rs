@@ -5,7 +5,6 @@
 //! `cargo test --release -p magpiedb --features test-next-format --test pack_fixes78 -- --nocapture`
 //!
 //! Made-up text only. Counts, no times.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
 include!("pack_lists_support/base.rs");

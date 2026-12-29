@@ -5,7 +5,6 @@
 //! `walks_*` is the attack on the pages: random stores and random questions, every page against a control. The tests
 //! named `finding_*` show one finding each: they say what must hold, and FAIL on the code that was reviewed.
 //! More seeds: `REVIEW7_SEEDS=0..400`. Made-up text only.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
 mod gate6_support;

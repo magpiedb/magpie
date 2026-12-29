@@ -10,7 +10,6 @@
 //!
 //! THE SECOND RULE: a delete, a replace or a drop of a packed span gives the answers of the control (the same
 //! writes into a store with no packs) AT ONCE, before any pack is made again.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

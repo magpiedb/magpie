@@ -1,7 +1,6 @@
 //! The tight pack, gate 5: the memory of the list of candidates of a pack job (ANU-157; finding F4 of
 //! review/pack-gate5.md; docs/agent-pack-job.md). Only in a build with the test format. A file of its own: it has an
 //! allocator that counts the bytes of the thread that runs the job (never the whole process: lessons.md).
-#![cfg(feature = "test-next-format")]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

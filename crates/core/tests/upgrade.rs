@@ -132,12 +132,12 @@ fn old_files(dir: &Path, new_gen: &str) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 }
 
 /// Every answer of the two release fixtures is the same after a rebuild, and after a second one (a generation to
-/// the next). `v14-damaged` stopped between its two commits and has a cut record at the end of its log.
+/// the next). `v15-damaged` stopped between its two commits and has a cut record at the end of its log.
 #[test]
 fn a_rebuild_gives_the_same_store() -> Result<()> {
     for case in ["clean", "damaged"] {
         let root = fresh(case);
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores").join(format!("v14-{case}"));
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores").join(format!("v15-{case}"));
         let (control, dir) = (root.join("control"), root.join("store"));
         for to in [&control, &dir] {
             copy_dir(&fixture, to);
@@ -145,9 +145,9 @@ fn a_rebuild_gives_the_same_store() -> Result<()> {
                 std::fs::remove_file(to.join(f)).unwrap();
             }
         }
-        // The control: the fixture opened as every build opens it. (A build of a later format upgrades it at
-        // the open: the test feature `test-next-format`.)
-        let upgrade = if testing::NEXT_FORMAT { magpiedb::Upgrade::Auto } else { magpiedb::Upgrade::Never };
+        // The control: the fixture opened as every build opens it. (A build of a later format than the fixture
+        // upgrades it at the open.)
+        let upgrade = magpiedb::Upgrade::Auto;
         let st = Store::open(&control, Options { pieces: false, upgrade, ..opts() })?;
         let want = answers(&st)?;
         st.close()?;

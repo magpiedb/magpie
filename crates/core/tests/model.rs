@@ -3065,7 +3065,6 @@ impl Q {
 
 /// Does a query or a filter, as JSON, ask a condition on the input and the output of a span (`Filter::text`)? A
 /// condition on the error text (`errorText`) is no such one: the error of a packed span stays in the index.
-#[cfg(feature = "test-next-format")]
 fn asks_text(v: &Value) -> bool {
     match v {
         Value::Object(m) => m.iter().any(|(k, v)| (k == "text" && !v.is_null()) || asks_text(v)),
@@ -3075,19 +3074,15 @@ fn asks_text(v: &Value) -> bool {
 }
 
 /// Packs published by the cases of `model_packs`, jobs cancelled, jobs with nothing to pack, packed documents seen.
-#[cfg(feature = "test-next-format")]
 static PACKS_MADE: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 /// Gate 8: packs made again by a round of the test, packs with no live row that it let go, rows emptied, purges of a
 /// store with packs, packs that those purges made again.
-#[cfg(feature = "test-next-format")]
 static PACKS_AGAIN: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
 /// Queries with a text condition that a store with packs was asked, and deletes by such a filter.
-#[cfg(feature = "test-next-format")]
 static PACKS_TEXT: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
 /// One pack job of the store of a case with packs (`Cfg::packs`), or none: a random cutoff and a random size of a
 /// pack, no quiet time. A job never fails. Then rule I4.
-#[cfg(feature = "test-next-format")]
 fn pack_some(ctx: &str, st: &Store, r: &mut Rng) {
     use magpiedb::internals::pack::write::{Shape, SHAPE};
     if r.chance(60) {
@@ -4707,7 +4702,6 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         false => opts_for(seed),
     };
     let opts = if rests { Options { trace_cache_spans: Options::default().trace_cache_spans, ..opts } } else { opts };
-    #[cfg(feature = "test-next-format")]
     let opts = Options { pack_after: (cfg.packs && seed % 3 == 0).then_some(Duration::ZERO), ..opts };
     testing::BULK.set(groups(seed, cfg, &opts));
     // A case of `model_cut` and `model_rebuild` cuts every long text, also one that nothing repeats. `model_seen`, and
@@ -4731,7 +4725,6 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     let sink = (opts.durability != Durability::None).then(|| CopySink::new(&format!("{seed}-sink"), linger));
     let sinked = |o: Options| Options { log_sink: sink.clone().map(|s| s as std::sync::Arc<dyn LogSink>), ..o };
     let mut st = Store::open(&dir.0, sinked(opts.clone())).unwrap();
-    #[cfg(feature = "test-next-format")]
     let mut pack_rng = Rng::new(seed ^ 0x9ac4);
     // The cases of deletes refused at their turn: a backup of the new store, for a restore from it and the copy of the
     // log alone at each crash check (ANU-149).
@@ -4838,7 +4831,6 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             control.commit().unwrap();
         }
         same_documents(c, "after commit", &st, &control);
-        #[cfg(feature = "test-next-format")]
         if cfg.packs {
             pack_some(&ctx(c, "the pack job after a commit"), &st, &mut pack_rng);
         }
@@ -4867,7 +4859,6 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             check_cut_needles(&ctx(c, "after commit"), &st, &m.vis, &g.needles);
         }
         let qs = g.queries(&m.vis, n_queries);
-        #[cfg(feature = "test-next-format")]
         if cfg.packs && !testing::packs(&st).is_empty() {
             PACKS_TEXT[0].fetch_add(qs.iter().filter(|q| asks_text(&q.json())).count(), Ordering::Relaxed);
         }
@@ -5259,7 +5250,6 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
             (3, DeleteTraces::Filter(tf))
         }
     };
-    #[cfg(feature = "test-next-format")]
     if g.cfg.packs && !testing::packs(st).is_empty() && asks_text(&serde_json::to_value(&what).unwrap()) {
         PACKS_TEXT[1].fetch_add(1, Ordering::Relaxed);
     }
@@ -5322,7 +5312,6 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
         let dead: Vec<SegmentInfo> = st.segments().unwrap().into_iter().filter(|s| s.deleted_docs > 0).collect();
         assert!(p.segments_with_deleted == 0 && dead.is_empty(), "purge_deleted left deleted documents: {p:?} {dead:?}");
         // Gate 8 of the packs: after a purge no pack holds a dead row, and rule I4 holds.
-        #[cfg(feature = "test-next-format")]
         if g.cfg.packs {
             let status = testing::pack_status(st).unwrap();
             assert_eq!(status.rows_dead, 0, "purge_deleted left a dead row in a pack: {status:?} {p:?}");
@@ -5946,7 +5935,6 @@ fn model_json() {
 /// The tight pack (ANU-157, gate 5): the cases of the model with pack jobs between their commits, and for one seed in
 /// three with the thread of the jobs too. Drops, deletes, replaced spans, traces that grow, crash copies, reopens,
 /// with pieces and without: every answer is the reference's, and rule I4 holds after every job.
-#[cfg(feature = "test-next-format")]
 #[test]
 fn model_packs() {
     // The thread of a store with `pack_after`: a job every 3 ms, no quiet time, a pack of any size, small frames.

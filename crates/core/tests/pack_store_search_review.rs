@@ -10,7 +10,6 @@
 //! again, many plain signs), the shape of the product and random shapes, copies of one span id, spans that move in
 //! time, sessions, service, environment, trace ids, number attributes, the delete of a user and of a session, the
 //! drop by time, packs that lose every row, readers next to deletes and updates.
-#![cfg(feature = "test-next-format")]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};

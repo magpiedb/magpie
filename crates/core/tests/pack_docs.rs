@@ -8,7 +8,6 @@
 //! gate is one empty or wrong text. A lost or a damaged pack file is an error with words of its own, never a text.
 //!
 //! More seeds: `PACK_DOCS_SEEDS=24..400`.
-#![cfg(feature = "test-next-format")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

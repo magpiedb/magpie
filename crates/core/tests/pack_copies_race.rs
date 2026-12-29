@@ -8,7 +8,6 @@
 //! THE RULE for each copy: it opens; it is ONE state of the store (the writes and deletes up to some step, and no
 //! other); every read of it is the read of the control at that step (the same writes into a store with no packs);
 //! rule I4 holds; `packs/` of the copy has the files that its commit names and no other.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of the support files: each test file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

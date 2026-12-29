@@ -8,7 +8,6 @@
 //! packed and live spans are those of a control store with no pack, byte for byte.
 //!
 //! The tests print the counts of the tables of docs/agent-pack-pages.md. More seeds: `PACK_PAGES_SEEDS=16..200`.
-#![cfg(feature = "test-next-format")]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

@@ -11,7 +11,6 @@
 //! what a condition on facts reads of the index.
 //!
 //! Made-up text only.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
 include!("pack_lists_support/base.rs");

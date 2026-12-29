@@ -5,7 +5,6 @@
 //!
 //! After such a save the caller gets an error, the memory has the commit of before, and the disk has the new one. So
 //! nothing may remove a pack file by what the memory says: the new `meta.json` can name it.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

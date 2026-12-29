@@ -9,7 +9,6 @@
 //!
 //! `the_thread_packs_only_what_is_older_than_pack_after` sets the switches of the thread for the whole process: no
 //! other test of this file opens a store whose thread may start a job.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

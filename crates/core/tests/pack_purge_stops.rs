@@ -7,7 +7,6 @@
 //! `testing::PACK_ABORT_AT`). The parent opens the folder that it left. THE RULE: the open has every accepted
 //! write once (the answers of a control store with the same writes and no pack), no file of `packs/` that no
 //! commit names, and after the purge is done again no file has the deleted text.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

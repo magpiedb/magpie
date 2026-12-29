@@ -7,7 +7,6 @@
 //! rising cutoff ("retention next to a job"), purges, a delete DURING a purge, reopens. THE RULES: every read and
 //! every count of a word is the one of the control at each look; and after the last purge no file of the closed
 //! store has a planted word.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

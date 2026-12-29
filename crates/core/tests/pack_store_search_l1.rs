@@ -6,7 +6,6 @@
 //! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_store_search_l1`
 //!
 //! It FAILED on the code before gate 6b (docs/agent-pack-store-search.md, "The test of L1 was seen to fail").
-#![cfg(feature = "test-next-format")]
 use magpiedb::*;
 
 fn opts() -> Options {

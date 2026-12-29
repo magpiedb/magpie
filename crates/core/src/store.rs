@@ -1621,6 +1621,11 @@ pub mod testing {
         let f = store.front.as_ref().expect("a store with a writer");
         std::array::from_fn(|i| f.pack_swaps[i].load(std::sync::atomic::Ordering::Relaxed))
     }
+    /// Segments that the writer wrote again alone after a swap, because the swap left them more than 30% dead
+    /// (`CappedMerges::dead_alone`).
+    pub fn pack_rewrites(store: &super::Store) -> u64 {
+        store.front.as_ref().expect("a store with a writer").pack_swaps[4].load(std::sync::atomic::Ordering::Relaxed)
+    }
     /// Two more counts of the writer for pack jobs: how often its groups of a load were settled (`Bulk::settle`),
     /// read at the last publish; and the traces whose last write it keeps the time of (`Packer::recent`).
     pub fn pack_writer_counts(store: &super::Store) -> [u64; 2] {
@@ -6261,7 +6266,7 @@ struct Front {
     /// The pack jobs of the store (store/pack_job.rs), their thread (`Options::pack_after`), and the writer's counts.
     pack: Arc<pack_job::Ctx>,
     pack_thread: Mutex<Option<JoinHandle<()>>>,
-    pack_swaps: Arc<[AtomicU64; 4]>,
+    pack_swaps: Arc<[AtomicU64; 5]>,
     /// The last field: freed after everything above (`Store::stop` has joined the writer thread and the thread of
     /// the sink before).
     _lock: WriterLock,

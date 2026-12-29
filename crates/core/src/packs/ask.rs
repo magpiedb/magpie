@@ -1442,7 +1442,7 @@ pub(crate) fn joined(live: Box<dyn Query>, rows: PackRows) -> Joined {
     Joined { live: Unpacked(live), rows }
 }
 
-#[cfg(all(test, feature = "test-next-format"))]
+#[cfg(test)]
 mod tests {
     use tantivy::collector::Count;
 

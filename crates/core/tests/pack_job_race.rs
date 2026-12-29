@@ -7,7 +7,6 @@
 //! of the control; no job fails; jobs are published and jobs are cancelled.
 //!
 //! The switches of the thread are for the whole process: this file has no other test of packs.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

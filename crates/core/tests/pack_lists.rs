@@ -10,7 +10,6 @@
 //! The counts of the searches and the memory account are of the whole process: every test takes one lock.
 //!
 //! Made-up text only. More seeds: `PACK_LISTS_SEEDS=8..100`.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
 include!("pack_lists_support/base.rs");

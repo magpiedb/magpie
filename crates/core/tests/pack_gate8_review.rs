@@ -4,7 +4,6 @@
 //!
 //! `cargo test --release -p magpiedb --features test-next-format --test pack_gate8_review -- --nocapture`
 //! `GATE8_SEEDS=a..b`: the seeds of the random schedules (default 0..40).
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

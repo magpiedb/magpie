@@ -10,7 +10,6 @@
 //! One test for each step of the table of 6.2 (`step_01_` to `step_15_`), then the touched rule, the old delete of
 //! 5.4, the clean-up at the open, the status. The stops of the process: `tests/pack_job_stops.rs`. The races with
 //! the thread of the jobs: `tests/pack_job_race.rs`.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

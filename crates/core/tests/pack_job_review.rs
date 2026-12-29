@@ -4,7 +4,6 @@
 //!
 //! The probes of that patch that show an open finding (F1, F2, F5, F7 of `review/pack-gate5.md`) are not here:
 //! `review/pack-int2.md` names them.
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};

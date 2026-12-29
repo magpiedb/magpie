@@ -386,6 +386,42 @@ impl CappedMerges {
         order
     }
 
+    /// The segments among `touched` that are written again ALONE now, to drop their deleted documents (the tight pack,
+    /// docs/pack-design.md 5.6, D-pack-10-4): each is more than `DEAD_RATIO` dead, is not on its way out by retention,
+    /// has a live document, and no merge holds it. `touched`: the segments that a pack job just took documents out of.
+    ///
+    /// Why not the rule itself: an open segment with an open neighbour waits for 8 neighbours (`merge_run`), also when
+    /// most of it is dead, and in a store with no more writes they never come. The old text of the packed spans then
+    /// stays on the disk next to its pack. For the dead documents of plain replaces the wait is right: the next
+    /// commits bring the neighbours, and a rewrite of each small new segment alone would write every span more often.
+    /// So only the segments of a pack job are asked, and each at most once per job.
+    ///
+    /// The room on the disk is asked as for a merge of the rule, and a segment that gets it counts as in a merge
+    /// (`running`), until a commit no longer names it.
+    pub fn dead_alone(&self, touched: &HashSet<SegmentId>) -> Vec<SegmentId> {
+        let free = self.free.lock().unwrap().clone();
+        let mut in_merge = self.in_merge.lock().unwrap();
+        let dead: Vec<SegmentMeta> = (self.committed)()
+            .into_iter()
+            .filter(|s| touched.contains(&s.id()) && free.as_ref().is_none_or(|f| f.contains(&s.id())) && !in_merge.contains_key(&s.id()))
+            .filter(|s| s.num_docs() > 0 && self.seg(s, false).dead)
+            .collect();
+        let Some((bytes_of, room)) = &self.room else { return dead.iter().map(|s| s.id()).collect() };
+        let size = bytes_of(&dead.iter().collect::<Vec<_>>());
+        let mut running: u64 = in_merge.values().sum();
+        let mut out = Vec::new();
+        for s in &dead {
+            let wanted = size.get(&s.id()).copied().unwrap_or(0);
+            if room(running, wanted) {
+                running += wanted;
+                in_merge.insert(s.id(), wanted);
+                self.merge_of.lock().unwrap().insert(s.id(), s.id());
+                out.push(s.id());
+            }
+        }
+        out
+    }
+
     /// The merges of `Store::purge_deleted` in this index: each list is one merge, oldest segment first. Every
     /// committed segment with a deleted document is in one of them.
     ///

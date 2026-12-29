@@ -2,7 +2,6 @@
 //! packs (gates 3 to 8), the copies of a store (gate 9a) and the lists (gate 7). Only in a build with the test format:
 //!
 //! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_int4`
-#![cfg(feature = "test-next-format")]
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};
