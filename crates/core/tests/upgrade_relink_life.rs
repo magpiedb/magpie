@@ -2,6 +2,7 @@
 //!
 //! `cargo test --release -p magpiedb --test upgrade_relink_life`. It uses the helpers `tests/folder` and
 //! `tests/more_maker` and the fixtures `testdata/stores/v14-*`. Made-up text only.
+#![cfg(not(feature = "test-next-format"))] // the test format has a rebuild, no relink
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
@@ -190,5 +191,53 @@ fn a_purge_after_a_relink_leaves_no_name_of_the_deleted_text() -> Result<()> {
         st.close()?;
         std::fs::remove_dir_all(&dir)?;
     }
+    Ok(())
+}
+
+/// A relink keeps the settings of each index: a store made with `cluster_by_trace` has its order of the documents
+/// (`sort_by_field`) in the settings of `meta.json` and nowhere else.
+///
+/// No fixture of a release was made with that option. So the base is a store of THIS build, with sorted segments, whose
+/// three numbers and two schemas are set back to 14: the schema is then byte for byte that of the fixture `v14-clean`. It
+/// does not cover a segment file that release 0.4.0 wrote with the option.
+#[test]
+fn a_relink_keeps_the_settings_of_a_store_that_is_clustered_by_trace() -> Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("magpie-relink-life-cluster-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let o = Options { cluster_by_trace: true, ..opts("clean") };
+    let st = Store::open(&dir, o.clone())?;
+    // The spans of four traces, mixed: only a sorted segment has each trace in one stretch.
+    st.write((0..40).map(|i| new_span(&format!("t{}", i % 4), i, "kingfisherword")).collect::<Vec<Span>>())?;
+    st.commit()?;
+    let want = answers(&st)?;
+    st.close()?;
+    let json = |p: &Path| -> serde_json::Value { serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap() };
+    for sub in ["", "traces"] {
+        let (path, old) = (dir.join(sub).join("meta.json"), json(&fixture("clean").join(sub).join("meta.json")));
+        let mut meta = json(&path);
+        let fields = meta["schema"].as_array_mut().unwrap();
+        fields.truncate(old["schema"].as_array().unwrap().len());
+        assert_eq!(meta["schema"], old["schema"], "{sub:?}: the schema of 14");
+        let mut payload: serde_json::Value = serde_json::from_str(meta["payload"].as_str().unwrap()).unwrap();
+        payload["schema_version"] = 14.into();
+        meta["payload"] = payload.to_string().into();
+        std::fs::write(&path, serde_json::to_vec(&meta).unwrap())?;
+    }
+    std::fs::copy(fixture("clean").join("store.json"), dir.join("store.json"))?;
+    let settings = |live: &Path| ["", "traces"].map(|sub| json(&live.join(sub).join("meta.json"))["index_settings"].clone());
+    let before = settings(&dir);
+    assert!(!before[0]["sort_by_field"].is_null(), "the base has no order in its settings: {before:?}");
+    assert_eq!(magpiedb::upgrade::run(&dir, &o)?.kind, "relink");
+    assert_eq!(settings(&dir.join(GEN)), before, "the relink changed the settings of an index");
+    // The store goes on with that order: a new segment is sorted, also when the caller leaves the option out.
+    let st = Store::open(&dir, opts("clean"))?;
+    assert!(answers(&st)? == want, "the answers after the relink");
+    st.write((0..40).map(|i| new_span(&format!("n{}", i % 4), i, "pelicanword")).collect::<Vec<Span>>())?;
+    st.commit()?;
+    assert_eq!(st.count(&Filter::default())?, 80);
+    st.close()?;
+    assert_eq!(settings(&dir.join(GEN)), before, "after a commit");
+    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
