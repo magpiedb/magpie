@@ -4,13 +4,15 @@
 //! ONE account for all packs of all stores of the process, with a limit. RESERVE FIRST, THEN USE: a `Lease` is taken
 //! before the bytes are allocated, and it is given back after they are freed (a value drops before its lease).
 //!
-//! What is in it: an open pack (start text, directory, tables, blocks), and of a search of packs the live rows of a
+//! What is in it: an open pack (directory, tables, blocks), a start text, and of a search of packs the live rows of a
 //! pack, its sets of rows, a page of a list, an unpacked frame, the kept states, the answer.
 //!
 //! TWO PARTS. The limit is cut in two: the WIDE part (the limit less the floor) and the FLOOR.
 //!
-//! - Every reservation tries the wide part first. With no room there, open packs that nobody uses go, the one that
-//!   was used longest ago first (`evict`).
+//! - Every reservation tries the wide part first. With no room there, what nobody uses goes (`evict`): the start texts,
+//!   then the open packs, of each the one that was used longest ago first. A start text is up to 4 MiB and only frames
+//!   need it. The rest of an open pack is small and every question needs it. (With both in one, a store of more packs than
+//!   had room opened every pack again at every call.)
 //! - Still no room: the caller gets None. It lets go of what it holds for its pack, takes the LANE (one thread of
 //!   the process at a time) and works on one pack and one frame at a time, with bytes of the floor. Only the holder
 //!   of the lane takes bytes of the floor, so they are always there.
@@ -66,14 +68,14 @@ pub(crate) struct Account {
     high: AtomicUsize,
     counts: [AtomicU64; 8],
     lane: Mutex<()>,
-    /// The open packs that can go, by the tick of their last use.
+    /// The start texts (false) and the open packs (true) that can go, by the tick of their last use.
     loaded: Mutex<Lru>,
 }
 
 #[derive(Default)]
 struct Lru {
     tick: u64,
-    by_tick: BTreeMap<u64, Weak<super::Open>>,
+    by_tick: BTreeMap<(bool, u64), Weak<super::Open>>,
 }
 
 thread_local! {
@@ -228,16 +230,17 @@ impl Account {
         self.counts[i].fetch_add(1, Relaxed);
     }
 
-    /// An open pack was used now: it goes last.
-    pub(crate) fn used(&self, open: &Arc<super::Open>, tick: &mut u64) {
+    /// An open pack (`reader`), or its start text, was used now: of its kind it goes last.
+    pub(crate) fn used(&self, open: &Arc<super::Open>, reader: bool, tick: &mut u64) {
         let mut lru = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        lru.by_tick.remove(tick);
+        lru.by_tick.remove(&(reader, *tick));
         lru.tick += 1;
         *tick = lru.tick;
-        lru.by_tick.insert(*tick, Arc::downgrade(open));
+        lru.by_tick.insert((reader, *tick), Arc::downgrade(open));
     }
 
-    /// Lets go of the open pack that was used longest ago and that nobody uses now. False: there is none.
+    /// Lets go of the start text, or with none of them the open pack, that was used longest ago and that nobody uses
+    /// now. False: there is none.
     fn evict(&self) -> bool {
         let mut lru = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
         let mut gone = vec![];

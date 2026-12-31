@@ -368,7 +368,7 @@ impl Check {
         };
         let foot = Footer::read(size, bytes)?;
         whole(&foot, read)?;
-        let opened = opened(&foot, expect, &bytes)?;
+        let opened = opened(&foot, expect, true, &bytes)?;
         Ok((Check { form_only: false, file, foot, frames: vec![], first_row: vec![], main: vec![], common: HashMap::new(), levels: vec![], sum_words: vec![], sum_runs: vec![], out: Checked::default() }, opened))
     }
 

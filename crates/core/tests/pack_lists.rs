@@ -437,6 +437,55 @@ fn two_hundred_packs_with_room_for_five() {
     assert!(state.counts[2] > 200 && state.counts[6] > 400, "packs must leave memory and come back: {:?}", state.counts);
 }
 
+/// A START TEXT TAKES NO ROOM FROM THE LISTS. Twelve packs whose readers all have room, but not with their start texts.
+/// Questions that need text bring the start texts in and out. After them a word that is nowhere opens no pack again
+/// (before: every pack, at every call).
+#[test]
+fn a_question_that_needs_no_text_opens_no_pack_again() {
+    let _one = alone();
+    let mut p = Pair::new("start-room", true);
+    let mut rng = Rng(157);
+    let some: Vec<String> = (0..40).map(|_| (0..6).map(|_| (b'a' + rng.below(26) as u8) as char).collect()).collect();
+    let mut asked = vec![];
+    for k in 0..12 {
+        let trace = format!("t{k:02}");
+        let spans: Vec<Span> = (0..4)
+            .map(|i| {
+                let text: Vec<&str> = (0..75_000).map(|_| rng.pick(&some).as_str()).collect();
+                asked.push(phrase(&text[1000 * i..][..12].join(" ")));
+                let mut s = Span::new(&trace, format!("{trace}-s{i}"), "tool_call", (k * 10 + i as i64) * 1000);
+                s.input = text.join(" ");
+                s
+            })
+            .collect();
+        p.write(spans, false);
+        p.commit();
+        testing::publish_packs(p.packed(), &[trace], None).unwrap();
+    }
+    // Room for the work of one thread (`Side::new`: over 512 KiB) and for the readers. A start text has 131 KB here.
+    testing::pack_search_order(1, 0);
+    let (wide, floor) = (3 << 19, 8 << 20);
+    let was = testing::set_pack_memory(wide + floor, floor);
+    for fl in &asked {
+        assert_eq!(said(p.packed().count(fl)), said(p.control().count(fl)));
+    }
+    let nowhere = word("nowhereatall");
+    p.packed().count(&nowhere).unwrap();
+    let before = testing::pack_memory().counts;
+    for _ in 0..3 {
+        assert_eq!(said(p.packed().count(&nowhere)), said(p.control().count(&nowhere)));
+        assert_eq!(span_pages(p.packed(), &nowhere, Sort::Newest, 40, None).0, span_pages(p.control(), &nowhere, Sort::Newest, 40, None).0);
+    }
+    let after = testing::pack_memory();
+    let (open_now, reader, _) = testing::pack_loaded(p.packed()).unwrap();
+    testing::set_pack_memory(was.0, was.1);
+    testing::pack_search_order(0, 0);
+    println!("pack_lists: 12 packs, room for {wide} bytes next to the floor: {open_now} open, a reader of {reader} bytes, {} opens in 6 calls", after.counts[6] - before[6]);
+    assert_eq!(after.counts[6], before[6], "a question that needs no text opened packs again");
+    assert_eq!((open_now, after.counts[5]), (12, 0));
+    assert!(after.high <= wide + floor);
+}
+
 /// A DELETE, AN UPDATE AND A PUBLISH NEXT TO A READER. Readers walk every page of lists while a writer replaces
 /// packed spans, deletes runs and publishes packs. The rows of the runs that nobody touches are in every list, in
 /// their order, once each. A read-only store that follows reads too.

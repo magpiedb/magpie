@@ -72,7 +72,8 @@ pub struct Pack {
     first_row: Vec<u32>,
     /// For each run where its main tree starts in it.
     main: Vec<u32>,
-    start: Vec<u8>,
+    /// None: the owner of the pack keeps the start text itself (`Pack::open_no_start`).
+    start: Option<Vec<u8>>,
     words: List,
     /// List 2, 3, ..
     levels: Vec<List>,
@@ -163,6 +164,14 @@ impl Pack {
     /// It reads the end of the file once (the tail and the footer), then the start text, the directory, the tables of
     /// pages and the popular blocks. No frame and no page of a list is read.
     pub fn open(src: Box<dyn Source>, id: u64, generation: u32) -> Res<Pack> {
+        Pack::open_with(src, id, generation, true)
+    }
+    /// The same with no start text: nearly all bytes of an open pack are its start text, and only a frame needs it.
+    /// Its frames are read with `frame_with`, and `read_start` gives the text.
+    pub fn open_no_start(src: Box<dyn Source>, id: u64, generation: u32) -> Res<Pack> {
+        Pack::open_with(src, id, generation, false)
+    }
+    fn open_with(src: Box<dyn Source>, id: u64, generation: u32, with_start: bool) -> Res<Pack> {
         let size = src.len()?;
         let from = size.saturating_sub((MAX_FOOTER + TAIL) as u64);
         let mut end = vec![0; (size - from) as usize];
@@ -174,7 +183,7 @@ impl Pack {
         drop(end);
         // The parts, the start text, the directory, the tables: the one reading of `format.rs`, which the check before
         // a publish has too.
-        let Opened { start, frames, first_row, main, words, levels, left_out, blocks } = opened(&foot, Some((id, generation)), &|at, n| {
+        let Opened { start, frames, first_row, main, words, levels, left_out, blocks } = opened(&foot, Some((id, generation)), with_start, &|at, n| {
             let mut z = vec![0; n];
             src.read(at, &mut z)?;
             Ok(z)
@@ -199,17 +208,17 @@ impl Pack {
             })?;
         }
         drop(blocks);
-        Ok(Pack { src, foot, frames, first_row, main, start, words, levels, left_out, popular, block_rows })
+        Ok(Pack { src, foot, frames, first_row, main, start: with_start.then_some(start), words, levels, left_out, popular, block_rows })
     }
 
     pub fn footer(&self) -> &Footer {
         &self.foot
     }
-    /// Bytes that the open pack holds, nearly all of it the start text.
+    /// Bytes that the open pack holds, with the start text when it has it: then nearly all of it is that text.
     pub fn memory(&self) -> usize {
         let lists = self.words.memory() + self.levels.capacity() * size_of::<List>() + self.levels.iter().map(List::memory).sum::<usize>();
         let blocks = self.popular.capacity() * size_of::<Popular>() + self.popular.iter().map(|p| p.text.len()).sum::<usize>() + self.block_rows.capacity();
-        size_of::<Pack>() + self.foot.parts.capacity() * size_of::<Piece>() + self.start.capacity() + self.frames.capacity() * size_of::<Frame>() + (self.first_row.capacity() + self.main.capacity()) * 4 + lists + blocks
+        size_of::<Pack>() + self.foot.parts.capacity() * size_of::<Piece>() + self.start.as_ref().map_or(0, Vec::capacity) + self.frames.capacity() * size_of::<Frame>() + (self.first_row.capacity() + self.main.capacity()) * 4 + lists + blocks
     }
     /// Every byte of the file against the checksum of its part (5.3, step 1), also of a part that no read looks at.
     pub fn whole(&self) -> Res<()> {
@@ -224,9 +233,13 @@ impl Pack {
     pub fn frames(&self) -> &[Frame] {
         &self.frames
     }
-    /// The start text (3.3).
+    /// The start text (3.3). Empty when this pack was opened with none.
     pub fn start(&self) -> &[u8] {
-        &self.start
+        self.start.as_deref().unwrap_or_default()
+    }
+    /// Reads the start text of the file.
+    pub fn read_start(&self) -> Res<Vec<u8>> {
+        start_text(&self.foot, &|at, n| self.bytes(at, n))
     }
     // The reads below take a number of a run, a frame, a page or a block that the pack has (`runs`, `frames`,
     // `pages`, `blocks`). Another number is a fault of the caller, and a panic.
@@ -258,9 +271,14 @@ impl Pack {
     }
     /// The texts of frame `i`. What it holds at most: `frame_memory`.
     pub fn frame(&self, i: usize) -> Res<Unpacked> {
+        let Some(start) = &self.start else { return bad("a frame was asked of a pack that was opened with no start text") };
+        self.frame_with(start, i)
+    }
+    /// The same with the start text of the pack in the hands of the caller.
+    pub fn frame_with(&self, start: &[u8], i: usize) -> Res<Unpacked> {
         let Some(x) = self.frames.get(i) else { return bad("a pack has no such frame") };
         let z = self.bytes(x.at, x.len as usize)?;
-        let plain = unpack(&z, x.crc, x.plain as usize, &self.start)?;
+        let plain = unpack(&z, x.crc, x.plain as usize, start)?;
         drop(z);
         let runs = (x.first_run..x.first_run + x.runs).map(|r| (self.first_row[r as usize + 1] - self.first_row[r as usize], self.main[r as usize]));
         parse(plain, x.first_row as usize, self.frame_rows(i).len(), runs)

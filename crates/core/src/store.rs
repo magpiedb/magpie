@@ -1533,6 +1533,10 @@ pub mod testing {
         std::array::from_fn(|i| crate::packs::SEARCH_LATER[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub use crate::packs::SEARCH_LATER_NAMES as PACK_LATER_NAMES;
+    /// Start texts of packs that this process read.
+    pub fn pack_starts_read() -> u64 {
+        crate::packs::STARTS_READ.load(std::sync::atomic::Ordering::Relaxed)
+    }
     /// Plants a fault in the searches of packs of the process, for a test that must see its guard work (0: none; the
     /// numbers: `packs::ask::PLANT`). Returns what was set.
     pub fn pack_ask_plant(fault: usize) -> usize {

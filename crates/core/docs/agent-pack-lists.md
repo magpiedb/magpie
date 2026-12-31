@@ -143,14 +143,15 @@ The call ends. The count says that the account was over its limit. No test of th
 
 | what | bytes | held |
 |---|---|---|
-| the open of a pack | from its footer: packed and plain bytes of start text, directory, tables, blocks, and what the reader makes of them, and 64 KiB | until the open is done |
-| the reader of a pack | `Pack::memory` and 4 KiB | while the reader is in memory |
+| the open of a pack | from its footer: packed and plain bytes of directory, tables, blocks, and what the reader makes of them, and 64 KiB. The first open: the start text too | until the open is done |
+| the reader of a pack | `Pack::memory` and 4 KiB (on `swe` about 70 KB): it has no start text | while the reader is in memory |
+| the start text of a pack (`Open::start`) | its packed and plain bytes, then its plain bytes | from the first frame on, until room is needed: start texts go before readers |
 | a pack in work (`Side::new`) | (1 + `working_sets` + 128) sets, the largest page of its lists, 512 KiB | while the pack is asked |
 | the starts of its live rows | 8 bytes a row | the same, when a time is needed |
 | one frame (`Side::look`) | `frame_memory`, its plain bytes again, 128 bytes a row, 1 MiB of states, 64 KiB | while the frame is looked at |
 | the `Asked` of round 1 | `Asked::bytes` | to the end of round 2 |
 | the answer of a call | one cut set for each pack, the results of a round, the kept ranks | while the query lives. An answer made in the lane: until the lane is free (D-pack-fix78-1) |
-| the packs of a segment | 40 bytes for each pack in it | kept by the store for its next call, one entry for a segment, until the store closes |
+| the packs of a segment | about 72 bytes for each pack in it, and its live rows: one bit for each row up to the highest live one (left out with no room, or when it is over 8 bytes for each document) | kept by the store for its next call, one entry for a segment, until the store closes |
 
 - A set of a pack is `rows / 8` bytes and 32. A cut set ends at the last live row.
 - The reader of a pack that was opened in the lane is not kept: the floor is empty when the lane is free.
@@ -195,6 +196,13 @@ The call ends. The count says that the account was over its limit. No test of th
 | D-pack-7-14 | The first error of several | The error of the first pack in the order of the commit, in the first round or group that failed | The same in every run (as D-pack-6b-6) |
 | D-pack-7-15 | The times of a pack for the groups | From the columns of its live documents, kept for each segment at its last delete number (since the repairs: by the store) | The commit entry of a pack has no times. Opening 200 packs to sort them would defeat the groups |
 | D-pack-7-16 | The work limit of a read-only store | The start value for `open_on`. `Store::open` read-only takes the option (finding 6 of the review) | `open_on` takes no options. `Store::open` does, and dropped this one without a word |
+
+### The start text has a place of its own (after gate 10)
+
+- **The fault.** An open pack was one piece of 4.26 MB, nearly all start text. The wide part holds about 18 of them. A
+  store with more packs opened every pack again at every call, also for a word that is nowhere.
+- **The rule.** The lists need no start text. It is read with the first frame, and goes before any reader does.
+- **3.11 stays:** the first open of a file still reads the start text once, to find a fault in it.
 
 ### Why 128 MiB and 48 MiB (D-pack-7-2)
 

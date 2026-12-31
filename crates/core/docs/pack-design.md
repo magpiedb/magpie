@@ -670,8 +670,8 @@ An example, with made-up numbers:
 One account for all packs of the process, with a limit. Reserve first, then use. Proposal: 128 MiB, OPEN until gate 7.
 
 - In it: start texts, directories, tables, blocks, entries, live rows, unpacked frames, sets of rows.
-- An open pack holds about 4 MB, nearly all start text, and up to 16 MiB more with 256 blocks and 524,288 rows. So 200 packs cannot all
-  be loaded. The least used one goes first.
+- An open pack of `swe` holds about 70 KB, and up to 16 MiB with 256 blocks and 524,288 rows. Its start text, up to 4 MiB, is apart:
+  it comes with the first frame. When room is needed the start texts go first, then the packs, the least used one first.
 - **No deadlock:** never wait for memory while holding the writer, the turn of the scan or another reservation. A call that gets no
   room works on one pack and one frame at a time. That always fits.
 - A set of rows that has no room is not kept: its key counts as "not common". More frames open, the answer is right.

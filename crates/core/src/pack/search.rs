@@ -6,7 +6,7 @@
 //! HOW. A filter becomes a tree (`Cond`). For one pack every condition gives two sets of rows: SURE (the row meets
 //! it) and MAY (sure, or only the text can say). They come from the lists of the pack, the frame times of its
 //! directory and the caller (`Rows`). Then only the rows that are MAY and not SURE open their frame, and the words
-//! of their texts decide. The count is exact.
+//! of their texts decide: those near the bytes of one word of each part (`Anchor`, `State::feed`). The count is exact.
 //!
 //! THE RULE OF A MATCH is the rule of the engine (`scan_stream.rs`, "THE RULE OF A MATCH"): a part of a text is a
 //! list of requirements, and a text has the part when there is a position P such that for every requirement the
@@ -145,6 +145,8 @@ struct Part {
     open: Vec<u32>,
     /// The largest offset.
     span: u32,
+    /// The bytes to look for before words are made. None: no word of the part has an ASCII letter or digit.
+    anchor: Option<Anchor>,
 }
 impl Part {
     fn new(needs: Vec<Need>) -> Part {
@@ -156,8 +158,113 @@ impl Part {
             }
         }
         let span = needs.iter().map(|n| n.off).max().unwrap_or(0);
-        Part { needs, exact, open, span }
+        let anchor = Anchor::new(&needs);
+        Part { needs, exact, open, span, anchor }
     }
+}
+
+/// The most parts whose anchors are looked for in one text. With more of them every word is made: one pass over the
+/// words tests any number of whole words, and each anchor is a pass over the bytes.
+const MAX_ANCHORS: usize = 8;
+
+/// Bytes that every text with the part has, in small letters or capitals: the longest run of ASCII letters and digits
+/// in a word of the part. A search for them says where words must be made.
+struct Anchor {
+    needle: Vec<u8>,
+    /// The offset of its word in the part.
+    off: u32,
+    /// The needle is its whole word, and nothing may come before it, or after it.
+    left: bool,
+    right: bool,
+    /// Two places in the needle, of the bytes that text has least: they are looked at 64 at a time.
+    at: (usize, usize),
+    /// The special characters (`SPECIAL`) that become a letter of the needle: in a frame that has one of them the bytes
+    /// do not show every word.
+    special: u8,
+}
+impl Anchor {
+    fn new(needs: &[Need]) -> Option<Anchor> {
+        let run = |n: &Need| n.word.as_bytes().split(|b| !b.is_ascii_alphanumeric()).max_by_key(|r| r.len()).unwrap_or(&[]).to_vec();
+        // The longest one: long words are rare. Of two, the one that is a whole word.
+        let (n, needle) = needs.iter().map(|n| (n, run(n))).max_by_key(|(n, r)| (r.len(), !n.before && !n.after))?;
+        // A rough order of the letters in English and in code, the most common first.
+        let rare = |i: &usize| b"etaoinsrhldcumfpgwybvkxjqz0123456789".iter().position(|c| *c == needle[*i]);
+        let mut order: Vec<usize> = (0..needle.len()).collect();
+        order.sort_by_key(|i| std::cmp::Reverse(rare(i)));
+        let at = (*order.first()?, *order.get(1).unwrap_or(&order[0]));
+        let (whole, has) = (needle.len() == n.word.len(), |c: u8| needle.contains(&c) as u8);
+        Some(Anchor { off: n.off, left: whole && !n.before, right: whole && !n.after, at, special: has(b's') | has(b'i') << 1 | has(b'k') << 2, needle })
+    }
+    /// The next place at `i` or later where the word can be. The length of the text: there is none.
+    fn find(&self, t: &[u8], mut i: usize) -> usize {
+        let (n, (x, y)) = (self.needle.len(), self.at);
+        let is = |i: usize| t[i..i + n].eq_ignore_ascii_case(&self.needle) && self.fits(t, i);
+        // `| 0x20` makes a capital small and leaves a digit. Some signs become others: `is` compares the bytes.
+        let (cx, cy) = (self.needle[x] | 0x20, self.needle[y] | 0x20);
+        while i + n + 63 <= t.len() {
+            let (a, b): (&[u8; 64], &[u8; 64]) = (t[i + x..].first_chunk().expect("64 bytes"), t[i + y..].first_chunk().expect("64 bytes"));
+            let mut hit = [0u8; 64];
+            for k in 0..64 {
+                hit[k] = ((a[k] | 0x20) == cx) as u8 & ((b[k] | 0x20) == cy) as u8
+            }
+            if hit.iter().fold(0, |m, h| m | h) != 0 {
+                if let Some(k) = (0..64).find(|k| hit[*k] != 0 && is(i + k)) {
+                    return i + k;
+                }
+            }
+            i += 64;
+        }
+        (i..(t.len() + 1).saturating_sub(n)).find(|i| is(*i)).unwrap_or(t.len())
+    }
+    /// Can the word be at `h`, by the byte after it and the byte before it? A word right after a backslash is also found
+    /// without the letters of its escape.
+    fn fits(&self, t: &[u8], h: usize) -> bool {
+        if self.right && t.get(h + self.needle.len()).is_some_and(u8::is_ascii_alphanumeric) {
+            return false;
+        }
+        !self.left || h == 0 || !t[h - 1].is_ascii_alphanumeric() || (h >= 2 && t[h - 2] == b'\\') || (h >= 6 && t[h - 6] == b'\\')
+    }
+}
+/// From `h` to the left, not under `lo`: a place right after a plain sign (or `lo`) with at least `need` positions
+/// between it and the word at `h`. A group between two plain signs has a position for sure when it has an ASCII letter or
+/// digit.
+fn left(t: &[u8], lo: usize, h: usize, need: usize) -> usize {
+    let (mut i, mut seen) = (h.max(lo), 0);
+    while i > lo && !plain(t[i - 1]) {
+        i -= 1
+    }
+    while seen < need && i > lo {
+        while i > lo && plain(t[i - 1]) {
+            i -= 1
+        }
+        let mut word = false;
+        while i > lo && !plain(t[i - 1]) {
+            i -= 1;
+            word |= t[i].is_ascii_alphanumeric()
+        }
+        seen += word as usize;
+    }
+    i
+}
+/// From `h` to the right: the next plain sign (or the end) with at least `need` positions between it and the group of
+/// `h`. It ends early at the first such place from `enough` on.
+fn right(t: &[u8], h: usize, need: usize, enough: usize) -> usize {
+    let (mut i, mut seen) = (h, 0);
+    while i < t.len() && !plain(t[i]) {
+        i += 1
+    }
+    while seen < need && i < enough.min(t.len()) {
+        while i < t.len() && plain(t[i]) {
+            i += 1
+        }
+        let mut word = false;
+        while i < t.len() && !plain(t[i]) {
+            word |= t[i].is_ascii_alphanumeric();
+            i += 1
+        }
+        seen += word as usize;
+    }
+    i
 }
 
 /// The rule of one requirement on one word of a text (`scan_stream::Matcher::token`), on bytes: a piece of UTF-8 is
@@ -484,6 +591,10 @@ impl Question {
 
     /// Step 4: opens frame `frame` and gives the rows of `asked.may` in it that meet the question, rising.
     pub fn look(&self, pack: &Pack, asked: &Asked, frame: usize, work: &mut Work) -> Result<Vec<u32>> {
+        self.look_with(pack, &|| pack.frame(frame), asked, frame, work)
+    }
+    /// The same, with the reader of the frame in the hands of the caller: a store keeps the start texts itself.
+    pub fn look_with(&self, pack: &Pack, read: &dyn Fn() -> Res<Unpacked>, asked: &Asked, frame: usize, work: &mut Work) -> Result<Vec<u32>> {
         let at = pack.frame_rows(frame);
         let want: Vec<usize> = asked.may.iter(at.start, at.end).collect();
         if want.is_empty() {
@@ -506,10 +617,10 @@ impl Question {
         }
         let mut hit: HashMap<usize, Bits> = HashMap::new();
         if !active.is_empty() {
-            let u = pack.frame(frame)?;
+            let u = read()?;
             work.frames += 1;
             work.plain += pack.frames()[frame].plain as u64;
-            let found = scan(&u, &active, asked.states, work)?;
+            let found = scan(&u, &active, asked.states, !pack.footer().old_words(), work)?;
             for ((k, _, _), f) in active.iter().zip(found) {
                 hit.insert(*k, f);
             }
@@ -1127,7 +1238,66 @@ impl State {
             (m.at, m.found) = (None, false);
         }
     }
-    fn feed(&mut self, bytes: &[u8], parts: &[Active], tok: &mut Words, work: &mut Work) -> Res<()> {
+    /// The words of a piece of the text, but only those that a part can need: the words around each place of an anchor,
+    /// and the first and the last words of the piece, where a part can go on from the piece before it or into the next
+    /// one (`more`: there is a next one). Between two such windows `pos` goes up by more than the largest offset, so no
+    /// part is met with words of both. `mask`: the special characters of the frame; None: nothing is known of them.
+    fn feed(&mut self, bytes: &[u8], more: bool, mask: Option<u8>, parts: &[Active], tok: &mut Words, work: &mut Work) -> Res<()> {
+        let open = || self.m.iter().zip(parts).filter(|(m, _)| !m.found).map(|(_, a)| a.1);
+        // For each part that is not found: its anchor, and the next place of it.
+        let mut next: Vec<(&Anchor, usize)> = vec![];
+        for p in open() {
+            match &p.anchor {
+                Some(a) if next.len() < MAX_ANCHORS && mask.is_some_and(|m| m & a.special == 0) => next.push((a, 0)),
+                _ => return self.words(bytes, parts, tok, work),
+            }
+        }
+        let most = |f: &dyn Fn(&Part) -> u32| open().map(f).max().unwrap_or(0) as usize;
+        let span = most(&|p| p.span);
+        let before = most(&|p| p.anchor.as_ref().map_or(0, |a| a.off));
+        let after = most(&|p| p.anchor.as_ref().map_or(0, |a| p.span - a.off));
+        let end = bytes.len();
+        // The words of [from, to) are made, and follow the words before the piece when `from` is 0.
+        let (mut from, mut to) = (0, 0);
+        if self.pos > 0 && span > 0 {
+            to = right(bytes, 0, span, end);
+            self.words(&bytes[..to], parts, tok, work)?;
+        }
+        next.iter_mut().for_each(|(a, at)| *at = a.find(bytes, 0));
+        loop {
+            // Every part is found: more words change nothing.
+            if self.m.iter().all(|m| m.found) {
+                return Ok(());
+            }
+            let first = next.iter().map(|x| x.1).min().unwrap_or(end);
+            if first == end {
+                break;
+            }
+            // One window for every place in this group of signs that are not plain.
+            let group = right(bytes, first, 0, end);
+            next.iter_mut().filter(|x| x.1 < group).for_each(|(a, at)| *at = a.find(bytes, group));
+            let start = left(bytes, to, first, before);
+            let stop = right(bytes, group, after, next.iter().map(|x| x.1).min().unwrap_or(end)).max(to);
+            if start > to {
+                self.pos += span as u64 + 1;
+                from = start;
+            }
+            self.words(&bytes[start.max(to)..stop], parts, tok, work)?;
+            to = stop;
+        }
+        if more && span > 0 {
+            let last = left(bytes, 0, end, span);
+            // Words before `from` are missing: the last words of the piece once more, with the missing ones.
+            let start = if last < from { last } else { last.max(to) };
+            if start != to {
+                self.pos += span as u64 + 1;
+            }
+            self.words(&bytes[start..], parts, tok, work)?;
+        }
+        Ok(())
+    }
+    /// All words of a piece of the text.
+    fn words(&mut self, bytes: &[u8], parts: &[Active], tok: &mut Words, work: &mut Work) -> Res<()> {
         // Every part is found: more words change nothing.
         if bytes.is_empty() || self.m.iter().all(|m| m.found) {
             return Ok(());
@@ -1179,8 +1349,10 @@ impl State {
 ///
 /// THE KEPT STATES HAVE A BOUND: `states` bytes (`Limits::states`). A state with no room is not kept, and the row
 /// that needs it reads the shared start of its input again. That costs text, never an answer.
-fn scan(u: &Unpacked, active: &[Active], states: usize, work: &mut Work) -> Res<Vec<Bits>> {
-    let (base, n) = (u.rows().start, u.rows().len());
+///
+/// `masked`: the mask of the frame is right for the words of this build (3.12).
+fn scan(u: &Unpacked, active: &[Active], states: usize, masked: bool, work: &mut Work) -> Res<Vec<Bits>> {
+    let (base, n, mask) = (u.rows().start, u.rows().len(), masked.then(|| u.mask()));
     let rows: Vec<super::read::Row> = (0..n).map(|i| *u.row(base + i).expect("a row of the frame")).collect();
     let want: Vec<bool> = (0..n).map(|i| active.iter().any(|a| a.2.has(i))).collect();
     // The row whose own rest has byte `k - 1` of the input of row `a` (`k` is over 0).
@@ -1233,7 +1405,7 @@ fn scan(u: &Unpacked, active: &[Active], states: usize, work: &mut Work) -> Res<
                     let Some(start) = again.get(..r.keep as usize) else { return bad("a row of a pack shares more than the earlier row has") };
                     work.read_again += 1;
                     st.reset();
-                    st.feed(start, active, &mut tok, work)?;
+                    st.feed(start, true, mask, active, &mut tok, work)?;
                 }
             }
         }
@@ -1245,7 +1417,7 @@ fn scan(u: &Unpacked, active: &[Active], states: usize, work: &mut Work) -> Res<
             let uses = cuts[i][c..].iter().take_while(|x| **x == k).count();
             c += uses;
             let Some(piece) = rest.get((at - r.keep) as usize..(k - r.keep) as usize) else { return bad("a row of a pack shares more than the earlier row has") };
-            st.feed(piece, active, &mut tok, work)?;
+            st.feed(piece, true, mask, active, &mut tok, work)?;
             at = k;
             let s = st.save(active);
             if held + s.bytes() <= states {
@@ -1256,7 +1428,7 @@ fn scan(u: &Unpacked, active: &[Active], states: usize, work: &mut Work) -> Res<
         if !want[i] {
             continue;
         }
-        st.feed(&rest[(at - r.keep) as usize..], active, &mut tok, work)?;
+        st.feed(&rest[(at - r.keep) as usize..], false, mask, active, &mut tok, work)?;
         // The output is a text of its own: only for the parts that the input has not.
         out.reset();
         let output = u.output(base + i).expect("a row of the frame");
@@ -1264,7 +1436,7 @@ fn scan(u: &Unpacked, active: &[Active], states: usize, work: &mut Work) -> Res<
             st.m[j].finish(a.1);
             out.m[j].found = st.m[j].found || !a.2.has(i);
         }
-        out.feed(output, active, &mut tok, work)?;
+        out.feed(output, false, mask, active, &mut tok, work)?;
         for (j, a) in active.iter().enumerate() {
             out.m[j].finish(a.1);
             if a.2.has(i) && out.m[j].found {
@@ -1322,6 +1494,84 @@ mod tests {
             let n = w.feed(&t[..at], 0, |p, x| got.push((p, x.to_string())));
             w.feed(&t[at..], n, |p, x| got.push((p, x.to_string())));
             assert_eq!(got, words(&t), "cut at {at}");
+        }
+    }
+
+    /// A look at the words around the anchors only says what a look at every word says: at each cut of a text and at its
+    /// end, for one part and for several, with every special character, and with the text before a cut taken up again.
+    #[test]
+    fn the_words_near_an_anchor_say_what_all_words_say() {
+        let mut seed = 7u64;
+        let mut die = move |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let long = "q".repeat(300);
+        let bits = ["ab", "abc", "Abc", "abcd", "b", "a", "refund", "REFUND", "xrefund", "refunds", "1", "42", "ss", "ß", "ẞ", "İ", "i", "is", "\u{212A}", "k", "ok", "日本", "日", "ภาษา", "ภา\u{200B}ษา", "e\u{301}t", "é", "ς", "\\", "\\n", "\\u00e9", "\\\\n", &long, "", "-", "\u{200B}", "…"];
+        let signs = [" ", " ", " ", "  ", ". ", "\n", "\t", "\"", ",", "-", "/", "\u{200B}", "", "\\"];
+        let text = |die: &mut dyn FnMut(usize) -> usize, n: usize, of: usize| {
+            let mut t = String::new();
+            for _ in 0..n {
+                (0..1 + die(2)).for_each(|_| t.push_str(bits[die(of)]));
+                t.push_str(signs[die(signs.len())]);
+            }
+            t
+        };
+        let (mut asked, mut met, mut less) = (0, 0, 0);
+        for _ in 0..60_000 {
+            // Few different words: many near misses. Many: long ways between two places.
+            let of = [4, 12, bits.len()][die(3)];
+            let n = die(60);
+            let t = text(&mut die, n, of);
+            let mut all: Vec<Part> = vec![];
+            for _ in 0..1 + die(3) {
+                // A piece of the text itself (from any character to any other), or other words.
+                let ends: Vec<usize> = t.char_indices().map(|c| c.0).chain([t.len()]).collect();
+                let (a, b) = (die(ends.len()), die(24));
+                let ask = match die(4) {
+                    0 => text(&mut die, 1 + b % 4, of),
+                    _ => t[ends[a]..ends[(a + b).min(ends.len() - 1)]].to_string(),
+                };
+                let ask = [Text::Words(ask.clone()), Text::Phrase(ask.clone()), Text::Contains(ask.clone()), Text::Prefix(ask)][die(4)].clone();
+                all.extend(parts(&ask).unwrap_or_default());
+            }
+            if all.is_empty() {
+                continue;
+            }
+            let active: Vec<Active> = all.iter().enumerate().map(|(i, p)| (i, p, Bits::new(1))).collect();
+            let mask = Some(super::super::write::special(&t));
+            let mut cuts: Vec<usize> = (1..=t.len()).filter(|i| plain(t.as_bytes()[i - 1])).filter(|_| die(8) == 0).collect();
+            cuts.push(t.len());
+            let (mut near, mut full, mut tok) = (State::new(&active), State::new(&active), Words::default());
+            let (mut w, mut f, mut from) = (Work::default(), Work::default(), 0);
+            for (i, to) in cuts.iter().enumerate() {
+                let (piece, more) = (&t.as_bytes()[from..*to], i + 1 < cuts.len());
+                near.feed(piece, more, mask, &active, &mut tok, &mut w).unwrap();
+                full.feed(piece, more, None, &active, &mut tok, &mut f).unwrap();
+                let (a, b) = (near.save(&active), full.save(&active));
+                assert_eq!(a.found.0, b.found.0, "{t:?} up to {to}, cuts {cuts:?}: {:?}", all.iter().map(|p| &p.needs).collect::<Vec<_>>());
+                if die(2) == 0 {
+                    near.load(&a);
+                    full.load(&b);
+                }
+                from = *to;
+            }
+            asked += 1;
+            met += full.m.iter().any(|m| m.found) as u32;
+            less += (w.text_bytes < f.text_bytes) as u32;
+        }
+        assert!(asked > 40_000 && met > 10_000 && asked - met > 5_000 && less > 5_000, "{asked} asked, {met} met, {less} with less text");
+    }
+
+    /// The special characters of a frame (`SPECIAL`) are all that become an ASCII letter or digit: with none of them the
+    /// bytes of a text show every word that has an anchor.
+    #[test]
+    fn only_the_special_characters_become_ascii() {
+        for c in (0x80..=char::MAX as u32).filter_map(char::from_u32) {
+            let t = format!("{c}");
+            if words(&t).iter().any(|w| w.1.bytes().any(|b| b.is_ascii())) {
+                assert_ne!(super::super::write::special(&t), 0, "{c:?}");
+            }
         }
     }
 

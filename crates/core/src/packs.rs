@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -144,6 +144,8 @@ pub(crate) struct Open {
     slot: Mutex<Slot>,
     /// `footer_facts`.
     facts: OnceLock<(u64, bool)>,
+    /// The start text was read once with no fault (3.11: a damaged one is found at the first open).
+    start_seen: AtomicBool,
 }
 
 #[derive(Default)]
@@ -151,7 +153,18 @@ struct Slot {
     held: Option<Arc<Held>>,
     /// The tick of its last use in the list of the account.
     tick: u64,
+    /// The start text, apart from the reader: it goes first when room is needed.
+    start: Option<Arc<Start>>,
+    start_tick: u64,
 }
+
+/// The start text of a pack, and the bytes of the account that pay for it.
+pub(crate) struct Start {
+    pub text: Vec<u8>,
+    _lease: account::Lease,
+}
+/// Start texts read since the process began (`testing::pack_starts_read`).
+pub(crate) static STARTS_READ: AtomicU64 = AtomicU64::new(0);
 
 /// The reader of a pack and the bytes of the account that pay for it. The reader is freed before its bytes are given
 /// back (the order of the fields).
@@ -209,8 +222,9 @@ impl Open {
         Ok(*self.facts.get_or_init(|| (u64::from(foot.rows), foot.old_words())))
     }
 
-    /// The reader of the file. The first call compares the footer with the commit (D-pack-3-7) and reads the start
-    /// text, the directory and the tables. An error is not kept: the next call reads again.
+    /// The reader of the file, with no start text (`Open::start`). The first call compares the footer with the commit
+    /// (D-pack-3-7) and reads the directory and the tables, and the start text to find a fault in it. An error is not
+    /// kept: the next call reads again.
     ///
     /// The bytes of the reader are reserved in the account of the process before they are read (`open_bound`). With
     /// no room the reader is made in the lane, for this caller alone, and it goes with the `Loaded`.
@@ -220,7 +234,7 @@ impl Open {
         let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = &slot.held {
             let held = held.clone();
-            acct.used(self, &mut slot.tick);
+            acct.used(self, true, &mut slot.tick);
             return Ok(Loaded { held, _lane: None });
         }
         let need = self.open_bound()?;
@@ -230,7 +244,7 @@ impl Open {
             let held = Arc::new(self.read(lease, counts)?);
             if keep {
                 slot.held = Some(held.clone());
-                acct.used(self, &mut slot.tick);
+                acct.used(self, true, &mut slot.tick);
             } else {
                 acct.count(account::OPENED_NARROW);
             }
@@ -256,13 +270,53 @@ impl Open {
     }
 
     fn read(&self, mut lease: account::Lease, counts: &Counts) -> Result<Held> {
-        let pack = Pack::open(Box::new(Handle(self.file.clone())), self.named.id, self.named.generation).map_err(|e| self.fault(e))?;
+        let pack = Pack::open_no_start(Box::new(Handle(self.file.clone())), self.named.id, self.named.generation).map_err(|e| self.fault(e))?;
+        if !self.start_seen.load(Relaxed) {
+            pack.read_start().map_err(|e| self.fault(e))?;
+            STARTS_READ.fetch_add(1, Relaxed);
+            self.start_seen.store(true, Relaxed);
+        }
         counts[0].fetch_add(1, Relaxed);
         account::account().count(account::OPENED);
         // `Pack::memory` counts the lists of the reader. Next to them: the handle of the file, the two `Arc`, and
         // what the allocator rounds up of each small list.
         lease.shrink(pack.memory() + READER_MORE);
         Ok(Held { pack, _lease: lease })
+    }
+
+    /// The start text of the pack `pack` of this file: kept, or read now. None: the account has no room for it, and this
+    /// thread does not hold the lane. Bytes of the floor are for this caller alone, as in `pack`.
+    pub(crate) fn start(self: &Arc<Self>, pack: &Pack) -> Result<Option<Arc<Start>>> {
+        let acct = account::account();
+        let _phase = crate::piece_memory::enter(crate::piece_memory::Phase::Packs);
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(start) = &slot.start {
+            let start = start.clone();
+            acct.used(self, false, &mut slot.start_tick);
+            return Ok(Some(start));
+        }
+        let part = pack.footer().part(START).map_or(0, |p| (p.len + p.plain) as usize);
+        let Some(mut lease) = acct.take(part + size_of::<Start>() + 16) else { return Ok(None) };
+        let keep = !lease.of_floor();
+        let text = pack.read_start().map_err(|e| self.fault(e))?;
+        STARTS_READ.fetch_add(1, Relaxed);
+        lease.shrink(text.capacity() + size_of::<Start>() + 16);
+        let start = Arc::new(Start { text, _lease: lease });
+        if keep {
+            slot.start = Some(start.clone());
+            acct.used(self, false, &mut slot.start_tick);
+        }
+        Ok(Some(start))
+    }
+
+    /// The texts of one frame of the pack. With no room for the start text it is read in the lane, for this frame alone.
+    fn frame(self: &Arc<Self>, pack: &Pack, frame: usize) -> Result<Unpack> {
+        let read = |start: Arc<Start>| pack.frame_with(&start.text, frame).map_err(|e| self.fault(e));
+        if let Some(start) = self.start(pack)? {
+            return read(start);
+        }
+        let _lane = account::account().lane();
+        read(self.start(pack)?.expect("the holder of the lane gets its bytes"))
     }
 
     /// The most bytes that the open of this file holds at once, from its footer alone: the packed and the plain
@@ -283,7 +337,8 @@ impl Open {
         })
         .map_err(|e| self.fault(e))?;
         let part = |kind: u16| foot.part(kind).map_or((0, 0), |p| (p.len as usize, p.plain as usize));
-        let (start, dir, words, keys, blocks) = (part(START), part(DIRECTORY), part(WORD_PAGES), part(KEY_PAGES), part(BLOCKS));
+        let start = if self.start_seen.load(Relaxed) { (0, 0) } else { part(START) };
+        let (dir, words, keys, blocks) = (part(DIRECTORY), part(WORD_PAGES), part(KEY_PAGES), part(BLOCKS));
         // A frame of the directory is 48 bytes in memory and a run 8. A page of a table takes 10 plain bytes or
         // more and is 64 bytes in a list that can have grown to twice its length.
         let made = 48 * foot.frames as usize + 8 * (foot.runs as usize + 1) + 16 * (words.1 + keys.1) + 2 * blocks.1;
@@ -291,15 +346,20 @@ impl Open {
         Ok(read.saturating_add(made).saturating_add(end.len() + (64 << 10)))
     }
 
-    /// For the account: lets go of the reader when nobody uses it and it was last used at `tick`.
-    fn let_go(&self, tick: u64) -> Option<Arc<Held>> {
+    /// For the account: lets go of the reader (true) or of the start text when nobody uses it and it was last used at the
+    /// tick.
+    fn let_go(&self, (reader, tick): (bool, u64)) -> Option<Gone> {
         let mut slot = self.slot.try_lock().ok()?;
-        match &slot.held {
-            Some(held) if slot.tick == tick && Arc::strong_count(held) == 1 => slot.held.take(),
+        match (&slot.held, &slot.start) {
+            (Some(held), _) if reader && slot.tick == tick && Arc::strong_count(held) == 1 => Some((slot.held.take(), None)),
+            (_, Some(start)) if !reader && slot.start_tick == tick && Arc::strong_count(start) == 1 => Some((None, slot.start.take())),
             _ => None,
         }
     }
 }
+
+/// What `Open::let_go` gives to be freed after the locks: a reader or a start text.
+type Gone = (Option<Arc<Held>>, Option<Arc<Start>>);
 
 /// The most bytes of unpacked frames that one reader keeps (D-pack-4-1): a page, `get_trace`, `get_span`, a diff, one
 /// thread of `why`.
@@ -332,7 +392,7 @@ impl Frames {
         Frames { limit, held: 0, tick: 0, kept: HashMap::new(), used: BTreeMap::new() }
     }
 
-    fn get(&mut self, open: &Open, pack: &Pack, frame: usize, counts: &Counts) -> Result<&Unpack> {
+    fn get(&mut self, open: &Arc<Open>, pack: &RowReader, frame: usize, counts: &Counts) -> Result<&Unpack> {
         let key = (open.named.id, frame);
         self.tick += 1;
         if let Some(k) = self.kept.get_mut(&key) {
@@ -344,7 +404,10 @@ impl Frames {
                 let Some((_, oldest)) = self.used.pop_first() else { break };
                 self.held -= self.kept.remove(&oldest).map_or(0, |k| k.texts.memory());
             }
-            let texts = pack.frame(frame).map_err(|e| open.fault(e))?;
+            let texts = match pack {
+                RowReader::Shared(pack) => open.frame(pack, frame)?,
+                RowReader::Own(pack) => pack.frame(frame).map_err(|e| open.fault(e))?,
+            };
             self.held += texts.memory();
             self.kept.insert(key, Kept { texts, at: self.tick });
             let plain = pack.frames()[frame].plain as usize;
@@ -458,7 +521,7 @@ impl Set {
                 )),
                 other => Error::Index(other.into()),
             })?;
-            let open = Open { named: n.clone(), file, slot: Mutex::default(), facts: OnceLock::new() };
+            let open = Open { named: n.clone(), file, slot: Mutex::default(), facts: OnceLock::new(), start_seen: AtomicBool::new(false) };
             if open.file.len() as u64 != n.len || n.len < TAIL as u64 {
                 return Err(open.damaged(format!("it has {} bytes, and the commit names a file of {} bytes", open.file.len(), n.len)));
             }

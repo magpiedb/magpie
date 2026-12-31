@@ -34,6 +34,7 @@
 //!
 //! A lost or a damaged pack is an ERROR of the call, also under `not` (section 0, rule 5).
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -200,6 +201,9 @@ struct SegPack {
 /// next call (section 9). The bytes are of the account.
 struct SegPacks {
     packs: Vec<SegPack>,
+    /// For each of them the rows that a live document of the segment names. None: something is wrong with them, or the
+    /// account had no room: `Side::read_dead` goes over the documents (and says what is wrong).
+    live: Vec<Option<Bits>>,
     _lease: Lease,
 }
 /// The segments that one store keeps at most. With more, all go.
@@ -300,12 +304,16 @@ struct Place {
     max: i64,
     /// One more than the highest live row: a set of so many rows holds every answer of the pack.
     rows: usize,
+    /// For each of `ranges`: what is kept of the segment, and the place of the pack in it.
+    kept: Vec<(Arc<SegPacks>, usize)>,
 }
 
 impl Place {
     /// The documents of the pack in one more segment.
-    fn add(slot: &mut Option<Place>, ord: SegmentOrdinal, p: &SegPack) {
-        let place = slot.get_or_insert(Place { ranges: vec![], min: p.min, max: p.max, rows: 0 });
+    fn add(slot: &mut Option<Place>, ord: SegmentOrdinal, of: &Arc<SegPacks>, k: usize) {
+        let p = &of.packs[k];
+        let place = slot.get_or_insert(Place { ranges: vec![], min: p.min, max: p.max, rows: 0, kept: vec![] });
+        place.kept.push((of.clone(), k));
         place.ranges.push((ord, p.first, p.last));
         (place.min, place.max) = (place.min.min(p.min), place.max.max(p.max));
         place.rows = place.rows.max(usize::try_from(p.top).unwrap_or(usize::MAX).saturating_add(1).min(crate::pack::format::MAX_PACK_ROWS));
@@ -383,9 +391,38 @@ impl At {
         }
         let packs = fold.done();
         // Kept for the next call when the account has room for it. Never from the floor: it outlives the lane.
-        let lease = if account::narrow() || table.is_none() { None } else { account().take(packs.len() * size_of::<SegPack>() + 128) };
+        let small = packs.len() * (size_of::<SegPack>() + size_of::<Option<Bits>>()) + 128;
+        // A bit for each row up to the highest one. Not kept: a set of more than 8 bytes for each document.
+        let rows_of = |p: &SegPack| usize::try_from(p.top).ok().filter(|t| *t < crate::pack::format::MAX_PACK_ROWS && *t < 64 * (p.last - p.first + 1) as usize).map(|t| t + 1);
+        let (mut lease, mut sets) = (None, false);
+        if !account::narrow() && table.is_some() {
+            lease = account().take(small + packs.iter().filter_map(rows_of).map(set_bytes).sum::<usize>());
+            sets = lease.is_some();
+            lease = lease.or_else(|| account().take(small));
+        }
         let keep = lease.is_some();
-        let made = Arc::new(SegPacks { packs, _lease: lease.unwrap_or_default() });
+        let mut live: Vec<Option<Bits>> = packs.iter().map(|p| rows_of(p).filter(|_| sets).map(Bits::new)).collect();
+        if sets {
+            let mut at = 0;
+            for doc in 0..seg.max_doc() {
+                let (Some(row), Some(id)) = (rows.first(doc), ids.first(doc)) else { continue };
+                if seg.is_deleted(doc) {
+                    continue;
+                }
+                // Documents of one pack stand together most of the time.
+                if packs[at].id != id {
+                    at = packs.binary_search_by_key(&id, |p| p.id).expect("the pass before found it");
+                }
+                // Two live documents name one row: a fault (rule I4).
+                if live[at].as_ref().is_some_and(|b| b.has(row as usize)) {
+                    live[at] = None
+                }
+                if let Some(b) = &mut live[at] {
+                    b.set(row as usize)
+                }
+            }
+        }
+        let made = Arc::new(SegPacks { packs, live, _lease: lease.unwrap_or_default() });
         if let Some(table) = table.filter(|_| keep) {
             table.put(seg.segment_id(), seg.delete_opstamp(), &made);
         }
@@ -402,9 +439,9 @@ impl At {
         let mut packs: Vec<Option<Place>> = set.packs.iter().map(|_| None).collect();
         for (ord, seg) in self.0.spans.segment_readers().iter().enumerate() {
             let Some(of) = self.segment(fs, seg)? else { continue };
-            for p in &of.packs {
+            for (k, p) in of.packs.iter().enumerate() {
                 let i = set.place(Some(p.id))?;
-                Place::add(&mut packs[i], ord as SegmentOrdinal, p);
+                Place::add(&mut packs[i], ord as SegmentOrdinal, &of, k);
             }
         }
         if !set.is_empty() {
@@ -537,6 +574,8 @@ struct Side<'a> {
     /// The account had no room for something that the search asked through `Rows`.
     no_room: AtomicBool,
     _lease: Lease,
+    /// The start text, from the first frame on.
+    start: OnceLock<Arc<super::Start>>,
     /// The reader. The LAST field: it can hold the lane, and every byte of the floor that this pack took must be
     /// given back before the lane is free again.
     pack: Loaded,
@@ -558,7 +597,7 @@ impl<'a> Side<'a> {
             }
         }
         let lease = room(one * (1 + call.question.working_sets() + SETS) + page + SMALL)?;
-        let mut side = Side { call, i, id: open.named.id, place, dead: Bits::new(0), starts: OnceLock::new(), no_room: AtomicBool::new(false), _lease: lease, pack };
+        let mut side = Side { call, i, id: open.named.id, place, dead: Bits::new(0), starts: OnceLock::new(), no_room: AtomicBool::new(false), _lease: lease, start: OnceLock::new(), pack };
         side.dead = side.read_dead()?;
         Ok(side)
     }
@@ -589,7 +628,28 @@ impl<'a> Side<'a> {
         Ok(())
     }
 
+    /// The live rows of the pack as the segments kept them. None: one kept none, or something is wrong with them.
+    fn kept_live(&self) -> Option<Bits> {
+        let mut live = Bits::new(self.pack.rows());
+        if self.place.rows > self.pack.rows() {
+            return None;
+        }
+        for (of, k) in &self.place.kept {
+            let rows = of.live[*k].as_ref()?;
+            if live.0.iter().zip(&rows.0).any(|(a, b)| a & b != 0) {
+                return None;
+            }
+            live.or(rows);
+        }
+        Some(live)
+    }
+
     fn read_dead(&self) -> Result<Bits> {
+        if let Some(live) = self.kept_live() {
+            let mut dead = Bits::full(self.pack.rows());
+            dead.minus(&live);
+            return Ok(dead);
+        }
         let mut live = Bits::new(self.pack.rows());
         for &(ord, first, last) in &self.place.ranges {
             self.each_doc(self.call.at.0.spans.segment_reader(ord), first, last, |_, row| {
@@ -711,12 +771,21 @@ impl<'a> Side<'a> {
         self.call.question.lists(&self.pack, self.i, self, &self.limits(), work).map_err(|e| self.stop(e))
     }
 
-    /// Step 4 of the search for one frame. Reserves the frame first: its packed and its plain bytes, the input of a
+    fn start_text(&self) -> Step<&[u8]> {
+        if self.start.get().is_none() {
+            let Some(start) = self.open().start(&self.pack)? else { return Err(Stop::NoRoom) };
+            let _ = self.start.set(start);
+        }
+        Ok(&self.start.get().expect("it was set").text)
+    }
+
+    /// Step 4 of the search for one frame. Reserves the start text and the frame first: its packed and its plain bytes, the input of a
     /// row that is read again, its rows and the kept states.
     fn look(&self, asked: &Asked, frame: usize, work: &mut Work) -> Step<Vec<u32>> {
+        let start = self.start_text()?;
         let plain = self.pack.frames()[frame].plain as usize;
         let _lease = room(self.pack.frame_memory(frame) + plain + 128 * self.pack.frame_rows(frame).len() + STATES + (64 << 10))?;
-        self.call.question.look(&self.pack, asked, frame, work).map_err(|e| self.stop(e))
+        self.call.question.look_with(&self.pack, &|| self.pack.frame_with(start, frame), asked, frame, work).map_err(|e| self.stop(e))
     }
 }
 
@@ -824,11 +893,20 @@ impl std::fmt::Debug for PackRows {
 struct Listed {
     /// The rows that are sure. None: no row of the pack can meet the question.
     sure: Option<Bits>,
-    /// The plain bytes of the frames that must open.
+    /// The plain bytes of the frames that must open, and their number.
     need: u64,
+    frames: usize,
     /// The lists of the pack, when frames must open and the call had room to keep them.
     asked: Option<(Asked, Lease)>,
     work: Work,
+}
+
+/// The frames of one pack that the second round opens: how many, the next one to take, and what they gave: the rows of
+/// the answer (first the sure ones) and the work.
+struct ToLook {
+    frames: usize,
+    next: AtomicUsize,
+    rows: Mutex<(Bits, Work)>,
 }
 
 /// What a list got from one pack.
@@ -1024,8 +1102,8 @@ impl PackRows {
     fn listed(&self, places: &Places, i: usize) -> Step<Listed> {
         let side = Side::new(&self.call, places, i)?;
         let mut work = Work::default();
-        let Some(asked) = side.lists(&mut work)? else { return Ok(Listed { sure: None, need: 0, asked: None, work }) };
-        let need = asked.work(&side.pack);
+        let Some(asked) = side.lists(&mut work)? else { return Ok(Listed { sure: None, need: 0, frames: 0, asked: None, work }) };
+        let (need, asked_frames) = (asked.work(&side.pack), asked.frames(&side.pack).len());
         let sure = side.place.cut(&asked.sure);
         // Kept for the second round when frames must open, in the part of the account that a call may hold so.
         let mut kept = None;
@@ -1039,13 +1117,18 @@ impl PackRows {
                 self.call.kept.fetch_sub(bytes, Relaxed);
             }
         }
-        Ok(Listed { sure: Some(sure), need, asked: kept, work })
+        Ok(Listed { sure: Some(sure), need, frames: asked_frames, asked: kept, work })
     }
 
     /// The second round for one pack: its frames. `asked`: its lists of the first round, when they were kept.
-    fn looked(&self, places: &Places, i: usize, asked: Option<&Asked>, into: &Mutex<Bits>) -> Step<Work> {
+    /// Several threads can be in one pack: each takes the next frame of `to`. `mine`: the frame that this thread took and
+    /// that is not done, by its place among the frames to open.
+    fn looked(&self, places: &Places, i: usize, asked: Option<&Asked>, to: &ToLook, mine: &Cell<Option<usize>>) -> Step<()> {
+        // Others took every frame: nothing to open the pack for.
+        if mine.get().is_none() && to.next.load(Relaxed) >= to.frames {
+            return Ok(());
+        }
         let side = Side::new(&self.call, places, i)?;
-        let mut work = Work::default();
         let again;
         let asked = match asked {
             Some(a) => a,
@@ -1053,17 +1136,24 @@ impl PackRows {
                 SEARCHED[12].fetch_add(1, Relaxed);
                 // The same lists as in the first round: its work was counted there.
                 again = side.lists(&mut Work::default())?;
-                let Some(a) = &again else { return Ok(work) };
+                let Some(a) = &again else { return Ok(()) };
                 a
             }
         };
-        for frame in asked.frames(&side.pack) {
+        let frames = asked.frames(&side.pack);
+        loop {
+            // The frame that found no room is the first one of the second try, in the lane.
+            let k = mine.get().unwrap_or_else(|| to.next.fetch_add(1, Relaxed));
+            let Some(&frame) = frames.get(k) else { return Ok(()) };
+            mine.set(Some(k));
             self.call.go_on()?;
+            let mut work = Work::default();
             let rows = side.look(asked, frame, &mut work)?;
-            let mut into = into.lock().unwrap_or_else(|e| e.into_inner());
-            rows.into_iter().for_each(|r| into.set(r as usize));
+            let mut into = to.rows.lock().unwrap_or_else(|e| e.into_inner());
+            rows.into_iter().for_each(|r| into.0.set(r as usize));
+            into.1.add_all(&work);
+            mine.set(None);
         }
-        Ok(work)
     }
 
     /// A list for one pack: its lists, then its frames from the best time on, while one can have a row as good as
@@ -1276,12 +1366,12 @@ impl PackRows {
         let mut second: Vec<usize> = vec![];
         let mut asked: HashMap<usize, (Asked, Lease)> = HashMap::new();
         // The answer of a pack with frames to open: its second round adds rows to it.
-        let mut cells: HashMap<usize, Mutex<Bits>> = HashMap::new();
+        let mut cells: HashMap<usize, ToLook> = HashMap::new();
         for (&i, l) in live.iter().zip(listed) {
             match (l.need > 0, l.sure) {
                 (true, Some(sure)) => {
                     second.push(i);
-                    cells.insert(i, Mutex::new(sure));
+                    cells.insert(i, ToLook { frames: l.frames, next: AtomicUsize::new(0), rows: Mutex::new((sure, Work::default())) });
                 }
                 (_, sure) => found.rows[i] = sure,
             }
@@ -1289,12 +1379,31 @@ impl PackRows {
                 asked.insert(i, a);
             }
         }
-        let looked = each(&second, helpers.0, &|i| self.alone(&|| self.looked(places, i, asked.get(&i).map(|a| &a.0), &cells[&i])));
-        for work in Self::first_error(&second, looked)? {
-            sum.add_all(&work);
+        // Each pack once: that turn ends when every frame of the pack is taken. Then a thread that has no pack helps in
+        // the packs that still have frames to take, or the last large pack holds the call on one thread.
+        let turns: Vec<usize> = (0..second.len() * (1 + helpers.0)).collect();
+        let looked = each(&turns, helpers.0, &|t| {
+            let (i, helps) = (second[t % second.len()], t >= second.len());
+            let (kept, mine) = (asked.get(&i).map(|a| &a.0), Cell::new(None));
+            if helps && kept.is_none() {
+                return Ok(());
+            }
+            self.alone(&|| match self.looked(places, i, kept, &cells[&i], &mine) {
+                // A helper with no room and no frame in its hands is not needed.
+                Err(Stop::NoRoom) if helps && mine.get().is_none() => Ok(()),
+                r => r,
+            })
+            .map_err(|e| (i, mine.get(), e))
+        });
+        // The error of the first frame of the first pack that failed: the same in every order and in every run. (The
+        // frames of a pack are taken in their order, so every frame before it was looked at.)
+        if let Some((.., e)) = looked.into_iter().filter_map(Result::err).min_by_key(|(i, frame, _)| (*i, *frame)) {
+            return Err(e);
         }
         for (i, cell) in cells {
-            found.rows[i] = Some(cell.into_inner().unwrap_or_else(|e| e.into_inner()));
+            let (rows, work) = cell.rows.into_inner().unwrap_or_else(|e| e.into_inner());
+            sum.add_all(&work);
+            found.rows[i] = Some(rows);
         }
         found.rows.iter_mut().filter(|r| r.as_ref().is_some_and(Bits::empty)).for_each(|r| *r = None);
         Ok(())
@@ -1446,7 +1555,7 @@ pub(crate) fn joined(live: Box<dyn Query>, rows: PackRows) -> Joined {
 mod tests {
     use tantivy::collector::Count;
 
-    use super::{At, Fold, Place};
+    use super::{Arc, At, Fold, Lease, Place, SegPacks};
     use crate::{Durability, Filter, Options, Span, Store, Text};
 
     /// Planted bug 8 of the review of gate 7: the documents of a pack in several runs of one segment, with another
@@ -1474,7 +1583,8 @@ mod tests {
         fold[1].add(1, 3, 200, 2);
         let mut place: Option<Place> = None;
         for (ord, f) in fold.into_iter().enumerate() {
-            Place::add(&mut place, ord as u32, &f.done()[0]);
+            let of = Arc::new(SegPacks { packs: f.done(), live: vec![None], _lease: Lease::default() });
+            Place::add(&mut place, ord as u32, &of, 0);
         }
         let place = place.unwrap();
         assert_eq!((place.ranges.as_slice(), place.min, place.max, place.rows), ([(0, 4, 5), (1, 0, 1)].as_slice(), 100, 800, 41));

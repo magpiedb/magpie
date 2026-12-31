@@ -74,7 +74,11 @@ trait `Rows`):
   is given. Changed by the fixes of the review: the section "After the review" below.
 - **D-pack-6-7.** The error type is `search::Error`: `Query` (a refusal, the text of the engine) or `Pack` (a
   `Fault`). Gate 6b maps it to the error of the store.
-- **D-pack-6-8.** The mask of a frame is not used. It is for a search of needles in bytes, which is not built.
+- **D-pack-6-8.** Words are made only where a part can be (after gate 10). `Anchor` looks in the bytes for the longest
+  run of ASCII letters and digits in a word of the part. `State::feed` makes the words around each hit, and the first and
+  the last words of each piece, because a part can go over a cut.
+- **When every word is made:** a part with no ASCII letter or digit, more than 8 parts (`MAX_ANCHORS`), a frame whose mask
+  has a special character that becomes a letter of the needle, and a pack with an older tokenizer number.
 - **D-pack-6-9.** The work is counted, not timed: pages, frames, plain bytes, bytes of text whose words were
   made, rows looked at (`Work`).
 
@@ -267,9 +271,8 @@ reading of the code, not a proof:
 ### What is NOT done
 
 - **No time is measured.** Nothing here says that a count is fast.
-- **No search for a needle in the bytes.** The trial looked for the bytes of a rare word first and made words
-  only near a hit. Here the words of every text that is looked at are made. The times of gate 0 are the
-  trial's, not this code's.
+- **The needle is the longest word, not the rarest.** The trial took the word with the fewest rows. The times of gate 0
+  are the trial's, not this code's.
 - **No work limit** (8.4), **no memory account** (8.6). Since the fixes of the review, `Limits::sets` bounds the
   sets of one question on one pack, and `Limits::states` the kept states of one frame ("After the review").
 - **No list of newest spans, no list of traces, no count of traces.**
@@ -278,7 +281,7 @@ reading of the code, not a proof:
 - **A pack with an old tokenizer number** (3.12): the search has no way that uses no list. Gate 8.
 - **A pack that was made again with empty rows** (3.14) is not in the tests: the writer cannot make one. The
   search never reads the text of a dead row.
-- **The mask of a frame** is not used.
+- **The popular blocks** are searched word by word, with no anchor.
 - **`crates/core/AGENTS.md` does not name this page.** That file was not mine to change.
 - **No real data set was read.** No review by another builder yet.
 
@@ -312,5 +315,5 @@ reading of the code, not a proof:
 - **Memory:** an `Asked` holds SURE and MAY of the pack, and for each leaf what `look` needs (`Kept`): no set, one
   or two. They are under `Limits::sets`, but for a fact or a time range under `or` or `not`. `look` holds one
   unpacked frame and the kept states (`Limits::states`).
-- **Measure before a promise.** The look at texts makes every word. If a timed run is over the stop rule, the
-  needle search of the trial (`scan.rs`, `Anchor`; not in the repo any more) is the known way to less work.
+- **Measure before a promise.** Gate 10 did: with every word made, 86% of the busy time of a slow count was the
+  tokenizer. The needle search of the trial is built since then (D-pack-6-8).

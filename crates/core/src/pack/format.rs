@@ -475,7 +475,7 @@ pub fn whole(foot: &Footer, mut read: impl FnMut(u64, &mut [u8]) -> Res<()>) -> 
 
 /// What an open reads of a pack after its footer. No frame and no page of a list is in it.
 pub struct Opened {
-    /// The start text (3.3).
+    /// The start text (3.3). Empty when it was not asked for.
     pub start: Vec<u8>,
     pub frames: Vec<Frame>,
     /// First row of each run, and one more: the rows of the pack.
@@ -490,10 +490,18 @@ pub struct Opened {
     /// The plain bytes of the part of the popular blocks, when the file has one: `popular` reads them.
     pub blocks: Option<Vec<u8>>,
 }
+/// The start text (3.3): every frame of the pack needs it to unpack, and no list does.
+pub fn start_text(foot: &Footer, read: ReadAt) -> Res<Vec<u8>> {
+    let start = block_part(foot, START, MAX_START, read)?;
+    if start.starts_with(&TRAINED) {
+        return bad("the start text of a pack begins as a dictionary of zstd");
+    }
+    Ok(start)
+}
 /// The open of a pack, after `Footer::read`: the rules of 3.2 for the parts, then the start text, the directory, the
 /// tables of pages and the plain bytes of the popular blocks. `named`: the pack id and the generation that the commit
-/// names; another file is refused (3.11).
-pub fn opened(foot: &Footer, named: Option<(u64, u32)>, read: ReadAt) -> Res<Opened> {
+/// names; another file is refused (3.11). `with_start`: false leaves the start text out (`start_text` reads it).
+pub fn opened(foot: &Footer, named: Option<(u64, u32)>, with_start: bool, read: ReadAt) -> Res<Opened> {
     if !SCHEMAS.contains(&foot.schema) {
         return bad(format!("a pack of a store with schema {}, and this build reads {SCHEMAS:?}", foot.schema));
     }
@@ -515,10 +523,7 @@ pub fn opened(foot: &Footer, named: Option<(u64, u32)>, read: ReadAt) -> Res<Ope
         return bad(format!("part {} of a pack is not one packed block, and says plain bytes", p.kind));
     }
 
-    let start = block_part(foot, START, MAX_START, read)?;
-    if start.starts_with(&TRAINED) {
-        return bad("the start text of a pack begins as a dictionary of zstd");
-    }
+    let start = if with_start { start_text(foot, read)? } else { vec![] };
     let (frames, first_row, main) = directory(&block_part(foot, DIRECTORY, MAX_TABLE, read)?, foot)?;
 
     let t = block_part(foot, WORD_PAGES, MAX_TABLE, read)?;
