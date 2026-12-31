@@ -141,8 +141,17 @@ fn disk_bytes_is_the_sum_of_the_files_with_the_named_packs() {
         let before = p.packed().disk_bytes().unwrap();
         p.reopen();
         assert_eq!(names(&folder), testing::packs(p.packed()).iter().map(|n| n.2.clone()).collect::<Vec<_>>());
-        let log = p.packed().disk_bytes().unwrap() - folder_bytes(&p.dirs[0]) - folder_bytes(&p.dirs[0].join("traces")) - packs_now;
-        assert!(log < 1 << 20 && before > packs_now, "pieces {pieces}: after a new open, {log} bytes are not of the two folders and not of the packs");
+        // The open of a store with packs can write a segment again in the background (`dead_text_look`): its files come
+        // and go between the two looks. So the count is asked until the store is quiet, for a minute at most.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let log = loop {
+            let log = p.packed().disk_bytes().unwrap().checked_sub(folder_bytes(&p.dirs[0]) + folder_bytes(&p.dirs[0].join("traces")) + packs_now);
+            if (log.is_some_and(|l| l < 1 << 20) && !testing::joining(p.packed())) || std::time::Instant::now() >= end {
+                break log;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(log.is_some_and(|l| l < 1 << 20) && before > packs_now, "pieces {pieces}: after a new open, {log:?} bytes are not of the two folders and not of the packs");
     }
 }
 
