@@ -4702,7 +4702,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         false => opts_for(seed),
     };
     let opts = if rests { Options { trace_cache_spans: Options::default().trace_cache_spans, ..opts } } else { opts };
-    let opts = Options { pack_after: (cfg.packs && seed % 3 == 0).then_some(Duration::ZERO), ..opts };
+    let opts = Options { pack_after: (cfg.packs && seed % 3 == 0).then_some(Duration::from_millis(1)), ..opts };
     testing::BULK.set(groups(seed, cfg, &opts));
     // A case of `model_cut` and `model_rebuild` cuts every long text, also one that nothing repeats. `model_seen`, and
     // every other test of this file with the option on by default, cuts as the product does (`src/seen.rs`).
