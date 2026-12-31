@@ -29,7 +29,7 @@ Ids: R the relink (questions 1 and 2), W the rewrite after a swap (3), S the sea
 | W5 | LATER | `merge.rs:415-419` | The bytes of the rewrite are not in `Shared::merging` until the rule is asked next. A small hole in the full-disk count. | Read. |
 | W6 | LATER | `merge.rs:417`, `store.rs:4848` | A rewrite that ends with an error stays in `in_merge` in a quiet store. The writer keeps waking. No data is touched. | Read. Needs an I/O error. |
 | W7 | LATER | `store/publish.rs:416` | A segment that the rule merged between step 4 and step 8 counts as touched. At most one more rewrite. | Read. |
-| S1 | LATER | `crates/core/src/pack/search.rs:1291` | Planted: the end of a piece never takes its last words again (`last < from`). No test fails, also not mine with 40 seeds. By reading, the case cannot change an answer: a window starts `before` words left of its hit, and no part needs more words before the end of a piece. The branch can go, or needs a comment. | Planted bug 8. |
+| S1 | LATER | `crates/core/src/pack/search.rs:1291` | Planted: the end of a piece never takes its last words again (`last < from`). No test fails, also not mine. By reading, no answer can change: a window starts `before` words left of its hit, and no part needs more before the end of a piece. The branch can go. | Planted bug 8. |
 | S2 | LATER | 19 files of `crates/core/tests/pack_*.rs`, the first lines | The files say "Only in a build with the test format". They run in the normal build now (9 tests of `pack_store_search` ran with no feature). | Run. |
 | U1 | SHOULD | `docs-site/operations/tight-pack.mdx:74`, `crates/server/openapi.json` (`jobsFailed`), `crates/server/src/api.rs:426` | The page says the log has the reason of a failed pack job. Nothing writes it to a log. `PackStatus::last_error` is set and read by no code of the server or the packages. | `grep last_error` (run by me too). |
 | U2 | SHOULD | `crates/server/src/main.rs:836`, `:919`; `crates/core/src/store.rs:7198` | On a read-only server `--pack-scan-mb` and `--pack-after` are taken and do nothing. `--retention` is refused there. The 400 message still names the flag. | Read. Not run against a bucket. |
@@ -62,7 +62,7 @@ Ids: R the relink (questions 1 and 2), W the rewrite after a swap (3), S the sea
 
 **4. The search.**
 - Anchor: I read `Anchor`, `left`, `right`, `State::feed` line by line and found no input that gives another answer.
-- My property test `review/tests/anchor_property.rs` compares the rows of a search with a control that makes every word. 1,200 seeds: 360,000 questions, each with 4 bounds (normal, no room for sets, no room for states, both). No wrong row.
+- My property test `review/tests/anchor_property.rs` compares the rows of a search with a control that makes every word. 1,200 seeds: 360,000 questions (about one in six is refused, as it has no word), each with 4 bounds (normal, no room for sets, no room for states, both). No wrong row.
 - The builder's `random_questions_have_the_count_of_the_control` with seeds 12..260: 54,560 questions, passes.
 - The memory account: the start text has its own lease, is taken before it is read, and goes only when nobody holds it (`Arc::strong_count` under the lock of the slot). The holder of the lane always gets its bytes. Read only, no new test.
 - The live rows: kept by segment id and delete number, in the table of one store. A switch of the folder opens the set from no set (`store.rs:6097`), so the table is new. Two planted bugs there are caught (6 and 7).
