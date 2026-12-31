@@ -50,6 +50,17 @@ fn named_on_disk(p: &Pair, had: &[String]) -> Vec<String> {
     had.iter().filter(|n| meta.contains(n.as_str())).cloned().collect()
 }
 
+/// Waits for the merges of the store with packs. A swap can leave a segment mostly dead, and the writer then writes it
+/// again in the background (D-pack-fs-8). The end of such a merge saves `meta.json` too, so without this wait the
+/// fault of a test can meet that save and not the one that the test names.
+fn settle(p: &Pair) {
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    while testing::joining(p.packed()) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!testing::joining(p.packed()), "the merges of the store did not end");
+}
+
 /// After the fault: it was met, the writer has failed, and every pack that the disk names is there. Then the next
 /// open: each accepted span one time (every read is the read of the control and what was written), the files of
 /// `packs/` are the packs of the commit, and the store goes on: a write, a pack, a purge. Returns the packs after the
@@ -94,6 +105,7 @@ fn two_packs(tag: &str, pieces: bool) -> Pair {
     p.publish(&["a".to_string(), "b".into()]);
     p.publish(&["c".to_string(), "d".into()]);
     assert_eq!(testing::packs(p.packed()).len(), 2);
+    settle(&p);
     p
 }
 
@@ -111,6 +123,7 @@ fn a_commit_that_half_saved_loses_no_span_and_no_pack() {
         let mut again = p.model.spans[&("c".to_string(), "c-s01".to_string())][0].clone();
         again.output = "another made-up text".into();
         p.write(vec![again], true); // a packed span replaced: it is live now
+        settle(&p);
         fault(&p, traces);
         assert!(p.packed().commit().is_err(), "{when}");
         p.control().commit().unwrap();
@@ -166,6 +179,7 @@ fn a_purge_that_half_saved_its_packs_loses_no_pack() {
         let mut p = two_packs("int5-purge", pieces);
         p.delete("a");
         p.commit();
+        settle(&p);
         // The merges of a purge save `meta.json` too. The fault must meet the commit after them: it is set when the file
         // of the new generation is there.
         let (folder, over) = (live(&p).join("packs"), AtomicBool::new(false));
@@ -199,6 +213,7 @@ fn a_drop_that_half_saved_loses_no_pack_that_is_named() {
         // Every run that starts before the fourth day goes: all but these.
         p.write(run(&mut Rng(3), "young", 5, 100 * HOUR), false);
         p.publish(&["young".to_string()]);
+        settle(&p);
         fault(&p, traces);
         let cut = 96 * HOUR;
         assert!(p.packed().drop_before(cut).is_err(), "{when}");
