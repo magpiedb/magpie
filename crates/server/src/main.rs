@@ -926,6 +926,8 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         (Some(_), true) if a.mask.is_some() => return Err("--mask is for the writer: a read-only server stores nothing".into()),
         (Some(_), true) if a.store_block.is_some() => return Err("--store-block-kb is for the writer: a read-only server writes no store (--cache-block-kb is the size of its reads)".into()),
         (Some(_), false) if a.cache_dir.is_some() => return Err("--cache-dir is for --read-only; a writer keeps its store in --dir".into()),
+        (Some(_), true) if a.pack_after.is_some() => return Err("--pack-after is for the writer: a read-only server makes no pack".into()),
+        (Some(_), true) if a.pack_scan.is_some() => return Err("--pack-scan-mb is for the writer: a read-only server searches packs with the default limit, 2048".into()),
         // While writes wait for the next upload, no other manifest is made: a longer wait would let the lease end.
         (Some(_), false) if a.writer.upload_interval > a.writer.lease / 2 => return Err("--s3-upload-interval must be at most half of --s3-lease".into()),
         _ => {}

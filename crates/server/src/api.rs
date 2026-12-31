@@ -422,13 +422,13 @@ async fn storage(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
     Ok(Json(out))
 }
 
-/// The packs of a store in `GET /v1/storage`. Counts and times only: the last error of a job can name a trace, so it
-/// stays in the log of the server.
+/// The packs of a store in `GET /v1/storage`. `lastError` can name a trace: this
+/// answer is for the key of that store alone.
 fn packs_json(p: &magpiedb::PackStatus) -> Value {
     serde_json::json!({
         "count": p.packs, "bytes": p.bytes, "rows": p.rows, "rowsLive": p.rows_live, "rowsDead": p.rows_dead, "rowsEmptied": p.rows_emptied,
         "jobsDone": p.jobs_done, "jobsCancelled": p.jobs_cancelled, "jobsFailed": p.jobs_failed, "tracesOverLimit": p.traces_over_limit,
-        "lastPackMs": p.last_pack_ms,
+        "lastPackMs": p.last_pack_ms, "lastError": p.last_error,
     })
 }
 

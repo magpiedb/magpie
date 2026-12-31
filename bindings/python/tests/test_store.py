@@ -230,6 +230,9 @@ class StoreTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(off, "packs")))
         with self.assertRaisesRegex(MagpieError, "invalid value: integer `-1`"):
             Store.open(new_dir(), pack_after_ms=-1)
+        # The engine refuses 0, so this fails when the package does not give the option to the engine.
+        with self.assertRaisesRegex(MagpieError, "the tight pack: .* must be more than 0"):
+            Store.open(new_dir(), pack_after_ms=0)
 
     def test_delete_trace_removes_spans_scores_and_summary(self):
         with filled() as s:

@@ -230,7 +230,7 @@ fn review_a_load_with_groups_and_drops_next_to_the_thread_of_the_jobs() {
         let dirs = [dir.join("packed"), dir.join("control")];
         testing::CUT_ALL.set(seed % 4 < 2);
         let base = options(pieces);
-        let packed = Options { pack_after: Some(Duration::ZERO), ..base.clone() };
+        let packed = Options { pack_after: Some(Duration::from_millis(1)), ..base.clone() };
         // Many small groups, every third one slow: later groups are ready before earlier ones.
         testing::BULK.set(Some(testing::BulkLimits { workers: 3, text_bytes: 3_000, held_bytes: 1 << 30, heap_bytes: 256 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, pieces_bytes: 0, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 2, fail_group: 0 }));
         let a = Store::open(&dirs[0], packed.clone()).unwrap();

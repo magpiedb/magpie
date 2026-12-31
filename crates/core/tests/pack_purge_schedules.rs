@@ -544,7 +544,7 @@ fn the_thread_makes_a_pack_again_with_no_purge() {
         testing::PACK_THREAD[i].store(n, Relaxed);
     }
     let base = options(true);
-    let mut p = Pair::with("thread", base.clone(), Some(Options { pack_after: Some(Duration::ZERO), ..base }), true);
+    let mut p = Pair::with("thread", base.clone(), Some(Options { pack_after: Some(Duration::from_millis(1)), ..base }), true);
     let mut rng = Rng(81);
     for t in 0..3 {
         let spans = in_hour(&mut rng, &format!("a{t}"), t, 6);
@@ -823,7 +823,7 @@ fn the_thread_waits_after_a_round_that_failed() {
     bytes[40] ^= 0x55;
     std::fs::write(&path, bytes).unwrap();
     // The thread starts with the open.
-    let st = Store::open(&p.dirs[0], Options { pack_after: Some(Duration::ZERO), ..p.opts[0].clone() }).unwrap();
+    let st = Store::open(&p.dirs[0], Options { pack_after: Some(Duration::from_millis(1)), ..p.opts[0].clone() }).unwrap();
     let status = || testing::pack_status(&st).unwrap();
     wait_for("the first round fails", || status().again_failed == 1);
     let (first, jobs) = (std::time::Instant::now(), status().jobs_nothing);

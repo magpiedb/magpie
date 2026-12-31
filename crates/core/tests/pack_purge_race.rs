@@ -78,7 +78,7 @@ fn purges_deletes_and_drops_race_with_the_thread_of_the_jobs() {
     for seed in seeds() {
         let (pieces, cut_all) = (seed % 2 == 0, seed % 4 < 2);
         let base = Options { durability: if seed % 3 == 0 { Durability::Os } else { Durability::None }, ..options(pieces) };
-        let packed = Options { pack_after: Some(Duration::ZERO), commit_interval: (seed % 2 == 1).then(|| Duration::from_millis(3)), ..base.clone() };
+        let packed = Options { pack_after: Some(Duration::from_millis(1)), commit_interval: (seed % 2 == 1).then(|| Duration::from_millis(3)), ..base.clone() };
         let mut p = Pair::with(&format!("purge-race-{seed}"), base, Some(packed), cut_all);
         let mut rng = Rng(7000 + seed);
         let root = p.dirs[0].clone();
@@ -228,7 +228,7 @@ fn the_retention_timer_drops_packed_runs_next_to_the_thread_of_the_jobs() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
     for pieces in [true, false] {
         let base = Options { durability: Durability::Os, ..options(pieces) };
-        let packed = Options { pack_after: Some(Duration::ZERO), commit_interval: Some(Duration::from_millis(3)), ..base.clone() };
+        let packed = Options { pack_after: Some(Duration::from_millis(1)), commit_interval: Some(Duration::from_millis(3)), ..base.clone() };
         let mut p = Pair::with(&format!("retention-{pieces}"), base, Some(packed), true);
         let mut rng = Rng(555);
         let root = p.dirs[0].clone();

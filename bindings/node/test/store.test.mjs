@@ -175,6 +175,9 @@ test('packAfterMs turns the tight pack on; without it a store has no folder of p
   // Off: nothing of the packs is in the folder. (On: a span of now is not old enough, so no pack is made here.)
   assert.equal(fs.existsSync(path.join(off, 'packs')), false)
   await assert.rejects(Store.open(newDir(), { packAfterMs: -1 }), /invalid value: integer `-1`/)
+  // The engine refuses 0, so this fails when the package does not give the option to the engine.
+  const zero = newDir()
+  await assert.rejects(Store.open(zero, { packAfterMs: 0 }), /the tight pack: .* must be more than 0/)
 })
 
 test('deleteTraces removes whole traces by user, session, ids and filter; purgeDeleted takes the bytes off the disk', async () => {

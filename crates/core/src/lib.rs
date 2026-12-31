@@ -125,7 +125,7 @@ pub use why::{
     MAX_WHY_MS, MAX_WHY_RUNS,
 };
 pub use trace::KEPT_PREVIEW_CHARS;
-pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, OnRetentionDrop, Options, PackStatus, PurgeReport, SegmentInfo, Store, Upgrade, PACK_SCAN_BYTES};
+pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, OnPackError, OnRetentionDrop, Options, PackStatus, PurgeReport, SegmentInfo, Store, Upgrade, PACK_SCAN_BYTES};
 #[doc(hidden)]
 pub use store::testing;
 /// Gate 6 step 3: the marks of a load for a test's allocator (`load.rs` `probe`). Not an API.

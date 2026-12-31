@@ -43,7 +43,7 @@ fn writes_replaces_and_deletes_race_with_the_thread_of_the_jobs() {
         let (pieces, cut_all, log) = (seed % 2 == 0, seed % 4 < 2, seed % 3 == 0);
         let base = Options { durability: if log { Durability::Os } else { Durability::None }, ..options(pieces) };
         // The commit timer of the store with packs runs too, for half of the seeds: commits come at any moment.
-        let packed = Options { pack_after: Some(Duration::ZERO), commit_interval: (seed % 2 == 1).then(|| Duration::from_millis(3)), ..base.clone() };
+        let packed = Options { pack_after: Some(Duration::from_millis(1)), commit_interval: (seed % 2 == 1).then(|| Duration::from_millis(3)), ..base.clone() };
         let mut p = Pair::with(&format!("race-{seed}"), base, Some(packed), cut_all);
         let mut rng = Rng(1000 + seed);
         let add = |total: &mut testing::PackStatus, p: &Pair| {

@@ -355,9 +355,12 @@ pub(crate) fn tick(ctx: &Ctx, shape: Shape) {
     let failures = WAIT.get().0.saturating_add(1);
     let wait = Duration::from_millis(testing::PACK_AGAIN_WAIT_MS.load(Relaxed)) * (1 << (failures - 1).min(6));
     WAIT.set((failures, Some(std::time::Instant::now() + wait)));
-    let mut st = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
-    st.again_failed += 1;
-    st.last_error = Some(error);
+    {
+        let mut st = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
+        st.again_failed += 1;
+        st.last_error = Some(error.clone());
+    }
+    ctx.tell(&error);
 }
 
 thread_local! {

@@ -324,8 +324,14 @@ pub struct Options {
     pub upgrade: Upgrade,
     /// The tight pack (ANU-157, docs/pack-design.md section 11): the texts of a trace go into a pack when each of
     /// its spans started longer ago than this. None (the default): no pack is made, the store has no pack thread
-    /// and no folder `packs/`; the packs that the store has stay readable.
+    /// and no folder `packs/`; the packs that the store has stay readable. 0 is refused by the open: it would pack each
+    /// run as soon as no write came to it for an hour, and a run that is still open is written again later.
     pub pack_after: Option<Duration>,
+    /// Called when a pack job of `pack_after` failed, or the work that makes a pack again, with the reason
+    /// (`PackStatus::last_error`). None (the default): no call. Nothing of the store changed, and the work is tried again.
+    ///
+    /// It runs on the thread of the pack jobs. It must not close the store. A panic in it is caught and changes nothing.
+    pub on_pack_error: Option<OnPackError>,
     /// The work limit of a search in packs (docs/pack-design.md 8.4): the most plain bytes
     /// of pack frames that ONE call opens to look at text. A call over it is refused (`Error::InvalidQuery`), never
     /// answered in part. Start value: `PACK_SCAN_BYTES`, 2 GiB.
@@ -379,6 +385,7 @@ impl Default for Options {
             strict_log: false,
             upgrade: Upgrade::Never,
             pack_after: None,
+            on_pack_error: None,
             pack_scan_bytes: PACK_SCAN_BYTES,
         }
     }
@@ -894,6 +901,22 @@ impl OnRetentionDrop {
 impl std::fmt::Debug for OnRetentionDrop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("OnRetentionDrop")
+    }
+}
+
+/// What `Options::on_pack_error` calls.
+#[derive(Clone)]
+pub struct OnPackError(Arc<dyn Fn(&str) + Send + Sync>);
+
+impl OnPackError {
+    pub fn new(f: impl Fn(&str) + Send + Sync + 'static) -> OnPackError {
+        OnPackError(Arc::new(f))
+    }
+}
+
+impl std::fmt::Debug for OnPackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnPackError")
     }
 }
 
@@ -1502,7 +1525,7 @@ pub mod testing {
         for (at, n) in PACK_THREAD.iter().zip([0, 1, 256 << 10, 1]) {
             at.store(n, std::sync::atomic::Ordering::Relaxed);
         }
-        super::Options { pack_after: Some(after), ..opts }
+        super::Options { pack_after: Some(after.max(std::time::Duration::from_millis(1))), ..opts } // (an open refuses 0)
     }
     /// For the same tests: one pack job now, of these traces, with small frames (`publish_packs`). Returns the packs
     /// that the store names after it.
@@ -6601,6 +6624,9 @@ impl Store {
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
         // A log sink needs a log: with `Durability::None` scores, deletes and drops make no record but take a number,
         // and spans make none (or one of the spool), so the copy would have gaps. Refused before anything is made.
+        if opts.pack_after == Some(Duration::ZERO) {
+            return Err(Error::InvalidQuery("the tight pack: the age of the runs to pack (Options::pack_after) must be more than 0; leave it out to make no pack".into()));
+        }
         if opts.log_sink.is_some() && !opts.read_only && opts.durability == Durability::None {
             return Err(Error::InvalidQuery(format!("{}: a log sink (Options::log_sink) needs a write log: Durability::None has none", root.display())));
         }
@@ -7134,7 +7160,7 @@ impl Store {
             // The pack jobs (store/pack_job.rs): with `Options::pack_after` a thread makes them. A store with no
             // log to apply (the build store of an upgrade, a repair) makes none.
             let (pack, pack_thread) = {
-                let ctx = Arc::new(pack_job::Ctx::new(index.clone(), fields, snap.clone(), tx.clone(), owner_counts.clone(), path.clone(), space.clone(), shared.clone(), write_times.is_some()));
+                let ctx = Arc::new(pack_job::Ctx::new(index.clone(), fields, snap.clone(), tx.clone(), owner_counts.clone(), path.clone(), space.clone(), shared.clone(), write_times.is_some(), opts.on_pack_error.clone()));
                 let thread = match opts.pack_after.filter(|_| apply_log && commit_as.is_none() && fields.pk.is_some()) {
                     Some(after) => {
                         let ctx = ctx.clone();

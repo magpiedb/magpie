@@ -118,6 +118,8 @@ pub(crate) struct Ctx {
     one: Mutex<()>,
     /// The thread of the jobs ends.
     stop: (Mutex<bool>, Condvar),
+    /// `Options::on_pack_error`.
+    tell: Option<OnPackError>,
     /// The watch of the job that runs: a store that closes cancels it, so the close does not wait for the read of
     /// a whole pack.
     current: Mutex<Option<Arc<Watch>>>,
@@ -126,8 +128,8 @@ pub(crate) struct Ctx {
 }
 
 impl Ctx {
-    pub(super) fn new(index: Index, fields: Fields, snap: Snapshot, tx: Queue, counts: crate::owners::Counts, dir: PathBuf, space: Arc<crate::space::Space>, shared: Arc<Shared>, times: bool) -> Ctx {
-        Ctx { index, fields, snap, tx, counts, dir, space, shared, status: Mutex::default(), skip: Mutex::default(), known: Mutex::default(), wanted: AtomicU64::new(0), unsure: AtomicBool::new(false), times, one: Mutex::default(), stop: (Mutex::new(false), Condvar::new()), current: Mutex::default(), live_rows: Mutex::default() }
+    pub(super) fn new(index: Index, fields: Fields, snap: Snapshot, tx: Queue, counts: crate::owners::Counts, dir: PathBuf, space: Arc<crate::space::Space>, shared: Arc<Shared>, times: bool, tell: Option<OnPackError>) -> Ctx {
+        Ctx { index, fields, snap, tx, counts, dir, space, shared, status: Mutex::default(), skip: Mutex::default(), known: Mutex::default(), wanted: AtomicU64::new(0), unsure: AtomicBool::new(false), times, tell, one: Mutex::default(), stop: (Mutex::new(false), Condvar::new()), current: Mutex::default(), live_rows: Mutex::default() }
     }
 
     /// The store closes: the thread of the jobs ends after the job that runs, and that job is cancelled. It ends at
@@ -138,6 +140,14 @@ impl Ctx {
         self.stop.1.notify_all();
         if let Some(watch) = self.current.lock().unwrap().take() {
             watch.cancel(|| "the store closes".to_string());
+        }
+    }
+
+    /// Says why work on the packs failed (`Options::on_pack_error`). A store that closes or that failed under the work
+    /// says nothing: that is no failure of the work.
+    pub(super) fn tell(&self, why: &str) {
+        if let Some(tell) = self.tell.as_ref().filter(|_| !self.closing() && self.shared.failed.lock().unwrap().is_none()) {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (tell.0)(why)));
         }
     }
 
@@ -227,10 +237,18 @@ pub(crate) fn thread(ctx: Arc<Ctx>, after: Duration) {
         }
         // A panic of a job is its failure: the thread goes on, and nothing of the store is changed by a job itself.
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&ctx, &plan, None)));
-        if ran.is_err() {
-            let mut st = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
-            st.jobs_failed += 1;
-            st.last_error = Some("a pack job panicked".into());
+        match ran {
+            Ok(Outcome::Failed(why)) => ctx.tell(&why),
+            Ok(_) => {}
+            Err(_) => {
+                let why = "a pack job panicked";
+                {
+                    let mut st = ctx.status.lock().unwrap_or_else(|e| e.into_inner());
+                    st.jobs_failed += 1;
+                    st.last_error = Some(why.into());
+                }
+                ctx.tell(why);
+            }
         }
         // The packs with many dead rows, or of an older tokenizer, are made again (section 9, 3.12; gate 8).
         super::pack_again::tick(&ctx, plan.shape);

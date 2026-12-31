@@ -1314,7 +1314,7 @@ impl PackRows {
     /// The words of a call that needs more than the work limit. `need`: of this condition and of those before it.
     fn over(&self, need: u64) -> String {
         format!(
-            "text: this search must read {} of packed text, over the limit of {}. Use a shorter time range or one more condition, search for whole words, or raise the limit (`pack_scan_bytes`; `--pack-scan-mb` of magpie-server)",
+            "text: this search must read {} of packed text, over the limit of {}. Use a shorter time range or one more condition, search for whole words, or raise the limit (`pack_scan_bytes`; `--pack-scan-mb` of a magpie-server that takes writes)",
             size(need, true),
             size(self.call.scan, false)
         )
@@ -1464,7 +1464,7 @@ impl PackRows {
             }
             if over || used > self.call.scan {
                 return Err(self.refuse(format!(
-                    "text: this search read {} of packed text for the first rows of its list and must read more, over the limit of {}. Use a shorter time range or one more condition, search for whole words, or raise the limit (`pack_scan_bytes`; `--pack-scan-mb` of magpie-server)",
+                    "text: this search read {} of packed text for the first rows of its list and must read more, over the limit of {}. Use a shorter time range or one more condition, search for whole words, or raise the limit (`pack_scan_bytes`; `--pack-scan-mb` of a magpie-server that takes writes)",
                     size(used, false),
                     size(self.call.scan, false)
                 )));

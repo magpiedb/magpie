@@ -389,6 +389,7 @@ impl OptionsJs {
             retention: self.retention_ms.map(Duration::from_millis),
             // A callback from the writer thread: for the Rust library (and the log of the server) only.
             on_retention_drop: None,
+            on_pack_error: None,
             prices: self.prices,
             mask: self.mask,
             pieces: self.pieces.unwrap_or(d.pieces),

@@ -1365,6 +1365,7 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
         read_only: false,
         retention: None,
         on_retention_drop: None,
+        on_pack_error: None,
         prices: None,
         mask: None,
         // No log sink (ANU-122) and no strict log: the build store has no write log, and what it writes are not
