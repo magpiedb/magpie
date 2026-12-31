@@ -350,9 +350,18 @@ fn a_damaged_frame_gives_every_lease_back() {
             }
         });
         words.insert(st.count(&fl).unwrap_err().to_string());
-        let state = testing::pack_memory();
-        testing::set_pack_memory(limit, floor); // the readers that nobody uses go
-        let held = testing::pack_memory().held;
+        // The helper threads of a call give their bytes back a moment after the call returned: on a busy machine the
+        // look was too early (856 bytes held, gone within 3 ms).
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let (held, state) = loop {
+            let state = testing::pack_memory();
+            testing::set_pack_memory(limit, floor); // the readers that nobody uses go
+            let held = testing::pack_memory().held;
+            if (held, state.counts[5]) == (0, 0) || std::time::Instant::now() >= end {
+                break (held, state);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
         testing::set_pack_memory(was.0, was.1);
         assert_eq!((held, state.counts[5]), (0, 0), "bytes are held after calls that failed: {state:?}");
     }
