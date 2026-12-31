@@ -59,7 +59,8 @@ magpie-server upgrade --undo --dir traces
 
 <AccordionGroup>
 <Accordion title="What the old copy holds, and what an undo loses">
-- The old copy uses about as much disk as the store. It also holds text that you deleted, or that the retention dropped, after the upgrade. Finalize before your retention period ends. A purge (`POST /v1/purge`) removes the old copy too.
+- After the upgrade from 0.4.0 the old copy is the same files under a second name. It takes room only as the store writes files again, so a finalize right after it frees almost none. After a rebuild it is a full copy.
+- The old copy also holds text that you deleted, or that the retention dropped, after the upgrade. Finalize before your retention period ends. A purge (`POST /v1/purge`) removes the old copy too.
 - The undo puts the old files back, byte for byte. Text that you deleted after the upgrade comes back: delete it again.
 - Writes that the store took after the upgrade are lost. The command counts them and refuses when there is one; `--undo --lose-writes` loses them on purpose.
 - While a store has an old copy, the server writes one log line a day that names it. A store keeps one old copy at most.
@@ -118,6 +119,8 @@ The health checks of the Helm chart and of the Docker image do not stop a long u
 ## How long it takes
 
 The upgrade from 0.4.0 copies no span, so its time does not grow with the text of the store. It was not timed on a large store yet. It needs 1 MB of free disk, 3 times the write log, and the reserve (`--min-free-mb`).
+
+On a volume that makes no hard links (FAT, exFAT, some network volumes) it copies the files, and needs room for a second copy of them. `--check` asks for that room on FAT and exFAT. On another volume it names that number when less is free, because it makes no file to find out.
 
 The numbers below are of an upgrade that writes every span again (a rebuild). Measured on one AWS machine (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk), with a test format and a cold disk. During this time the store takes no writes and no reads.
 

@@ -70,9 +70,11 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  started longer ago than this (s, m, h or d), in every store. Much less disk for
                                  old runs; every query answers as before, a text search in old runs is slower.
                                  Default: off, no pack is made. Off again: the packs that a store has stay
-                                 readable. GET /v1/storage shows the packs (README: The tight pack)
+                                 readable. GET /v1/storage shows the packs. Not with
+                                 --read-only. More: https://docs.magpiedb.com/operations/tight-pack
   [--pack-scan-mb 2048]          the most packed text that one text search may open, in MiB of plain text. A
-                                 search over it gets 400 and the ways out, never a part of the answer
+                                 search over it gets 400 and the ways out, never a part of the answer. Not with
+                                 --read-only, which has the default
   [--store-block-kb 1024]        the stored spans are packed in blocks of about this size (4 to 16384), in every
                                  store. Smaller, such as 256: spans and previews are read faster, more disk. For
                                  new files only; a store opens with any value

@@ -1125,7 +1125,7 @@ export interface Options {
   retentionMs?: number
   /**
    * The tight pack: the texts of a trace go into a pack file when each of its spans started more than this many
-   * milliseconds ago. Default: not set, no pack is made.
+   * milliseconds ago. Default: not set, no pack is made. 0 is refused.
    *
    * Old runs then take much less disk, and every query answers as before; a text search in old runs is slower. A
    * store that was opened with it keeps its packs when the option is left out again.
@@ -1360,7 +1360,8 @@ export interface PurgeReport {
   /** Bytes of all files of the store before and after. */
   bytesBefore: number
   bytesAfter: number
-  /** Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none.  */
+  /** Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. After
+   *  an upgrade that copied no span the store uses the same files: these bytes were shared, and little room comes free. */
   oldCopyBytesRemoved: number
 }
 

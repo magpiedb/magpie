@@ -1199,7 +1199,7 @@ class Options(TypedDict, total=False):
     #: time of the drop).
     retention_ms: Optional[int]
     #: The tight pack: the texts of a trace go into a pack file when each of its spans started more than this many
-    #: milliseconds ago. Default: not set, no pack is made.
+    #: milliseconds ago. Default: not set, no pack is made. 0 is refused.
     #:
     #: Old runs then take much less disk, and every query answers as before; a text search in old runs is slower. A
     #: store that was opened with it keeps its packs when the option is left out again.

@@ -89,7 +89,7 @@ curl -X POST localhost:4318/v1/purge \
   Bytes of all files of the store before the purge. `bytesAfter`: after it.
 </ResponseField>
 <ResponseField name="oldCopyBytesRemoved" type="integer">
-  Bytes of the old copy of an upgrade in place that the purge removed first. `0`: the store had none.
+  Bytes of the old copy of an upgrade in place that the purge removed first. `0`: the store had none. After an upgrade that copied no span the store uses the same files, so these bytes were shared and little room comes free.
 </ResponseField>
 
 Each segment that a purge writes has a fixed part of a few KB. So on a very small store, `bytesAfter` can be larger than `bytesBefore`: on the fresh sample, a delete of `t2` and then a purge gave `"bytesBefore": 80182, "bytesAfter": 90129`.

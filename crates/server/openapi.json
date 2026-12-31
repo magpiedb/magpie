@@ -8579,7 +8579,7 @@
           "oldCopyBytesRemoved": {
             "type": "integer",
             "minimum": 0,
-            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none."
+            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. After an upgrade that copied no span the store uses the same files, so these bytes were shared and little room comes free."
           },
           "packsMadeAgain": {
             "type": "integer",

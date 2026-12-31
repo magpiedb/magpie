@@ -291,7 +291,7 @@ fn done_line(action: Action, dir: &Path, r: &UpgradeReport) -> String {
             )
         }
         Action::Finalize if r.old_copy_bytes == 0 => format!("nothing to do: {} has no old copy. Nothing was changed.", dir.display()),
-        Action::Finalize => format!("finalized: the old copy of {} is removed ({} MB freed). There is no undo any more. Nothing more to do.", dir.display(), mb(r.old_copy_bytes)),
+        Action::Finalize => format!("finalized: the old copy of {} is removed ({} MB of files; a file that the store uses too, under its new name, frees no room). There is no undo any more. Nothing more to do.", dir.display(), mb(r.old_copy_bytes)),
         Action::Undo { .. } => format!(
             "undone: {} has format version {} again (the files as they were before the upgrade), and the new files are removed ({} MB). {} Now: start the release of Magpie that wrote the store.",
             dir.display(),

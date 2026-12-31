@@ -508,6 +508,8 @@ Only when the segments that held it are written again. The merge rule does that 
 - Its documents are small (facts only). The merge cap uses the mean size of the last written spans. Measure if such segments join.
 - **Built at gate 10 (D-pack-fs-8):** right after a swap the writer rewrites, alone, each segment that the swap left more than
   30% dead (`CappedMerges::dead_alone`, `merge.rs`). So the old text also leaves a store with no more writes. Test: `tests/pack_dead_text.rs`.
+- **After a stop, a full disk or a merge at the swap (D-pack-fs-12):** the writer looks again (`Writer::dead_text_look`): once after the
+  open of a store with packs, and each minute while a segment waits. Test: `tests/pack_rewrite.rs`.
 
 ## 6. Pieces: what happens to owners and pointers
 

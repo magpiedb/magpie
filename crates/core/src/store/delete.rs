@@ -126,6 +126,7 @@ pub struct PurgeReport {
     pub bytes_before: u64,
     pub bytes_after: u64,
     /// Bytes of the old copy of an upgrade in place that this purge removed first. 0: the store had none.
+    /// After a relink the store uses the same files, so these bytes were shared and little room comes free.
     ///
     /// The old copy holds the store as it was before the upgrade, with the text that was deleted since. A purge
     /// promises that the text is gone, so it is a finalize of the upgrade too, and `upgrade::undo` refuses after it.

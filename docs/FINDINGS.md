@@ -13715,3 +13715,25 @@ Test: `a_segment_of_format_14_has_neither_pack_column`. One strict read was left
 - Windows and macOS were not run here. On a volume with no hard link the step copies every file.
 
 **Run it.** `cargo test --release -p magpiedb --test upgrade_relink --test fixtures_more --test pack_dead_text --test pack_off`.
+
+## F232. The old text of packed spans leaves a quiet store also after a stop, a full disk or a merge at the swap
+
+The repairs after the review of the format step (ANU-157, D-pack-fs-12 to D-pack-fs-15). F231 has the rewrite right after a swap. It was tried once, by the process that made the swap.
+
+| The rewrite missed its moment | Test (`tests/pack_rewrite.rs`) | Before | Now |
+|---|---|---|---|
+| the process stopped between the swap and the rewrite | `after_a_stop_between_the_swap_and_the_rewrite_the_old_text_goes` | 104,506 bytes of old text stay | 0 |
+| no room on the disk at the swap, room later | `a_rewrite_with_no_room_starts_when_there_is_room` | the segment stays 20 of 30 dead | rewritten |
+| a merge of 8 segments ran over the swap | `a_segment_that_a_merge_held_at_the_swap_is_written_again` | 13,455,817 bytes stay | 0 |
+
+**What it costs.** A store with no pack does not look: `merge.rs` differs from `main` only by the calls of the pack jobs (`dead_alone`, `over_the_line`). A store with packs looks once after each open. With no segment over 30% dead it reads the list of segments. With one, it also reads two columns of numbers once, on the writer thread, so the first write after the open can wait for it. Time: not measured.
+
+**`upgrade --check` on a volume with no hard links.** It said "enough room" for a relink, and the upgrade then refused for the room of the copies. Now both ask for the same number of bytes (`check_says_the_room_of_the_copies`).
+
+**Limits.**
+
+- `--check` makes no file, so it knows only FAT and exFAT as volumes with no hard links. On another volume it names the room of the copies when less is free.
+- A trace that got spans after it was packed can have a replaced span in a segment over the line. That segment is written again too.
+- No real volume with no hard links, no real full disk, no power cut. One Linux machine, made-up texts.
+
+**Run it.** `cargo test --release -p magpiedb --test pack_rewrite --test pack_dead_text --test upgrade_relink --test upgrade_relink_life --test pack_anchor_property`.
