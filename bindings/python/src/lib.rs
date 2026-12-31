@@ -80,7 +80,7 @@ fn upgrade_json(op: &str, path: &str, opts: mc::Options, lose_writes: bool) -> R
             serde_json::json!({
                 "from": c.from, "to": c.to, "needed": c.needed, "kind": c.kind, "generation": c.generation, "sourceBytes": c.source_bytes,
                 "tailBytes": c.tail_bytes, "tailRecords": c.tail_records, "deletesByFilter": c.deletes_by_filter, "queriesChange": c.queries_change,
-                "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room, "oldCopyBytes": c.old_copy_bytes,
+                "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room, "needBytesWithCopies": c.need_bytes_with_copies, "oldCopyBytes": c.old_copy_bytes,
                 "oldCopySinceMs": c.old_copy_since_ms, "leftovers": c.leftovers.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
             })
         }

@@ -1371,6 +1371,8 @@ class UpgradeCheck(TypedDict):
     - `needed`: False when the store has the format of this package. `kind`: "rebuild" or "none".
     - `needBytes`, `freeBytes`: what the upgrade needs free on the volume of the store and what is free (None: the
       volume gives no numbers).
+    - `needBytesWithCopies`: what it needs on a volume that makes no hard link, where it copies the files (None: it
+      copies no file).
     - `oldCopyBytes`: the old copy of an earlier upgrade (0: none).
     - `leftovers`: folders of an upgrade that did not finish; the next `upgrade.run`, `finalize`, `undo` or open for
       writing removes them.
@@ -1388,6 +1390,7 @@ class UpgradeCheck(TypedDict):
     needBytes: Optional[int]
     freeBytes: Optional[int]
     enoughRoom: bool
+    needBytesWithCopies: Optional[int]
     oldCopyBytes: int
     oldCopySinceMs: Optional[int]
     leftovers: List[str]

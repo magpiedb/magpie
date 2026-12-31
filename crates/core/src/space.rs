@@ -76,6 +76,31 @@ pub(crate) fn volume(_: &Path) -> std::io::Result<(u64, u64)> {
     Err(std::io::Error::other("the free space of a volume is not read on this system"))
 }
 
+/// Is the volume of `dir` of a kind that makes no hard link: FAT or exFAT? It makes no file to find out. False: it makes
+/// them, or it is a kind that may make none (a network or FUSE volume).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn makes_no_links(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };
+    // SAFETY: `path` is a C string that lives over the call, and `st` is a whole `statfs` that the call fills.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut st) } != 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    return matches!(st.f_type as u64 & 0xFFFF_FFFF, 0x4d44 | 0x2011_BAB0); // MSDOS_SUPER_MAGIC, EXFAT_SUPER_MAGIC
+    #[cfg(target_os = "macos")]
+    return {
+        let name: Vec<u8> = st.f_fstypename.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+        matches!(&name[..], b"msdos" | b"exfat")
+    };
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn makes_no_links(_: &Path) -> bool {
+    false
+}
+
 /// The reserve of one open store, and its readings of the free space.
 pub(crate) struct Space {
     dir: PathBuf,

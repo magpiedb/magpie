@@ -174,7 +174,7 @@ fn check_json(c: &UpgradeCheck) -> Value {
     json!({
         "action": "check", "from": c.from, "to": c.to, "needed": c.needed, "kind": c.kind, "generation": c.generation,
         "sourceBytes": c.source_bytes, "tailBytes": c.tail_bytes, "tailRecords": c.tail_records, "deletesByFilter": c.deletes_by_filter,
-        "queriesChange": c.queries_change, "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room,
+        "queriesChange": c.queries_change, "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room, "needBytesWithCopies": c.need_bytes_with_copies,
         "oldCopyBytes": c.old_copy_bytes, "oldCopySinceMs": c.old_copy_since_ms, "canUndo": c.can_undo, "leftovers": leftovers(c),
     })
 }
@@ -200,7 +200,11 @@ fn cmd(flags: &str, dir: &Path) -> String {
 pub fn check_line(dir: &Path, c: &UpgradeCheck) -> String {
     let mut line = if c.needed {
         let room = match (c.need_bytes, c.free_bytes) {
-            (Some(need), Some(free)) if c.enough_room => format!("It needs {} MB free on the volume of the store, and {} MB are free: enough room.", mb(need), mb(free)),
+            (Some(need), Some(free)) if c.enough_room => {
+                // A relink on a volume that may make no hard link (`UpgradeCheck::need_bytes_with_copies`).
+                let copies = c.need_bytes_with_copies.filter(|n| *n > free).map_or(String::new(), |n| format!(" if the volume makes hard links, as most do. Where it makes none, the upgrade copies the files and needs {} MB", mb(n)));
+                format!("It needs {} MB free on the volume of the store, and {} MB are free: enough room{copies}.", mb(need), mb(free))
+            }
             (Some(need), Some(free)) => format!("NOT ENOUGH ROOM: it needs {} MB free on the volume of the store, and {} MB are free. Free {} MB first.", mb(need), mb(free), mb(need - free)),
             _ => "The volume gives no numbers of free space: the room was not checked.".to_string(),
         };

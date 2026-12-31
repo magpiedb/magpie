@@ -1437,6 +1437,11 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &Up
     Ok(sums)
 }
 
+/// The bytes of the files that the last commit of this index names: what a relink copies on a volume with no hard link.
+fn files_bytes(index: &Index, dir: &Path) -> Result<u64> {
+    live_files(&index.load_metas()?).iter().map(|f| Ok(fs::metadata(dir.join(f))?.len())).sum()
+}
+
 /// State 3 of a RELINK (B6): every file that the two `meta.json` of the source name gets a second name in the new
 /// generation, a hard link (a copy, flushed, where the volume makes none), and each index gets a `meta.json` with
 /// the schema of this build, the number of this build in its payload, and the segments, the opstamp and the settings
@@ -1471,7 +1476,7 @@ fn relink(root: &Path, live: &Path, gen: &Path, source: &Source, tail_bytes: u64
             if no_links || fs::hard_link(&a, &b).is_err() {
                 // Copies need the room of the files: asked once, for this file and all after it of this index.
                 if !std::mem::replace(&mut asked, true) {
-                    let left: u64 = files[i..].iter().filter_map(|n| fs::metadata(from.join(n)).ok()).map(|m| m.len()).sum::<u64>().saturating_add(if sub.is_empty() { tree_bytes(&live.join(TRACES_DIR)) } else { 0 });
+                    let left: u64 = files[i..].iter().filter_map(|n| fs::metadata(from.join(n)).ok()).map(|m| m.len()).sum::<u64>().saturating_add(if sub.is_empty() { files_bytes(&source.tindex, &live.join(TRACES_DIR))? } else { 0 });
                     if let Some((need, free, _)) = room_numbers_of(Kind::Relink, root, 0, tail_bytes, opts.min_free_bytes) {
                         if free < need.saturating_add(left) {
                             let mb = |b: u64| b.div_ceil(1 << 20);
@@ -1781,7 +1786,7 @@ pub struct UpgradeCheck {
     pub to: u32,
     /// false: the store has the format of this build; the numbers of the source below are 0.
     pub needed: bool,
-    /// "rebuild", or "none".
+    /// "relink", "rebuild", or "none".
     pub kind: String,
     /// The live generation of the store (1: its files are in the store folder itself).
     pub generation: u64,
@@ -1798,6 +1803,9 @@ pub struct UpgradeCheck {
     pub need_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
     pub enough_room: bool,
+    /// For a relink: `need_bytes` on a volume that makes no hard link, where the files are copied. It is `need_bytes`
+    /// when the kind of the volume is known to make none (FAT, exFAT). Else a check cannot know it: it makes no file.
+    pub need_bytes_with_copies: Option<u64>,
     /// The old copy that an earlier upgrade kept: its bytes (0: none), and when that upgrade was published (ms).
     pub old_copy_bytes: u64,
     pub old_copy_since_ms: Option<i64>,
@@ -1849,7 +1857,14 @@ pub(crate) fn check(root: &Path, opts: &Options) -> Result<UpgradeCheck> {
     let tail = wal::tail(&live, source.base_seq(), opts.strict_log)?;
     (out.kind, out.queries_change) = (plan.kind.name().into(), plan.queries_change);
     (out.source_bytes, out.tail_bytes, out.tail_records, out.deletes_by_filter) = (source.bytes(&live)?, tail.bytes, tail.records, tail.deletes_by_filter);
-    if let Some((need, free, _)) = room_numbers_of(plan.kind, root, out.source_bytes, out.tail_bytes, opts.min_free_bytes) {
+    if let Some((mut need, free, _)) = room_numbers_of(plan.kind, root, out.source_bytes, out.tail_bytes, opts.min_free_bytes) {
+        if plan.kind == Kind::Relink {
+            let copies = need.saturating_add(files_bytes(&source.index, &live)?).saturating_add(files_bytes(&source.tindex, &live.join(TRACES_DIR))?);
+            out.need_bytes_with_copies = Some(copies);
+            if testing::UPGRADE_NO_LINKS.load(Relaxed) || crate::space::makes_no_links(root) {
+                need = copies;
+            }
+        }
         (out.need_bytes, out.free_bytes, out.enough_room) = (Some(need), Some(free), free >= need);
     }
     Ok(out)

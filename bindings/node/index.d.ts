@@ -1200,6 +1200,8 @@ export interface UpgradeCheck {
   needBytes: number | null
   freeBytes: number | null
   enoughRoom: boolean
+  /** What it needs on a volume that makes no hard link, where it copies the files (null: it copies no file). */
+  needBytesWithCopies: number | null
   /** The old copy of an earlier upgrade (0: none), and when that upgrade was done (ms). */
   oldCopyBytes: number
   oldCopySinceMs: number | null

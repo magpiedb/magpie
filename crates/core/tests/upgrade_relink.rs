@@ -190,6 +190,48 @@ fn a_volume_with_no_hard_links_gets_copies() -> Result<()> {
     Ok(())
 }
 
+/// `check` on a volume that makes no hard link asks for the room of the copies (R2 of the review of the format step), and
+/// the upgrade then asks for the same bytes. On a volume that may make links it says that number too, next to the room of
+/// a relink. It makes no file to find out.
+#[test]
+fn check_says_the_room_of_the_copies() -> Result<()> {
+    let _one = one();
+    for case in ["damaged", "pieces", "tail-filter"] {
+        let dir = copy_of(case, "check-copies");
+        let before = files(&dir);
+        let o = Options { min_free_bytes: Some(12_345), ..opts(case) };
+        let free = |bytes: Option<u64>| testing::FREE_BYTES.set(bytes);
+        let links = magpiedb::upgrade::check(&dir, &o)?;
+        free(Some((1 << 20) + 3 * links.tail_bytes + 12_345)); // the room of a relink, and not a byte more
+        testing::UPGRADE_NO_LINKS.store(true, Relaxed);
+        let copies = magpiedb::upgrade::check(&dir, &o);
+        free(None);
+        testing::UPGRADE_NO_LINKS.store(false, Relaxed);
+        let copies = copies?;
+        if links.need_bytes.is_none() {
+            return Ok(()); // the volume gives no numbers
+        }
+        assert!(!copies.enough_room, "{case}: no hard links and no room for copies, and the check says enough room: {copies:?}");
+        assert_eq!(links.need_bytes, Some((1 << 20) + 3 * links.tail_bytes + 12_345), "{case}");
+        assert_eq!((copies.need_bytes, links.need_bytes_with_copies), (copies.need_bytes_with_copies, copies.need_bytes), "{case}");
+        let need = copies.need_bytes.unwrap();
+        // The upgrade asks for that number: one byte less is refused, and with it the upgrade runs.
+        testing::UPGRADE_NO_LINKS.store(true, Relaxed);
+        free(Some(need - 1));
+        let refused = magpiedb::upgrade::run(&dir, &o);
+        let unchanged = changes(&before, &files(&dir));
+        free(Some(need));
+        let done = magpiedb::upgrade::run(&dir, &o);
+        free(None);
+        testing::UPGRADE_NO_LINKS.store(false, Relaxed);
+        assert!(refused.err().is_some_and(|e| e.to_string().contains("must copy")), "{case}");
+        assert_eq!(unchanged, Vec::<String>::new(), "{case}: a check and a refused upgrade changed the folder");
+        assert_eq!(done?.kind, "relink", "{case}");
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
 /// The check of a relink compares each file of the new generation with its source, and the list of segments of each
 /// index with the list of the source. A copy with one wrong byte, and a list with one segment less (two test
 /// switches), are found before the record moves: the upgrade fails, says what differs, and the folder is the folder
