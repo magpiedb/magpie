@@ -1,8 +1,8 @@
 //! The joint of gate 7 (lists, the work limit, the memory of packs) and gate 8 (packs made again) of the tight pack
 //! (ANU-157; review/pack-int3.md; docs/agent-pack-lists.md, docs/agent-pack-purge.md). Neither gate had the code of
-//! the other. Only in a build with the test format:
+//! the other. Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_lists_again -- --nocapture`
+//! `cargo test --release -p magpiedb --test pack_lists_again -- --nocapture`
 //!
 //! THE RULE, as in `pack_lists.rs`: a control store gets the same writes and never a pack. A pack that is made again
 //! changes no answer, so every page before, during and after is the page of the control.

@@ -2,7 +2,7 @@
 //! purges, rounds of packs made again and opens, against a control with no packs; and made moments that no test of
 //! the gate makes.
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --test pack_purge_schedules -- --nocapture`
+//! `cargo test --release -p magpiedb --test pack_purge_schedules -- --nocapture`
 //! `GATE8_SEEDS=a..b`: the seeds of the random schedules (default 0..40).
 #![allow(dead_code)]
 
@@ -18,29 +18,10 @@ use magpiedb::*;
 
 include!("pack_job_support/common.rs");
 include!("pack_purge_support/scan.rs");
-
-fn plan() -> PackPlan {
-    PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) }
-}
+include!("pack_purge_support/files.rs");
 
 fn plan_of(traces: &[String]) -> PackPlan {
     PackPlan { traces: Some(traces.to_vec()), ..plan() }
-}
-
-fn pack_folder(p: &Pair) -> PathBuf {
-    magpiedb::internals::live_folder(&p.dirs[0]).unwrap().join("packs")
-}
-
-fn pack_files(p: &Pair) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(pack_folder(p)).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
-    names.sort();
-    names
-}
-
-fn only_named_files(when: &str, p: &Pair) {
-    let mut named: Vec<String> = testing::packs(p.packed()).into_iter().map(|n| n.2).collect();
-    named.sort();
-    assert_eq!(pack_files(p), named, "{when}: the files of packs/ and the packs of the commit");
 }
 
 fn seeds() -> std::ops::Range<u64> {

@@ -1,7 +1,7 @@
 //! The tight pack, gate 7: the memory account of the packs under an allocator that counts (ANU-157;
-//! docs/pack-design.md 8.6; docs/agent-pack-lists.md). Only in a build with the test format:
+//! docs/pack-design.md 8.6; docs/agent-pack-lists.md). Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_lists_memory -- --nocapture`
+//! `cargo test --release -p magpiedb --test pack_lists_memory -- --nocapture`
 //!
 //! The recorder (`gate6_support`) gives every block the phase of the thread that made it. The readers of packs and
 //! the searches of packs work in the phase `Packs`. So the test sees the bytes that this code really holds, block

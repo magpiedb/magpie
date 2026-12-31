@@ -1,5 +1,5 @@
 //! The tight pack, gate 5: writes, replaces and deletes that race with the thread of the pack jobs (ANU-157;
-//! docs/pack-design.md 5.2 and 5.4; docs/agent-pack-job.md). Only in a build with the test format.
+//! docs/pack-design.md 5.2 and 5.4; docs/agent-pack-job.md).
 //!
 //! The store with packs has `Options::pack_after`: its own thread starts a job every few milliseconds, with no
 //! quiet time, and closes a pack after a few kilobytes. The test writes, replaces, deletes, drops and purges at the

@@ -1,5 +1,5 @@
 //! The tight pack, gate 5: a stop of the process at each step of a job and of its publish, then an open
-//! (ANU-157; docs/pack-design.md 5.4 and 5.5; docs/agent-pack-job.md). Only in a build with the test format.
+//! (ANU-157; docs/pack-design.md 5.4 and 5.5; docs/agent-pack-job.md).
 //!
 //! A child process makes a store, starts one pack job, and ends itself (`abort`) when the job or the writer comes
 //! to a step (`testing::PACK_STEPS`, `testing::PACK_ABORT_AT`). The parent opens the folder that it left. THE RULE:

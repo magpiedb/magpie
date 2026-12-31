@@ -1,7 +1,7 @@
 //! Rule I4 of the tight pack (ANU-157; docs/pack-design.md 6.2; docs/agent-pack-docs.md): the check of a store with
 //! packs must SEE a document that breaks the rule, and a reader must refuse it where it can.
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_rule`
+//! `cargo test --release -p magpiedb --test pack_rule`
 //!
 //! The test publish writes wrong documents on purpose (`testing::publish_wrong`). That switch is for the whole process:
 //! this file has ONE test, and no other file sets the switch.

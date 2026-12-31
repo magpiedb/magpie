@@ -1,6 +1,6 @@
-//! The review of gate 7 of the tight pack (ANU-157; review/pack-gate7.md). Only in a build with the test format:
+//! The review of gate 7 of the tight pack (ANU-157; review/pack-gate7.md). Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --test pack_lists_walks -- --nocapture`
+//! `cargo test --release -p magpiedb --test pack_lists_walks -- --nocapture`
 //!
 //! `walks_*` is the attack on the pages: random stores and random questions, every page against a control. The tests
 //! named `finding_*` show one finding each: they say what must hold, and FAIL on the code that was reviewed.

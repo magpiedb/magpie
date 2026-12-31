@@ -1,6 +1,5 @@
 //! Packs made again, packs that leave, and the purge of packs (ANU-157; docs/pack-design.md 3.12, 3.14 and section
-//! 9, gate 8 of section 13; docs/agent-pack-purge.md). Only a build with the test feature `test-next-format` has
-//! this file.
+//! 9, gate 8 of section 13; docs/agent-pack-purge.md).
 //!
 //! A row of a pack is DEAD when no live document names it. Nobody writes that down: it follows from the documents.
 //!

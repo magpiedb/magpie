@@ -1,8 +1,8 @@
 //! The repairs of the reviews of gates 7 and 8 of the tight pack (ANU-157; review/pack-fixes-78.md). The reviewers'
 //! own tests are `pack_lists_walks.rs` and `pack_purge_schedules.rs`. Here: what the repairs add to them, and the
-//! tests for the planted bugs that no test caught. Only in a build with the test format:
+//! tests for the planted bugs that no test caught. Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --test pack_lists_purge_edges -- --nocapture`
+//! `cargo test --release -p magpiedb --test pack_lists_purge_edges -- --nocapture`
 //!
 //! Made-up text only. Counts, no times.
 #![allow(dead_code)]

@@ -1,7 +1,6 @@
-//! The tight pack, gate 4: pages (ANU-157; docs/pack-design.md sections 7 and 13; docs/agent-pack-pages.md). Only in a
-//! build with the test format:
+//! The tight pack, gate 4: pages (ANU-157; docs/pack-design.md sections 7 and 13; docs/agent-pack-pages.md). Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_pages -- --test-threads=4 --nocapture`
+//! `cargo test --release -p magpiedb --test pack_pages -- --test-threads=4 --nocapture`
 //!
 //! Two things are held here. The WORK: a trace opens each of its frames once, a page opens at most one frame for each
 //! row and none twice, and the frames that a reader keeps have a limit in bytes. The ANSWERS: pages with cursors over

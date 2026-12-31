@@ -1,8 +1,7 @@
 //! The tight pack, gate 8: packs made again, the purge, the drop of whole packs, a pack of an older tokenizer
-//! (ANU-157; docs/pack-design.md 3.12, 3.14, sections 9 and 13; docs/agent-pack-purge.md). Only in a build with
-//! the test format:
+//! (ANU-157; docs/pack-design.md 3.12, 3.14, sections 9 and 13; docs/agent-pack-purge.md). Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_purge`
+//! `cargo test --release -p magpiedb --test pack_purge`
 //!
 //! THE STOP RULE OF THE GATE: the planted text in any file. A made-up text is planted, its trace is deleted (or
 //! its span replaced, or dropped by time), the store is purged, and then every part of every file of the store
@@ -23,10 +22,7 @@ use magpiedb::*;
 
 include!("pack_job_support/common.rs");
 include!("pack_purge_support/scan.rs");
-
-fn plan() -> PackPlan {
-    PackPlan { quiet: Duration::ZERO, min_new: 0, shape: small_shape(), ..PackPlan::before(i64::MAX) }
-}
+include!("pack_purge_support/files.rs");
 
 fn plan_of(traces: &[&str]) -> PackPlan {
     PackPlan { traces: Some(traces.iter().map(|t| t.to_string()).collect()), ..plan() }
@@ -38,24 +34,6 @@ fn pack(p: &Pair, plan: &PackPlan) -> testing::Published {
         PackOutcome::Done(done) => done,
         other => panic!("the job did not publish: {other:?}"),
     }
-}
-
-fn pack_folder(p: &Pair) -> PathBuf {
-    magpiedb::internals::live_folder(&p.dirs[0]).unwrap().join("packs")
-}
-
-/// The names in `packs/`, sorted: files and folders.
-fn pack_files(p: &Pair) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(pack_folder(p)).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
-    names.sort();
-    names
-}
-
-/// `packs/` has the files that the commit names, and no other.
-fn only_named_files(when: &str, p: &Pair) {
-    let mut named: Vec<String> = testing::packs(p.packed()).into_iter().map(|n| n.2).collect();
-    named.sort();
-    assert_eq!(pack_files(p), named, "{when}: the files of packs/ and the packs of the commit");
 }
 
 /// The small frames of the tests, for the packs that a purge makes again. And one test of this file at a time: a

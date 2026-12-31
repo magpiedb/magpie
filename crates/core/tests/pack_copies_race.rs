@@ -1,5 +1,5 @@
 //! The tight pack, gate 9a: backups of a store WHILE publishes of packs, rounds of packs made again and purges run
-//! (ANU-157; docs/pack-design.md section 10; docs/agent-pack-copies.md). Only in a build with the test format.
+//! (ANU-157; docs/pack-design.md section 10; docs/agent-pack-copies.md).
 //!
 //! One thread works on the store: it writes runs, publishes packs of them, deletes traces, makes packs again and
 //! purges, one step after the other. The test thread makes backups all the while, by the call of the store and by

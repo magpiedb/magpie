@@ -1,5 +1,5 @@
 //! The tight pack, gate 9a: the copies of a store with packs that live in `crates/core` (ANU-157;
-//! docs/pack-design.md section 10; docs/agent-pack-copies.md). Only in a build with the test format.
+//! docs/pack-design.md section 10; docs/agent-pack-copies.md).
 //!
 //! One test for each row of section 10, each against THE CONTROL: the same writes into a store with no packs.
 //! THE STOP RULE of the gate: a copy that does not open, or has another text.

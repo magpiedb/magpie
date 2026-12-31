@@ -1,7 +1,7 @@
 //! The fourth integration of the packs (review/pack-int4.md; ANU-157): the joints of the purge of main (D763), the
-//! packs (gates 3 to 8), the copies of a store (gate 9a) and the lists (gate 7). Only in a build with the test format:
+//! packs (gates 3 to 8), the copies of a store (gate 9a) and the lists (gate 7). Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_purge_copies_lists`
+//! `cargo test --release -p magpiedb --test pack_purge_copies_lists`
 #![allow(dead_code)] // the helpers of `pack_job_support/common.rs`: each file uses some
 
 use std::collections::{BTreeMap, BTreeSet};

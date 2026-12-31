@@ -1,6 +1,6 @@
 //! The tight pack, gate 8: purges, deletes and drops by time race with the thread of the jobs, which also makes
-//! packs again (ANU-157; docs/pack-design.md section 9; docs/agent-pack-purge.md). Only in a build with the test
-//! format. The switches of the thread are for the whole process: this test has a file of its own.
+//! packs again (ANU-157; docs/pack-design.md section 9; docs/agent-pack-purge.md).
+//! The switches of the thread are for the whole process: this test has a file of its own.
 //!
 //! The thread starts a job every 2 ms, and after each job it makes again the packs with more than a third of
 //! their rows dead. Next to it: runs with planted words, replaced spans, deleted traces, `drop_before` with a

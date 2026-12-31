@@ -8,7 +8,7 @@
 //! What is kept of a segment is the FIRST and the LAST live document of each pack (`ask::SegPack`), so the two deleted
 //! traces are the first and the last of the pack: a table of the other state then leaves live documents out.
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --test pack_switch`
+//! `cargo test --release -p magpiedb --test pack_switch`
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

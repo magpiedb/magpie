@@ -1,5 +1,5 @@
 //! The tests of the repairs after the review of gate 9a of the tight pack (review/pack-fixes-9a.md): the copies of
-//! a store with packs in `crates/core`. Only in a build with the test format.
+//! a store with packs in `crates/core`.
 //!
 //! The tests of the gate itself: `tests/pack_copies.rs`, `tests/pack_copies_stops.rs`, `tests/pack_copies_race.rs`.
 #![allow(dead_code)] // the helpers of the support files: each test file uses some

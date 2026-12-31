@@ -1,7 +1,7 @@
 //! The tight pack, gate 5: the job and the publish (ANU-157; docs/pack-design.md sections 5, 6, 9, 11 and 13;
-//! docs/agent-pack-job.md). Only in a build with the test format:
+//! docs/agent-pack-job.md). Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_job`
+//! `cargo test --release -p magpiedb --test pack_job`
 //!
 //! THE RULE OF THESE TESTS: a control store gets the same writes and never a pack. After a pack JOB
 //! (`testing::pack_now`: candidates, the watch of the writer, the file, the ready segment, the check, the swap) every

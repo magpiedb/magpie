@@ -1,6 +1,6 @@
 //! The tight pack, gate 8: a stop of the process between every two steps of a pack that is made again, of a purge
 //! and of a drop that lets a pack go; then an open (ANU-157; docs/pack-design.md section 9;
-//! docs/agent-pack-purge.md). Only in a build with the test format.
+//! docs/agent-pack-purge.md).
 //!
 //! A child process makes a store with two packs, deletes a planted trace and two more, leaves a write that waits
 //! for a commit, starts the work and ends itself (`abort`) at a step (`testing::PACK_AGAIN_STEPS`,

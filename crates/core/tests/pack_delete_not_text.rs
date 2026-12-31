@@ -3,7 +3,7 @@
 //! (`review/tests/review_pack_limits.rs`, `a_delete_with_not_around_a_text`), with the same stores and the same two
 //! filters. The reviewer's test printed both answers; this one compares them.
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_delete_not_text`
+//! `cargo test --release -p magpiedb --test pack_delete_not_text`
 //!
 //! It FAILED on the code before gate 6b (docs/agent-pack-store-search.md, "The test of L1 was seen to fail").
 use magpiedb::*;

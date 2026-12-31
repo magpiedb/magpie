@@ -1,7 +1,7 @@
 //! The tight pack, gate 5: the repairs after its review (ANU-157; docs/agent-pack-job.md, "After the review";
-//! review/pack-fixes-45.md). Only in a build with the test format:
+//! review/pack-fixes-45.md). Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_job_edges`
+//! `cargo test --release -p magpiedb --test pack_job_edges`
 //!
 //! First the findings F1 to F5 and F7 of `review/pack-gate5.md` (each `review_` test is a probe of that review), then
 //! a test for each planted bug that no test caught (B1, B4, B5, B6, B7, B8, B10). The memory of the list of

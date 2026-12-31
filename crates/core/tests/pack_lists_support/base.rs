@@ -1,6 +1,6 @@
-// The helpers of `tests/pack_store_search.rs` (gate 6b), lines 13 to 375, copied for the tests of gate 7
-// (`tests/pack_lists.rs`, `tests/pack_lists_memory.rs`): the made-up runs, the pair of a store with packs and its
-// control, the random filters. A test file takes them in with `include!`. Change both copies together.
+// The made-up runs, the pair of a store with packs and its control, and the random filters of the tests of the search in a
+// store with packs (`pack_store_search.rs`, gate 6b) and of its lists (`pack_lists*.rs`, gate 7). A test file takes them
+// in with `include!`. This is the one copy.
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};

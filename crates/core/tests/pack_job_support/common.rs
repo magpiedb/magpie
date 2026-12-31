@@ -1,6 +1,6 @@
-// The helpers of the tests of the pack job (gate 5): a store with packs and its control, the reads of every text,
-// made-up runs. They are the helpers of `tests/pack_docs.rs` (gate 3), copied: a test file includes this file.
-// One change: the store with packs can have options of its own (`Pair::with`).
+// The helpers of the tests of the documents of packs (`pack_docs.rs`, gate 3) and of the pack job (gate 5): a store with
+// packs and its control, the reads of every text, made-up runs. A test file takes them in with `include!`. This is the one
+// copy. The store with packs can have options of its own (`Pair::with`).
 
 const HOUR: i64 = 3_600_000;
 

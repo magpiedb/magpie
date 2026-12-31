@@ -1,7 +1,7 @@
 //! The tight pack, gate 7: lists, the work limit and the memory of packs (ANU-157; docs/pack-design.md sections 8.3
-//! to 8.7 and 13; docs/agent-pack-lists.md). Only in a build with the test format:
+//! to 8.7 and 13; docs/agent-pack-lists.md). Run it:
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test pack_lists -- --nocapture`
+//! `cargo test --release -p magpiedb --test pack_lists -- --nocapture`
 //!
 //! THE RULE OF THESE TESTS: a control store gets the same writes and never a pack. Every list of the store with
 //! packs is the list of the control: every page, in both orders, with every size of a page. The stop rule of the

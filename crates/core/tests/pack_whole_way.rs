@@ -1,7 +1,7 @@
 //! One store goes the whole way of a user (write, pack, search, replace, delete, purge, backup, open the copy, close
 //! and open, drop), next to a control with no pack. From the review of the whole pack branch, question 3.
 //!
-//! `cargo test --release -p magpiedb --features test-next-format --test pack_whole_way`
+//! `cargo test --release -p magpiedb --test pack_whole_way`
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};

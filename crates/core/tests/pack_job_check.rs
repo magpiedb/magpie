@@ -1,5 +1,4 @@
 //! The tight pack, gate 5: the check before a publish (ANU-157; docs/pack-design.md 5.3; docs/agent-pack-job.md).
-//! Only in a build with the test format.
 //!
 //! A job that makes a wrong pack file, or wrong documents, publishes nothing: no commit, no file left, the traces
 //! stay live with every text, and the status shows the error. Step 6 of the check (the documents of the new segment)

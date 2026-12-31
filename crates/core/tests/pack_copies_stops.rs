@@ -1,6 +1,5 @@
 //! The tight pack, gate 9a: an upgrade in place of a store with packs that is STOPPED at each of its steps, and the
-//! same for its undo and its finalize (ANU-157; docs/pack-design.md section 10; docs/agent-pack-copies.md). Only in
-//! a build with the test format.
+//! same for its undo and its finalize (ANU-157; docs/pack-design.md section 10; docs/agent-pack-copies.md).
 //!
 //! A child process ends itself (`abort`, no clean-up) right after a step (`testing::UPGRADE_ABORT_AT`). The store
 //! that it works on has two packs (one of generation 1 with emptied rows, one with a dead row), a replaced packed

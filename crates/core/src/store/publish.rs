@@ -1,5 +1,5 @@
 //! The publish of a pack, on the writer thread (ANU-157; docs/pack-design.md 5.2 to 5.5, gate 5 of section 13;
-//! docs/agent-pack-job.md). Only a build with the test feature `test-next-format` has this file.
+//! docs/agent-pack-job.md).
 //!
 //! The JOB (store/pack_job.rs) runs on a thread of its own and never holds the writer. The writer thread does three
 //! small things for it, and all of them are here:
