@@ -1216,6 +1216,12 @@ fn the_files_of_an_upgrade_belong_to_the_owner_of_the_store() {
         let (status, body) = req(server.http, &[], "POST", "/v1/traces", "{\"resourceSpans\":[{\"scopeSpans\":[{\"spans\":[{\"traceId\":\"0af7651916cd43dd8448eb211c80319c\",\"spanId\":\"b7ad6b7169203331\",\"name\":\"n\",\"startTimeUnixNano\":\"1765432100000000000\",\"endTimeUnixNano\":\"1765432101000000000\"}]}]}]}");
         assert_eq!(status, 200, "{when}: {body}");
         server.stop();
+        if !root {
+            // On Linux a new file has the first group of its process, not the group of its folder (macOS). With no
+            // root the server cannot run in the other group, so its own new files are given to it here: the checks
+            // below are about the files of the upgrade.
+            give(&dir);
+        }
         n
     };
     let right = |when: &str| {
