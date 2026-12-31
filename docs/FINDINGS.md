@@ -13671,7 +13671,7 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 
 ## F231. The tight pack is in the format: a store of 0.4.0 upgrades with no span copied, and the old text of packed spans leaves a quiet store
 
-**Status: BUILT, counts only (no times, no sizes).** Date: 2026-12-29. Branch `claude/pack-format-step`. One Linux machine with 4 cores, made-up text, the fixtures of the repo. The sizes and times of the feature are for the main session: NUMBER FROM THE MAIN SESSION.
+**Status: BUILT, counts only (no times, no sizes).** Date: 2026-12-29. Branch `claude/pack-format-step`. One Linux machine with 4 cores, made-up text, the fixtures of the repo. The sizes and times of the feature: F233.
 
 **What changed.** The normal build is format 15 (D-pack-fs-1). A store of format 14 (releases 0.1.0 to 0.4.0) needs the upgrade in place, and that upgrade is a relink: every file of the store gets a second name in the new generation, and two new `meta.json` are written.
 
@@ -13737,3 +13737,41 @@ The repairs after the review of the format step (ANU-157, D-pack-fs-12 to D-pack
 - No real volume with no hard links, no real full disk, no power cut. One Linux machine, made-up texts.
 
 **Run it.** `cargo test --release -p magpiedb --test pack_rewrite --test pack_dead_text --test upgrade_relink --test upgrade_relink_life --test pack_anchor_property`.
+
+## F233. The tight pack on two sets of real agent runs: 78x to 110x of the raw text, no wrong answer, no slow family (ANU-157)
+
+**Status: MEASURED, one laptop.** Date: 2026-12-31. Raw files: `results/pack-gate10/`. Sets: `real-lmcache` (2,525,562,750 bytes raw, 48,034 spans, 767 traces) and `real-swe-smith` (12,645,921,903 bytes, 341,370 spans, 6,026 traces). Each also as `-up`: a part of the spans written again after the packs.
+
+**Sizes** (`sizes-<set>.json`). Control: the same spans in a store with no pack. Packed: every old run in packs, after `purge_deleted()`.
+
+| Set | Control | Packed | Raw / packed | Control / packed |
+|---|---|---|---|---|
+| lmcache | 84,753,879 (29.80x) | 22,980,882 | 109.90x | 3.69 |
+| lmcache-up | 104,304,281 (24.21x) | 27,913,872 | 90.48x | 3.74 |
+| swe | 497,090,033 (25.44x) | 139,248,399 | 90.82x | 3.57 |
+| swe-up | 596,449,242 (21.20x) | 161,322,024 | 78.39x | 3.70 |
+
+**Answers.** 936 questions for each set, 68 families, to the packed store and to the control. Wrong answers: 0 in all four sets, before and after the purge.
+
+**Times** (`verdict.txt`). The acceptance line: a family fails when its median is 100 ms or more AND more than 1.20 times the control. 5 repeats, each question to both stores in turns.
+
+| | Before the four search changes (`verdict-before.txt`) | With them (`verdict.txt`) |
+|---|---|---|
+| cells over the acceptance line | 6 of 816 | 0 of 816 |
+| highest median, swe | 122.4 ms (control 155.7) | 83.8 ms (control 164.6) |
+| highest median, swe-up | 128.5 ms (control 162.5) | 54.6 ms (control 161.8) |
+| highest median, lmcache | 22.8 ms (control 42.1) | 17.9 ms (control 42.2) |
+| worst single call, swe | 1,119 ms | 353 ms |
+
+The four changes are commit cf857b68: the byte search for a word part (D-pack-6-8), the place of the start texts in the memory account, the live rows kept with the segment, and a thread with no pack left helps another pack.
+
+**The stricter line of the design** (section 13 of `pack-design.md`: a median over 50 ms) still has 5 of 816 cells: `contains` with 2 to 5 letters on swe, 51 to 84 ms. The control needs 59 to 165 ms for the same questions.
+
+**The pack job** (`sizes-<set>.json`, `job`). swe: 17 packs in 345.9 s, peak memory 476,824,752 bytes. lmcache: 3 packs in 107.9 s, peak 671 MB.
+
+**Limits.**
+
+- One laptop (Apple M5, 10 cores), on battery. A job of another program ran during a part of the swe set. The before-run is of 2026-12-29; its machine file was not kept.
+- The measured engine is f0359c07 with the four changes, not the tip of the branch. The measuring program is not in the repo, and the data sets are private: a reader cannot run it again.
+- The sizes are after a purge. The size of a quiet store with no purge, after the rewrite of F231 and F232, is not measured on these sets.
+- Small questions are slower by ratio: 110 to 140 of 204 cells are over 1.20 times the control, all under 100 ms (for example 13.0 ms against 0.9 ms).

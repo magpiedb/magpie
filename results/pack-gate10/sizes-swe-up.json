@@ -1,0 +1,149 @@
+{
+  "engine": "f0359c07",
+  "raw": 12645921903,
+  "seconds_of_the_purge": 327.537530791,
+  "set": "swe-up",
+  "source_rows": 341370,
+  "spans_written_again_after_the_packs": 1681,
+  "stores": {
+    "control": {
+      "bytes_of_their_stored_texts": 1459086802,
+      "bytes_of_their_texts": 42462368,
+      "dead_documents_not_merged_away": 15000,
+      "kinds": {
+        "del": 43574,
+        "fast": 21789000,
+        "fieldnorm": 784,
+        "idx": 137263714,
+        "pos": 288671289,
+        "store": 118196548,
+        "term": 28643988,
+        "traces del": 1233,
+        "traces fast": 671382,
+        "traces fieldnorm": 196,
+        "traces idx": 58321,
+        "traces pos": 494,
+        "traces store": 547928,
+        "traces term": 560791
+      },
+      "packs": 0,
+      "parts_of_the_packs": {},
+      "ratio": 21.202008507205043,
+      "rows": {
+        "dead": 0,
+        "live": 0,
+        "packs": 0,
+        "rows": 0
+      },
+      "span_index": 594608897,
+      "spans_live": 341370,
+      "spans_packed": 0,
+      "total": 596449242,
+      "traces": 6026,
+      "traces_index": 1840345
+    },
+    "packed": {
+      "bytes_of_their_stored_texts": 53036963,
+      "bytes_of_their_texts": 0,
+      "dead_documents_not_merged_away": 1487,
+      "kinds": {
+        "del": 38442,
+        "fast": 9886469,
+        "fieldnorm": 686,
+        "idx": 2610213,
+        "pack": 110756383,
+        "pos": 9428395,
+        "store": 17784093,
+        "term": 7758216,
+        "traces del": 1233,
+        "traces fast": 671258,
+        "traces fieldnorm": 196,
+        "traces idx": 58258,
+        "traces pos": 494,
+        "traces store": 547760,
+        "traces term": 560817
+      },
+      "packs": 110756383,
+      "parts_of_the_packs": {
+        "directories": 100267,
+        "frames": 55736842,
+        "key names": 5145418,
+        "key pages": 84200,
+        "key rows": 19286310,
+        "popular blocks": 44696,
+        "start texts": 10223752,
+        "word names": 2801875,
+        "word pages": 43146,
+        "word rows": 17283417
+      },
+      "ratio": 78.98620747144058,
+      "rows": {
+        "dead": 1681,
+        "live": 339689,
+        "packs": 17,
+        "rows": 341370
+      },
+      "span_index": 47506514,
+      "spans_live": 1681,
+      "spans_packed": 339689,
+      "total": 160102913,
+      "traces": 6026,
+      "traces_index": 1840016
+    },
+    "purged": {
+      "bytes_of_their_stored_texts": 53036963,
+      "bytes_of_their_texts": 0,
+      "dead_documents_not_merged_away": 0,
+      "kinds": {
+        "fast": 9898868,
+        "fieldnorm": 686,
+        "idx": 2604487,
+        "pack": 112426702,
+        "pos": 9428324,
+        "store": 17743489,
+        "term": 7728522,
+        "traces fast": 563290,
+        "traces fieldnorm": 294,
+        "traces idx": 45163,
+        "traces pos": 749,
+        "traces store": 420077,
+        "traces term": 461373
+      },
+      "packs": 112426702,
+      "parts_of_the_packs": {
+        "directories": 100247,
+        "frames": 55732439,
+        "key names": 5149094,
+        "key pages": 84174,
+        "key rows": 19288878,
+        "popular blocks": 56847,
+        "start texts": 10235806,
+        "word names": 2808869,
+        "word pages": 45188,
+        "word rows": 18918700
+      },
+      "ratio": 78.38930847408659,
+      "rows": {
+        "dead": 1681,
+        "live": 339689,
+        "packs": 17,
+        "rows": 341370
+      },
+      "span_index": 47404376,
+      "spans_live": 1681,
+      "spans_packed": 339689,
+      "total": 161322024,
+      "traces": 6026,
+      "traces_index": 1490946
+    }
+  },
+  "trial_c": {
+    "live_store_ratio": 13.848657368702163,
+    "live_store_total": 913151475,
+    "packs": 110756381,
+    "ratio": 79.25286450017227,
+    "span_index_and_columns": 46857995,
+    "total": 159564225,
+    "traces_index": 1949849
+  }
+}

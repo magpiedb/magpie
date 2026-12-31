@@ -1,0 +1,199 @@
+
+============================== the store `packed` against `control` ==============================
+
+set          questions  wrong  raw / stored  families  FAIL: stop rule of the design, cells | families     FAIL: rule of the owner, cells | families
+lmcache            936      0       70.45x*        68                            1 of 204 | 1 of 68                            0 of 204 | 0 of 68
+lmcache-up         936      0       62.40x         68                            1 of 204 | 1 of 68                            0 of 204 | 0 of 68
+swe                936      0       70.36x*        68                          32 of 204 | 24 of 68                            3 of 204 | 2 of 68
+swe-up             936      0       78.99x         68                          32 of 204 | 24 of 68                            3 of 204 | 2 of 68
+(* all old: the line is 88x. The other sets have live text and no line.)
+over all sets, stop rule of the design: 66 of 816 cells fail; 24 of 68 families fail in one cell or more
+over all sets, rule of the owner: 6 of 816 cells fail; 2 of 68 families fail in one cell or more
+
+TABLE 1. The stop rule of the design: a median over 50 ms; a worst call over 250 ms (newest 50) or 500 ms (count, trace list);
+over the old median limit (10 ms newest 50, 20 ms the others) and slower than the control by more than 10 ms
+  set        kind        family                                      packs: median / worst call             control   why
+  lmcache    newest 50   contains 2-5                                            9.4 /   267.6       16.9 /    57.0   worst over 250
+  lmcache-up newest 50   contains 2-5                                           10.0 /   270.1       19.7 /    76.7   worst over 250
+  swe        count       phrase 9-19                                            14.9 /   578.4       15.8 /    43.5   worst over 500
+  swe        count       prefix 2-5                                             26.4 /   963.7        6.4 /   212.5   worst over 500; over 20 and slower by over 10
+  swe        count       contains 1 short                                       52.8 /    89.5      155.7 /   358.6   median over 50
+  swe        count       contains 2-5                                          127.3 /   936.2       92.4 /   465.3   median over 50; worst over 500; over 20 and slower by over 10
+  swe        count       typed contains                                         35.5 /   565.8       89.5 /   340.5   worst over 500
+  swe        count       common phrase | nearly all rows                        20.7 /    55.0        4.9 /    83.7   over 20 and slower by over 10
+  swe        count       contains 2-5 | time of whole packs                     30.5 /   731.6       88.7 /   550.5   worst over 500
+  swe        count       contains 2-5 | nearly all rows                        125.1 /  1126.4      134.5 /   599.3   median over 50; worst over 500
+  swe        newest 50   word absent                                            10.6 /    10.9        0.0 /     0.1   over 10 and slower by over 10
+  swe        newest 50   common and absent                                      11.1 /    11.6        0.0 /     0.1   over 10 and slower by over 10
+  swe        newest 50   phrase 6-8                                             13.7 /    30.5        0.8 /    11.2   over 10 and slower by over 10
+  swe        newest 50   phrase in a wrong order                                12.7 /    43.0        0.8 /     6.7   over 10 and slower by over 10
+  swe        newest 50   phrase of two ends                                     14.2 /   172.1        0.4 /    10.5   over 10 and slower by over 10
+  swe        newest 50   phrase not ascii                                       10.4 /    22.9        0.2 /     0.7   over 10 and slower by over 10
+  swe        newest 50   2 words | one trace                                    10.6 /    10.9        0.1 /     0.3   over 10 and slower by over 10
+  swe        newest 50   common phrase | one trace                              11.1 /    11.7        0.4 /     0.5   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | time that cuts                           12.5 /    13.9        1.0 /    16.2   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | time of whole packs                      12.5 /    21.9        0.8 /    10.6   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | nearly all rows                          15.3 /    20.0        1.4 /    12.0   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | 1 row in 100                             12.0 /    15.7        0.2 /    17.7   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | one user                                 11.9 /    12.8        0.7 /     2.4   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | one trace                                11.8 /    16.0        0.4 /     0.6   over 10 and slower by over 10
+  swe        newest 50   contains 2-5 | nearly all rows                         24.5 /   283.4       87.5 /   469.1   worst over 250
+  swe        newest 50   viewer | one trace                                     10.9 /    11.3        0.6 /     1.4   over 10 and slower by over 10
+  swe        newest 50   word and phrase | no condition                         13.1 /    25.8        0.8 /    26.2   over 10 and slower by over 10
+  swe        trace list  phrase 9-19                                            15.0 /   574.5        8.2 /    14.0   worst over 500
+  swe        trace list  prefix 2-5                                             25.6 /   951.7        3.7 /   118.3   worst over 500; over 20 and slower by over 10
+  swe        trace list  contains 2-5                                          118.1 /   924.9       56.1 /   328.2   median over 50; worst over 500; over 20 and slower by over 10
+  swe        trace list  typed contains                                         27.7 /   560.4       56.2 /   208.3   worst over 500
+  swe        trace list  common phrase | nearly all rows                        20.6 /    56.2        2.4 /    49.3   over 20 and slower by over 10
+  swe        trace list  contains 2-5 | time of whole packs                     45.3 /   890.9       53.2 /   362.4   worst over 500
+  swe        trace list  contains 2-5 | nearly all rows                        113.0 /  1133.7       86.3 /   465.9   median over 50; worst over 500; over 20 and slower by over 10
+  swe-up     count       phrase 9-19                                            15.1 /   639.5       20.3 /    51.0   worst over 500
+  swe-up     count       prefix 2-5                                             26.5 /   947.0        8.6 /   239.1   worst over 500; over 20 and slower by over 10
+  swe-up     count       contains 1 short                                       51.5 /    57.2      162.5 /   256.0   median over 50
+  swe-up     count       contains 2-5                                          127.0 /   932.6      105.5 /   533.6   median over 50; worst over 500; over 20 and slower by over 10
+  swe-up     count       typed contains                                         33.4 /   625.4      105.0 /   406.0   worst over 500
+  swe-up     count       common phrase | nearly all rows                        23.0 /    62.2        8.1 /    90.5   over 20 and slower by over 10
+  swe-up     count       contains 2-5 | time of whole packs                     29.7 /   803.6      101.1 /   660.7   worst over 500
+  swe-up     count       contains 2-5 | nearly all rows                        121.3 /  1224.1      157.7 /   675.9   median over 50; worst over 500
+  swe-up     newest 50   word absent                                            10.5 /    11.2        0.0 /     0.2   over 10 and slower by over 10
+  swe-up     newest 50   common and absent                                      11.1 /    11.7        0.0 /     0.1   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-8                                             14.7 /    31.0        2.2 /    11.6   over 10 and slower by over 10
+  swe-up     newest 50   phrase in a wrong order                                12.7 /    42.1        0.8 /    11.2   over 10 and slower by over 10
+  swe-up     newest 50   phrase of two ends                                     14.2 /   167.2        0.5 /    10.2   over 10 and slower by over 10
+  swe-up     newest 50   phrase not ascii                                       11.3 /    25.0        0.3 /     0.8   over 10 and slower by over 10
+  swe-up     newest 50   2 words | one trace                                    11.7 /    12.3        0.2 /     0.3   over 10 and slower by over 10
+  swe-up     newest 50   common phrase | one trace                              12.1 /    12.8        0.4 /     0.5   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | time that cuts                           13.4 /    15.3        3.1 /    21.9   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | time of whole packs                      13.0 /    23.7        1.0 /    13.4   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | nearly all rows                          16.6 /    21.4        1.8 /    14.9   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | 1 row in 100                             13.3 /    16.8        0.4 /    21.0   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | one user                                 13.1 /    14.1        0.8 /     2.7   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | one trace                                12.8 /    17.1        0.4 /     0.7   over 10 and slower by over 10
+  swe-up     newest 50   contains 2-5 | nearly all rows                         23.7 /   303.2       95.1 /   481.0   worst over 250
+  swe-up     newest 50   viewer | one trace                                     11.4 /    11.8        0.7 /     1.4   over 10 and slower by over 10
+  swe-up     newest 50   word and phrase | no condition                         13.6 /    27.4        1.0 /    27.4   over 10 and slower by over 10
+  swe-up     trace list  phrase 9-19                                            16.3 /   631.8        9.1 /    17.1   worst over 500
+  swe-up     trace list  prefix 2-5                                             25.7 /   946.4        5.4 /   123.5   worst over 500; over 20 and slower by over 10
+  swe-up     trace list  contains 2-5                                          121.8 /   932.8       59.2 /   349.4   median over 50; worst over 500; over 20 and slower by over 10
+  swe-up     trace list  typed contains                                         27.7 /   625.7       61.8 /   232.9   worst over 500
+  swe-up     trace list  common phrase | nearly all rows                        23.2 /    63.3        3.4 /    58.6   over 20 and slower by over 10
+  swe-up     trace list  contains 2-5 | time of whole packs                     48.2 /   981.2       56.7 /   391.5   worst over 500
+  swe-up     trace list  contains 2-5 | nearly all rows                        121.9 /  1212.4       96.2 /   500.6   median over 50; worst over 500; over 20 and slower by over 10
+
+TABLE 2. The rule of the owner: a median of 100 ms or more, and more than 1.20 times the control
+  set        kind        family                                      packs: median / worst call             control   why
+  swe        count       contains 2-5                                          127.3 /   936.2       92.4 /   465.3   1.38 times
+  swe        trace list  contains 2-5                                          118.1 /   924.9       56.1 /   328.2   2.11 times
+  swe        trace list  contains 2-5 | nearly all rows                        113.0 /  1133.7       86.3 /   465.9   1.31 times
+  swe-up     count       contains 2-5                                          127.0 /   932.6      105.5 /   533.6   1.20 times
+  swe-up     trace list  contains 2-5                                          121.8 /   932.8       59.2 /   349.4   2.06 times
+  swe-up     trace list  contains 2-5 | nearly all rows                        121.9 /  1212.4       96.2 /   500.6   1.27 times
+
+For the reader, no rule:
+  lmcache     highest median 23.0 ms (control 42.1); worst call 268 ms (control 105); cells where the packed median is over 1.20 times the control, also under 100 ms: 141; single questions that break the rule of the owner: 19 of 2808
+  lmcache-up  highest median 26.6 ms (control 51.5); worst call 271 ms (control 149); cells where the packed median is over 1.20 times the control, also under 100 ms: 140; single questions that break the rule of the owner: 19 of 2808
+  swe         highest median 127.3 ms (control 155.7); worst call 1134 ms (control 6083); cells where the packed median is over 1.20 times the control, also under 100 ms: 150; single questions that break the rule of the owner: 77 of 2808
+  swe-up      highest median 127.0 ms (control 162.5); worst call 1224 ms (control 16547); cells where the packed median is over 1.20 times the control, also under 100 ms: 142; single questions that break the rule of the owner: 75 of 2808
+
+wrong answers: 0   size: FAIL lmcache, swe
+VERDICT, stop rule of the design (0 wrong, size, times): FAIL
+VERDICT, rule of the owner (0 wrong, times): FAIL
+
+============================== the store `purged` against `control` ==============================
+
+set          questions  wrong  raw / stored  families  FAIL: stop rule of the design, cells | families     FAIL: rule of the owner, cells | families
+lmcache            936      0      109.90x*        68                            1 of 204 | 1 of 68                            0 of 204 | 0 of 68
+lmcache-up         936      0       90.48x         68                            1 of 204 | 1 of 68                            0 of 204 | 0 of 68
+swe                936      0       90.82x*        68                          31 of 204 | 23 of 68                            3 of 204 | 2 of 68
+swe-up             936      0       78.39x         68                          32 of 204 | 24 of 68                            3 of 204 | 2 of 68
+(* all old: the line is 88x. The other sets have live text and no line.)
+over all sets, stop rule of the design: 65 of 816 cells fail; 24 of 68 families fail in one cell or more
+over all sets, rule of the owner: 6 of 816 cells fail; 2 of 68 families fail in one cell or more
+
+TABLE 1. The stop rule of the design: a median over 50 ms; a worst call over 250 ms (newest 50) or 500 ms (count, trace list);
+over the old median limit (10 ms newest 50, 20 ms the others) and slower than the control by more than 10 ms
+  set        kind        family                                      packs: median / worst call             control   why
+  lmcache    newest 50   contains 2-5                                            9.2 /   263.1       16.9 /    57.0   worst over 250
+  lmcache-up newest 50   contains 2-5                                           10.0 /   260.0       19.7 /    76.7   worst over 250
+  swe        count       phrase 9-19                                            14.7 /   580.1       15.8 /    43.5   worst over 500
+  swe        count       prefix 2-5                                             25.7 /   957.6        6.4 /   212.5   worst over 500; over 20 and slower by over 10
+  swe        count       contains 2-5                                          122.4 /   921.3       92.4 /   465.3   median over 50; worst over 500; over 20 and slower by over 10
+  swe        count       typed contains                                         27.4 /   555.6       89.5 /   340.5   worst over 500
+  swe        count       common phrase | nearly all rows                        20.3 /    54.6        4.9 /    83.7   over 20 and slower by over 10
+  swe        count       contains 2-5 | time of whole packs                     24.9 /   722.4       88.7 /   550.5   worst over 500
+  swe        count       contains 2-5 | nearly all rows                        115.3 /  1119.1      134.5 /   599.3   median over 50; worst over 500
+  swe        newest 50   word absent                                            10.6 /    10.9        0.0 /     0.1   over 10 and slower by over 10
+  swe        newest 50   common and absent                                      11.1 /    11.6        0.0 /     0.1   over 10 and slower by over 10
+  swe        newest 50   phrase 6-8                                             13.7 /    30.5        0.8 /    11.2   over 10 and slower by over 10
+  swe        newest 50   phrase in a wrong order                                12.7 /    42.5        0.8 /     6.7   over 10 and slower by over 10
+  swe        newest 50   phrase of two ends                                     14.2 /   171.9        0.4 /    10.5   over 10 and slower by over 10
+  swe        newest 50   phrase not ascii                                       10.4 /    22.9        0.2 /     0.7   over 10 and slower by over 10
+  swe        newest 50   2 words | one trace                                    10.4 /    10.9        0.1 /     0.3   over 10 and slower by over 10
+  swe        newest 50   common phrase | one trace                              11.0 /    11.8        0.4 /     0.5   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | time that cuts                           12.4 /    13.9        1.0 /    16.2   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | time of whole packs                      12.4 /    22.1        0.8 /    10.6   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | nearly all rows                          15.1 /    23.3        1.4 /    12.0   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | 1 row in 100                             12.2 /    15.8        0.2 /    17.7   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | one user                                 11.9 /    12.8        0.7 /     2.4   over 10 and slower by over 10
+  swe        newest 50   phrase 6-19 | one trace                                11.7 /    15.7        0.4 /     0.6   over 10 and slower by over 10
+  swe        newest 50   contains 2-5 | nearly all rows                         22.9 /   280.3       87.5 /   469.1   worst over 250
+  swe        newest 50   viewer | one trace                                     10.9 /    11.3        0.6 /     1.4   over 10 and slower by over 10
+  swe        newest 50   word and phrase | no condition                         13.1 /    26.2        0.8 /    26.2   over 10 and slower by over 10
+  swe        trace list  phrase 9-19                                            15.1 /   581.8        8.2 /    14.0   worst over 500
+  swe        trace list  prefix 2-5                                             25.8 /   948.1        3.7 /   118.3   worst over 500; over 20 and slower by over 10
+  swe        trace list  contains 2-5                                          120.3 /   923.4       56.1 /   328.2   median over 50; worst over 500; over 20 and slower by over 10
+  swe        trace list  typed contains                                         27.2 /   564.4       56.2 /   208.3   worst over 500
+  swe        trace list  common phrase | nearly all rows                        20.2 /    53.7        2.4 /    49.3   over 20 and slower by over 10
+  swe        trace list  contains 2-5 | time of whole packs                     45.2 /   885.0       53.2 /   362.4   worst over 500
+  swe        trace list  contains 2-5 | nearly all rows                        114.7 /  1118.6       86.3 /   465.9   median over 50; worst over 500; over 20 and slower by over 10
+  swe-up     count       phrase 9-19                                            15.1 /   626.9       20.3 /    51.0   worst over 500
+  swe-up     count       prefix 2-5                                             26.6 /   947.6        8.6 /   239.1   worst over 500; over 20 and slower by over 10
+  swe-up     count       contains 1 short                                       52.4 /    58.7      162.5 /   256.0   median over 50
+  swe-up     count       contains 2-5                                          128.5 /   928.7      105.5 /   533.6   median over 50; worst over 500; over 20 and slower by over 10
+  swe-up     count       typed contains                                         33.5 /   629.5      105.0 /   406.0   worst over 500
+  swe-up     count       common phrase | nearly all rows                        21.8 /    62.2        8.1 /    90.5   over 20 and slower by over 10
+  swe-up     count       contains 2-5 | time of whole packs                     29.6 /   803.9      101.1 /   660.7   worst over 500
+  swe-up     count       contains 2-5 | nearly all rows                        127.0 /  1223.1      157.7 /   675.9   median over 50; worst over 500
+  swe-up     newest 50   word absent                                            10.3 /    10.7        0.0 /     0.2   over 10 and slower by over 10
+  swe-up     newest 50   common and absent                                      11.1 /    11.4        0.0 /     0.1   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-8                                             14.6 /    30.9        2.2 /    11.6   over 10 and slower by over 10
+  swe-up     newest 50   phrase in a wrong order                                12.6 /    42.4        0.8 /    11.2   over 10 and slower by over 10
+  swe-up     newest 50   phrase of two ends                                     14.0 /   168.0        0.5 /    10.2   over 10 and slower by over 10
+  swe-up     newest 50   phrase not ascii                                       11.3 /    25.2        0.3 /     0.8   over 10 and slower by over 10
+  swe-up     newest 50   2 words | one trace                                    11.5 /    12.1        0.2 /     0.3   over 10 and slower by over 10
+  swe-up     newest 50   common phrase | one trace                              12.0 /    12.8        0.4 /     0.5   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | time that cuts                           13.4 /    19.4        3.1 /    21.9   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | time of whole packs                      13.0 /    23.3        1.0 /    13.4   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | nearly all rows                          16.5 /    21.5        1.8 /    14.9   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | 1 row in 100                             13.0 /    17.0        0.4 /    21.0   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | one user                                 13.2 /    14.0        0.8 /     2.7   over 10 and slower by over 10
+  swe-up     newest 50   phrase 6-19 | one trace                                12.7 /    16.8        0.4 /     0.7   over 10 and slower by over 10
+  swe-up     newest 50   contains 2-5 | nearly all rows                         23.6 /   304.0       95.1 /   481.0   worst over 250
+  swe-up     newest 50   viewer | one trace                                     11.2 /    11.8        0.7 /     1.4   over 10 and slower by over 10
+  swe-up     newest 50   word and phrase | no condition                         13.6 /    27.3        1.0 /    27.4   over 10 and slower by over 10
+  swe-up     trace list  phrase 9-19                                            16.4 /   628.2        9.1 /    17.1   worst over 500
+  swe-up     trace list  prefix 2-5                                             25.9 /   945.6        5.4 /   123.5   worst over 500; over 20 and slower by over 10
+  swe-up     trace list  contains 2-5                                          123.6 /   927.8       59.2 /   349.4   median over 50; worst over 500; over 20 and slower by over 10
+  swe-up     trace list  typed contains                                         28.2 /   625.7       61.8 /   232.9   worst over 500
+  swe-up     trace list  common phrase | nearly all rows                        22.3 /    63.2        3.4 /    58.6   over 20 and slower by over 10
+  swe-up     trace list  contains 2-5 | time of whole packs                     48.4 /   975.1       56.7 /   391.5   worst over 500
+  swe-up     trace list  contains 2-5 | nearly all rows                        125.7 /  1222.9       96.2 /   500.6   median over 50; worst over 500; over 20 and slower by over 10
+
+TABLE 2. The rule of the owner: a median of 100 ms or more, and more than 1.20 times the control
+  set        kind        family                                      packs: median / worst call             control   why
+  swe        count       contains 2-5                                          122.4 /   921.3       92.4 /   465.3   1.32 times
+  swe        trace list  contains 2-5                                          120.3 /   923.4       56.1 /   328.2   2.15 times
+  swe        trace list  contains 2-5 | nearly all rows                        114.7 /  1118.6       86.3 /   465.9   1.33 times
+  swe-up     count       contains 2-5                                          128.5 /   928.7      105.5 /   533.6   1.22 times
+  swe-up     trace list  contains 2-5                                          123.6 /   927.8       59.2 /   349.4   2.09 times
+  swe-up     trace list  contains 2-5 | nearly all rows                        125.7 /  1222.9       96.2 /   500.6   1.31 times
+
+For the reader, no rule:
+  lmcache     highest median 22.8 ms (control 42.1); worst call 263 ms (control 105); cells where the packed median is over 1.20 times the control, also under 100 ms: 138; single questions that break the rule of the owner: 19 of 2808
+  lmcache-up  highest median 24.1 ms (control 51.5); worst call 263 ms (control 149); cells where the packed median is over 1.20 times the control, also under 100 ms: 142; single questions that break the rule of the owner: 19 of 2808
+  swe         highest median 122.4 ms (control 155.7); worst call 1119 ms (control 6083); cells where the packed median is over 1.20 times the control, also under 100 ms: 148; single questions that break the rule of the owner: 76 of 2808
+  swe-up      highest median 128.5 ms (control 162.5); worst call 1223 ms (control 16547); cells where the packed median is over 1.20 times the control, also under 100 ms: 143; single questions that break the rule of the owner: 78 of 2808
+
+wrong answers: 0   size: pass
+VERDICT, stop rule of the design (0 wrong, size, times): FAIL
+VERDICT, rule of the owner (0 wrong, times): FAIL

@@ -1,0 +1,125 @@
+Thu Dec 31 11:35:18 IST 2026
+program ab6429bf16b787424c291d460ab299c30210fd99f06e405ee2eda339d63defdb, program file tmp/bin/gate10-try, engine f0359c07 with patches/anchor, dead, start and frames-optional (tmp/engine-try)
+Apple M5
+10
+25769803776
+repeats 5, stores packed purged control
+lmcache: start 11:35:18
+Now drawing from 'Battery Power'
+11:35  up  1:54, 16 users, load averages: 2.10 5.39 6.17
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+lmcache: end 11:42:42
+lmcache-up: start 11:42:42
+Now drawing from 'Battery Power'
+11:42  up  2:01, 16 users, load averages: 2.79 6.67 6.71
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+lmcache-up: end 11:48:36
+swe: start 11:48:37
+Now drawing from 'Battery Power'
+11:48  up  2:07, 16 users, load averages: 2.79 4.08 5.41
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+ON BATTERY, allowed by ALLOW_BATTERY=1
+STOP: the load is 4.66, not under 3
+swe-up: start 14:06:03
+Now drawing from 'Battery Power'
+14:06  up  4:25, 16 users, load averages: 1.15 1.12 1.32
+swe-up: end 14:27:11
+14:27  up  4:46, 16 users, load averages: 2.56 2.59 2.36

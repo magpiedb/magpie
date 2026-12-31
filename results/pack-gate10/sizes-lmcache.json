@@ -1,0 +1,179 @@
+{
+  "engine": "f0359c07",
+  "job": {
+    "packed": {
+      "any_size": false,
+      "common_left_out": [
+        0,
+        0
+      ],
+      "cpu_seconds": 109.704156,
+      "documents_read": 48034,
+      "lists_over_room": 0,
+      "ms_between_jobs": 1,
+      "pack_after_ms": 0,
+      "pack_bytes": 18893127,
+      "packs": 3,
+      "peak_memory": 671188096,
+      "peak_memory_at_the_open": 5521840,
+      "peak_resident": 801554432,
+      "rows": 48034,
+      "seconds": 107.877339375,
+      "seconds_of_each_pack": [
+        41.37,
+        42.36,
+        24.15
+      ],
+      "seconds_with_close": 107.908987875,
+      "traces_over_a_limit": 0,
+      "traces_unread": 0,
+      "why_it_ended": "no trace is a candidate"
+    }
+  },
+  "raw": 2525562750,
+  "seconds_of_the_purge": 0.271233,
+  "seconds_of_the_writes": 2.812678209,
+  "set": "lmcache",
+  "source_rows": 48034,
+  "spans_written_again_after_the_packs": 0,
+  "stores": {
+    "control": {
+      "bytes_of_their_stored_texts": 150301981,
+      "bytes_of_their_texts": 0,
+      "dead_documents_not_merged_away": 0,
+      "kinds": {
+        "fast": 2983614,
+        "fieldnorm": 196,
+        "idx": 23473002,
+        "pos": 35132252,
+        "store": 16558048,
+        "term": 6278685,
+        "traces del": 601,
+        "traces fast": 121565,
+        "traces fieldnorm": 392,
+        "traces idx": 8441,
+        "traces pos": 844,
+        "traces store": 119986,
+        "traces term": 76253
+      },
+      "packs": 0,
+      "parts_of_the_packs": {},
+      "ratio": 29.79878655465433,
+      "rows": {
+        "dead": 0,
+        "live": 0,
+        "packs": 0,
+        "rows": 0
+      },
+      "span_index": 84425797,
+      "spans_live": 48034,
+      "spans_packed": 0,
+      "total": 84753879,
+      "traces": 767,
+      "traces_index": 328082
+    },
+    "packed": {
+      "bytes_of_their_stored_texts": 0,
+      "bytes_of_their_texts": 22102184,
+      "dead_documents_not_merged_away": 7149,
+      "kinds": {
+        "del": 3281,
+        "fast": 1915009,
+        "fieldnorm": 294,
+        "idx": 3636598,
+        "pack": 18893127,
+        "pos": 5314840,
+        "store": 3693268,
+        "term": 2064838,
+        "traces del": 601,
+        "traces fast": 121565,
+        "traces fieldnorm": 392,
+        "traces idx": 8441,
+        "traces pos": 844,
+        "traces store": 119986,
+        "traces term": 76253
+      },
+      "packs": 18893127,
+      "parts_of_the_packs": {
+        "directories": 13805,
+        "frames": 8739475,
+        "key names": 1345541,
+        "key pages": 42100,
+        "key rows": 3793017,
+        "popular blocks": 42727,
+        "start texts": 1420250,
+        "word names": 649653,
+        "word pages": 7525,
+        "word rows": 2837894
+      },
+      "ratio": 70.44935726426405,
+      "rows": {
+        "dead": 0,
+        "live": 48034,
+        "packs": 3,
+        "rows": 48034
+      },
+      "span_index": 16628128,
+      "spans_live": 0,
+      "spans_packed": 48034,
+      "total": 35849337,
+      "traces": 767,
+      "traces_index": 328082
+    },
+    "purged": {
+      "bytes_of_their_stored_texts": 0,
+      "bytes_of_their_texts": 0,
+      "dead_documents_not_merged_away": 0,
+      "kinds": {
+        "fast": 1421833,
+        "fieldnorm": 196,
+        "idx": 143804,
+        "pack": 18893127,
+        "pos": 1914,
+        "store": 1255470,
+        "term": 957599,
+        "traces fast": 115829,
+        "traces fieldnorm": 490,
+        "traces idx": 8119,
+        "traces pos": 1315,
+        "traces store": 96693,
+        "traces term": 84493
+      },
+      "packs": 18893127,
+      "parts_of_the_packs": {
+        "directories": 13805,
+        "frames": 8739475,
+        "key names": 1345541,
+        "key pages": 42100,
+        "key rows": 3793017,
+        "popular blocks": 42727,
+        "start texts": 1420250,
+        "word names": 649653,
+        "word pages": 7525,
+        "word rows": 2837894
+      },
+      "ratio": 109.89842556956691,
+      "rows": {
+        "dead": 0,
+        "live": 48034,
+        "packs": 3,
+        "rows": 48034
+      },
+      "span_index": 3780816,
+      "spans_live": 0,
+      "spans_packed": 48034,
+      "total": 22980882,
+      "traces": 767,
+      "traces_index": 306939
+    }
+  },
+  "trial_c": {
+    "live_store_ratio": 29.88984218803973,
+    "live_store_total": 84495687,
+    "packs": 18892969,
+    "ratio": 109.91250607430484,
+    "span_index_and_columns": 3756117,
+    "total": 22977938,
+    "traces_index": 328852
+  }
+}
