@@ -39,7 +39,7 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tantivy::collector::{Collector, Count, SegmentCollector};
@@ -49,6 +49,7 @@ use tantivy::schema::document::{DeserializeError, DocumentDeserialize, DocumentD
 use tantivy::schema::{Field, OwnedValue};
 use tantivy::{DocAddress, DocId, Searcher, SegmentOrdinal, SegmentReader, Term};
 
+use crate::packs::At;
 use crate::query::{DistinctNum, InNumSet, NumRange, NumSet, Plan};
 use crate::span::f;
 use crate::{Error, Filter, Result, Store, TraceRef};
@@ -278,6 +279,9 @@ pub(crate) struct Pattern<'a> {
     /// For each position p: the plain steps above p that a step at p or below names (the memo key), and as a mask.
     frontier: Vec<Vec<usize>>,
     frontier_mask: Vec<u64>,
+    /// In a store with packs: the query of each step, from the index part (`plan_steps`) to the check, which takes
+    /// it out. It keeps the answer of the packs, so one call asks them once for a step (D-pack-int3-3).
+    built: Vec<Mutex<Option<Box<dyn Query>>>>,
 }
 
 impl<'a> Pattern<'a> {
@@ -382,7 +386,7 @@ impl<'a> Pattern<'a> {
             frontier_mask[p] = ks.iter().fold(0, |m, k| m | 1 << k);
             frontier[p] = ks;
         }
-        Ok(Pattern { steps, links, range, same, fields, need, end, tree, frontier, frontier_mask })
+        Ok(Pattern { steps, links, range, same, fields, need, end, tree, frontier, frontier_mask, built: steps.iter().map(|_| Mutex::new(None)).collect() })
     }
 
     /// The attribute paths of `same` of any step.
@@ -462,30 +466,42 @@ pub(crate) type Meter<'m> = &'m mut dyn FnMut(Charge, u64) -> bool;
 impl Store {
     /// The index part of the steps (see the top of steps.rs): conditions that every matching trace meets. Builds
     /// the query of every step, so a wrong span filter is an error before anything runs.
-    pub(crate) fn plan_steps(&self, p: &Pattern, out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_steps(&self, at: &At, p: &Pattern, out: &mut Vec<Plan>) -> Result<()> {
         for (i, st) in p.steps.iter().enumerate() {
             match p.range[i] {
-                None => self.plan_spans(std::slice::from_ref(&st.span), out)?,
-                Some(r) if r.min.unwrap_or(0) >= 1 => self.plan_spans(std::slice::from_ref(&st.span), out)?,
+                None => self.plan_step(at, p, i, out)?,
+                Some(r) if r.min.unwrap_or(0) >= 1 => self.plan_step(at, p, i, out)?,
                 Some(r) if r.max == Some(0) && p.links[i].is_empty() => {
                     let mut some = Vec::new();
-                    self.plan_spans(std::slice::from_ref(&st.span), &mut some)?;
+                    self.plan_step(at, p, i, &mut some)?;
                     out.push(Plan::Not(Box::new(Plan::All(some))));
                 }
                 Some(_) => {
-                    self.build(&st.span)?;
+                    self.build(at, &st.span)?;
                 }
             }
         }
         Ok(())
     }
 
+    /// `plan_spans` for the span of one step. With packs the pattern keeps the query for the check.
+    fn plan_step(&self, at: &At, p: &Pattern, i: usize, out: &mut Vec<Plan>) -> Result<()> {
+        let from = out.len();
+        self.plan_spans(at, std::slice::from_ref(&p.steps[i].span), out)?;
+        if at.has_packs() {
+            if let [Plan::Spans(q)] = &out[from..] {
+                *p.built[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(q.box_clone());
+            }
+        }
+        Ok(())
+    }
+
     /// The index part of `any_of`: the trace meets the index part of one branch at least.
-    pub(crate) fn plan_branches(&self, ps: &[Pattern], out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_branches(&self, at: &At, ps: &[Pattern], out: &mut Vec<Plan>) -> Result<()> {
         let mut any = Vec::with_capacity(ps.len());
         for p in ps {
             let mut all = Vec::new();
-            self.plan_steps(p, &mut all)?;
+            self.plan_steps(at, p, &mut all)?;
             any.push(Plan::All(all));
         }
         out.push(Plan::Any(any));
@@ -494,17 +510,17 @@ impl Store {
 
     /// The check of the steps on the traces whose summaries `q` (on `s`) matches. `spans` is the span searcher of
     /// the same commit.
-    pub(crate) fn check_steps(&self, spans: &Searcher, s: &Searcher, q: &dyn Query, p: &Pattern) -> Result<Found> {
-        self.check_patterns(spans, s, q, std::slice::from_ref(p), false)
+    pub(crate) fn check_steps(&self, at: &At, spans: &Searcher, s: &Searcher, q: &dyn Query, p: &Pattern) -> Result<Found> {
+        self.check_patterns(at, spans, s, q, std::slice::from_ref(p), false)
     }
 
     /// The check of the branches of `any_of`: the first branch (in list order) that holds is the answer of a trace.
     /// The bounds are for all branches together.
-    pub(crate) fn check_branches(&self, spans: &Searcher, s: &Searcher, q: &dyn Query, ps: &[Pattern]) -> Result<Found> {
-        self.check_patterns(spans, s, q, ps, true)
+    pub(crate) fn check_branches(&self, at: &At, spans: &Searcher, s: &Searcher, q: &dyn Query, ps: &[Pattern]) -> Result<Found> {
+        self.check_patterns(at, spans, s, q, ps, true)
     }
 
-    fn check_patterns(&self, spans: &Searcher, s: &Searcher, q: &dyn Query, ps: &[Pattern], branches: bool) -> Result<Found> {
+    fn check_patterns(&self, at: &At, spans: &Searcher, s: &Searcher, q: &dyn Query, ps: &[Pattern], branches: bool) -> Result<Found> {
         let lim = LIMITS.with(Cell::get);
         let n = s.search(q, &Count)?;
         if n > lim.traces {
@@ -521,9 +537,14 @@ impl Store {
         let mut sel: Vec<Vec<usize>> = Vec::with_capacity(ps.len());
         for p in ps {
             let mut mine = Vec::with_capacity(p.steps.len());
-            for st in p.steps {
+            for (i, st) in p.steps.iter().enumerate() {
+                let kept = p.built[i].lock().unwrap_or_else(|e| e.into_inner()).take();
+                let step = match kept {
+                    Some(q) => q,
+                    None => self.build(at, &st.span)?,
+                };
                 let c = StepRows { cands: cands.clone(), cols: cols.clone(), used: used.clone(), cap: lim.rows, budget: Budget::unbounded() };
-                mine.push(rows.add(self.run(spans, &*self.build(&st.span)?, &c, true)?));
+                mine.push(rows.add(self.run(spans, &*step, &c, true)?));
                 if used.load(AtomicOrdering::Relaxed) > lim.rows {
                     return Err(bad(format!("steps: the steps meet more than {} spans in the traces to check. {NARROW}", lim.rows)));
                 }

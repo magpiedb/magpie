@@ -56,6 +56,8 @@ fn a_wrong_flag_gives_the_reason_and_a_hint() {
         (&["--dir", d, "--store-block-kb", "3"], "from 4 to 16384"),
         (&["--dir", d, "--store-block-kb", "262144"], "from 4 to 16384"),
         (&["--s3", "s3://b/p", "--read-only", "--cache-dir", d, "--store-block-kb", "256"], "--store-block-kb is for the writer"),
+        (&["--s3", "s3://b/p", "--read-only", "--cache-dir", d, "--pack-after", "7d"], "--pack-after is for the writer"),
+        (&["--s3", "s3://b/p", "--read-only", "--cache-dir", d, "--pack-scan-mb", "64"], "--pack-scan-mb is for the writer"),
         (&["import", "--dir", d, "--format", "magpie", "--store-block-kb", "256KB", "file"], "from 4 to 16384"),
     ] {
         let (code, out, err) = run(args);

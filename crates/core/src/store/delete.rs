@@ -29,6 +29,7 @@ use tantivy::query::{BitSetDocSet, ConstScorer, Explanation, Scorer};
 use tantivy::{BitSet, FutureResult};
 
 use super::*;
+use crate::packs::At;
 use crate::query::{term, DistinctNum, Plan};
 use crate::TraceFilter;
 
@@ -125,10 +126,19 @@ pub struct PurgeReport {
     pub bytes_before: u64,
     pub bytes_after: u64,
     /// Bytes of the old copy of an upgrade in place that this purge removed first. 0: the store had none.
+    /// After a relink the store uses the same files, so these bytes were shared and little room comes free.
     ///
     /// The old copy holds the store as it was before the upgrade, with the text that was deleted since. A purge
     /// promises that the text is gone, so it is a finalize of the upgrade too, and `upgrade::undo` refuses after it.
     pub old_copy_bytes_removed: u64,
+    /// The tight pack (docs/pack-design.md section 9): packs that were made again from
+    /// their live rows, packs with no live row that were removed, rows that the new files hold empty, and the
+    /// bytes of the files of those packs before and after.
+    pub packs_made_again: u64,
+    pub packs_removed: u64,
+    pub pack_rows_emptied: u64,
+    pub pack_bytes_before: u64,
+    pub pack_bytes_after: u64,
 }
 
 /// One merge of a purge: the segments that it writes again, into one new segment.
@@ -211,8 +221,8 @@ impl Store {
                 // refused while it runs (the word limit of `contains` and `prefix`), and a filter that is refused
                 // now is refused here, with nothing in the log. This is the first door only: the delete finds its
                 // traces at its turn, in other segments, and can be refused there too (`Writer::delete_traces`).
-                let (spans, ts) = self.both();
-                self.joined(&spans, &ts, tf)?;
+                let (spans, ts, packs) = self.all();
+                self.joined(&At::new(&spans, &packs), &spans, &ts, tf)?;
             }
             _ => {}
         }
@@ -282,6 +292,11 @@ impl Store {
             return Err(Error::ReadOnly);
         }
         let mut report = PurgeReport { bytes_before: self.disk_bytes()?, ..Default::default() };
+        // The packs (docs/pack-design.md section 9, step 1): the pack job that runs is cancelled, and the purge waits
+        // for its end. So its files are gone, and no job and no pack that is made again runs next to this purge: a
+        // pack made before a purge is never published after it.
+        let _packs = self.front.as_ref().and_then(|f| f.pack.alone("a purge of deleted spans"));
+        super::publish::step(31);
         // The old copy of an upgrade in place first (docs/DESIGN-UPGRADE.md B10): this store holds the writer lock.
         if let Some((root, live)) = &self.path {
             report.old_copy_bytes_removed = super::upgrade::purge_old_copy(root, live)?;
@@ -307,6 +322,9 @@ impl Store {
         for round in 0..2 {
             let jobs = self.ask(|ack| Msg::Purge { first: round == 0, clean: clean.clone(), ack })?;
             tried = jobs.iter().flat_map(|j| j.ids.iter().copied()).collect();
+            if round == 0 {
+                super::publish::step(32);
+            }
             let mut lost = false;
             for job in jobs {
                 match job.done.wait() {
@@ -332,7 +350,8 @@ impl Store {
         // until it ends it keeps the files of that old segment in the folder and writes a new segment that no commit
         // will name. Both can hold the deleted text. The end waits for each such merge (`Writer::purge_end`), on this
         // thread: the writer thread goes on with the writes.
-        let mut wait = Duration::from_millis(1);
+        let first_wait = Duration::from_millis(1);
+        let mut wait = first_wait;
         let left = loop {
             match self.ask(Msg::Purged)? {
                 Some(left) => break left,
@@ -340,25 +359,29 @@ impl Store {
             }
             wait = (wait * 2).min(Duration::from_millis(50));
         };
+        testing::PURGE_WAITED.fetch_add(u64::from(wait > first_wait), Relaxed);
         // A segment of the last round that is still there was not written again by anyone: a real failure.
         if let Some(id) = tried.iter().find(|id| left.contains(id)) {
             return Err(refuse(format!("purge: segment {} could not be written again; its deleted documents are still on disk ({why})", id.uuid_string())));
         }
         report.segments_with_deleted = left.len() as u64;
+        // Steps 3 and 4 of section 9: every pack with a dead row is made again, in one commit.
+        self.purge_packs(&mut report, _packs.is_some())?;
         report.bytes_after = self.disk_bytes()?;
         Ok(report)
     }
 
     /// The numbers of the traces that `what` names, at the commit this store shows.
     fn matching(&self, what: &DeleteTraces) -> Result<NumSet> {
-        let (spans, ts) = self.both();
+        // The packs of the same commit: a text condition of the filter asks them too (gate 6b, finding L1).
+        let (spans, ts, packs) = self.all();
         let fs = &self.fields;
         match what {
             // From the spans: the summary names only one user and one session of a trace.
             DeleteTraces::UserId(id) => self.run(&spans, &*term(fs.user_id, id), &DistinctNum, true),
             DeleteTraces::SessionId(id) => self.run(&spans, &*term(fs.session_id, id), &DistinctNum, true),
             DeleteTraces::TraceIds(ids) => self.run(&ts, &TermSetQuery::new(ids.iter().map(|t| Term::from_field_text(fs.tr_id, t))), &DistinctNum, true),
-            DeleteTraces::Filter(tf) => match self.joined(&spans, &ts, tf)? {
+            DeleteTraces::Filter(tf) => match self.joined(&At::new(&spans, &packs), &spans, &ts, tf)? {
                 Some(q) => self.run(&ts, &*q, &DistinctNum, true),
                 None => Ok(NumSet::default()),
             },
@@ -368,9 +391,9 @@ impl Store {
     /// The query on the traces index for the traces of a filter (None: no trace): every query of the filter built,
     /// and its joins run on these two searchers. A join can be refused while it runs (`Error::InvalidQuery`: the
     /// word limit, contains.rs); nothing here changes the store.
-    fn joined(&self, spans: &Searcher, ts: &Searcher, tf: &TraceFilter) -> Result<Option<Box<dyn Query>>> {
+    fn joined(&self, at: &At, spans: &Searcher, ts: &Searcher, tf: &TraceFilter) -> Result<Option<Box<dyn Query>>> {
         let mut all = Vec::new();
-        self.plan_filter(tf, &mut all)?;
+        self.plan_filter(at, tf, &mut all)?;
         self.resolve(spans, ts, Plan::All(all))
     }
 }
@@ -429,9 +452,12 @@ impl Writer {
             // refusal by the segments of this replay. The limit bounds the memory of one query (contains.rs): the
             // first run kept it, on its own segments.
             Some(true) => {
+                // The work limit of a search in packs is lifted for the same reason (docs/pack-design.md 8.4).
                 self.view.word_limit = u32::MAX;
+                let scan = std::mem::replace(&mut self.view.pack_scan, u64::MAX);
                 let found = self.find(what, hook);
                 self.view.word_limit = crate::contains::MAX_WORDS;
+                self.view.pack_scan = scan;
                 found
             }
             Some(false) => Err(Error::InvalidQuery("the write log says that this delete was refused in its first run".into())),
@@ -531,6 +557,8 @@ impl Writer {
         if let DeleteTraces::SessionId(id) = what {
             emptied.insert(id.clone());
         }
+        // The touched rule of a pack job (docs/pack-design.md 5.2): a delete of a candidate cancels the job.
+        self.pack_touch_nums(&nums);
         let gone = ByNum::new(nums.clone(), true);
         // What the spans take from the saved sums: one pass over the columns of the spans that go.
         let (taken, touched) = if nums.len > 0 { self.view.run(&spans, &gone, &rollup::Taken, true)? } else { Default::default() };
@@ -680,6 +708,8 @@ impl Writer {
     // commit if a purge on a busy store shows much double work.
     pub(super) fn purge_round(&mut self, first: bool, clean: &HashSet<SegmentId>) -> Result<Vec<Rewrite>> {
         if first {
+            // A pack made before a purge is never published after it (docs/pack-design.md section 9, step 1).
+            self.pack_cancel("a purge of deleted spans");
             self.dirty = true;
             self.commit()?;
         } else {
@@ -729,7 +759,7 @@ impl Writer {
         self.settle()?;
         self.reader.reload()?;
         self.treader.reload()?;
-        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        self.show();
         self.known.let_go();
         self.dead_segments().map(Some)
     }

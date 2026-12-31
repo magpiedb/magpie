@@ -1,0 +1,292 @@
+[
+ {
+  "bug": 1,
+  "what": "the relink keeps the schema of the source in the new meta.json",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change",
+   "a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens",
+   "a_later_build_keeps_the_more_fixtures",
+   "a_later_build_keeps_the_release_fixtures",
+   "a_relink_asks_for_little_room",
+   "a_relink_gives_each_file_a_second_name_and_writes_no_segment",
+   "a_segment_of_format_14_has_neither_pack_column",
+   "a_volume_with_no_hard_links_gets_copies",
+   "after_an_undo_to_another_format_a_restore_from_the_copy_is_refused",
+   "an_upgrade_with_no_old_copy_leaves_no_old_file",
+   "each_release_fixture_is_upgraded_in_place",
+   "packs_deletes_and_merges_work_on_segments_of_format_14",
+   "the_old_copy_and_the_new_generation_share_files_safely"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 2,
+  "what": "the relink leaves the number 14 in the payload",
+  "file": "crates/core/src/store.rs",
+  "caught": true,
+  "tests": [
+   "a_copy_that_is_not_its_source_stops_the_upgrade",
+   "a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change",
+   "a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens",
+   "a_later_build_keeps_the_more_fixtures",
+   "a_later_build_keeps_the_release_fixtures",
+   "a_relink_asks_for_little_room",
+   "a_relink_gives_each_file_a_second_name_and_writes_no_segment",
+   "a_segment_of_format_14_has_neither_pack_column",
+   "a_volume_with_no_hard_links_gets_copies",
+   "after_an_undo_to_another_format_a_restore_from_the_copy_is_refused",
+   "an_upgrade_with_no_old_copy_leaves_no_old_file",
+   "each_release_fixture_is_upgraded_in_place",
+   "packs_deletes_and_merges_work_on_segments_of_format_14",
+   "the_old_copy_and_the_new_generation_share_files_safely"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 3,
+  "what": "the relink writes an empty list of managed files",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "off_by_default_and_then_nothing_of_the_packs_is_there",
+   "the_old_copy_and_the_new_generation_share_files_safely"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 4,
+  "what": "the relink does not link the files of deletes",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_copy_that_is_not_its_source_stops_the_upgrade",
+   "a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change",
+   "a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens",
+   "a_later_build_keeps_the_more_fixtures",
+   "a_later_build_keeps_the_release_fixtures",
+   "a_relink_asks_for_little_room",
+   "a_relink_gives_each_file_a_second_name_and_writes_no_segment",
+   "a_segment_of_format_14_has_neither_pack_column",
+   "a_volume_with_no_hard_links_gets_copies",
+   "after_an_undo_to_another_format_a_restore_from_the_copy_is_refused",
+   "an_upgrade_with_no_old_copy_leaves_no_old_file",
+   "each_release_fixture_is_upgraded_in_place",
+   "packs_deletes_and_merges_work_on_segments_of_format_14",
+   "the_old_copy_and_the_new_generation_share_files_safely"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 5,
+  "what": "the relink names one segment less",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_copy_that_is_not_its_source_stops_the_upgrade",
+   "a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change",
+   "a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens",
+   "a_later_build_keeps_the_more_fixtures",
+   "a_later_build_keeps_the_release_fixtures",
+   "a_relink_asks_for_little_room",
+   "a_relink_gives_each_file_a_second_name_and_writes_no_segment",
+   "a_segment_of_format_14_has_neither_pack_column",
+   "a_volume_with_no_hard_links_gets_copies",
+   "after_an_undo_to_another_format_a_restore_from_the_copy_is_refused",
+   "an_upgrade_with_no_old_copy_leaves_no_old_file",
+   "each_release_fixture_is_upgraded_in_place",
+   "packs_deletes_and_merges_work_on_segments_of_format_14",
+   "the_old_copy_and_the_new_generation_share_files_safely"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 6,
+  "what": "the check of a relink takes every file as right",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_copy_that_is_not_its_source_stops_the_upgrade",
+   "off_by_default_and_then_nothing_of_the_packs_is_there"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 7,
+  "what": "the check of a relink does not compare the segments",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "off_by_default_and_then_nothing_of_the_packs_is_there"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 8,
+  "what": "the relink takes a schema that is not the start of ours",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_schema_that_is_not_the_start_of_ours_is_not_linked",
+   "off_by_default_and_then_nothing_of_the_packs_is_there"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 9,
+  "what": "the two pack columns are before the fields of pieces",
+  "file": "crates/core/src/span.rs",
+  "caught": true,
+  "tests": [
+   "a_copy_that_is_not_its_source_stops_the_upgrade",
+   "a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change",
+   "a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens",
+   "a_later_build_keeps_the_more_fixtures",
+   "a_later_build_keeps_the_release_fixtures",
+   "a_relink_asks_for_little_room",
+   "a_relink_gives_each_file_a_second_name_and_writes_no_segment",
+   "a_schema_that_is_not_the_start_of_ours_is_not_linked",
+   "a_segment_of_format_14_has_neither_pack_column",
+   "a_segment_that_packing_left_mostly_dead_is_written_again_in_a_quiet_store",
+   "a_segment_under_the_line_is_not_written_again",
+   "a_volume_with_no_hard_links_gets_copies",
+   "after_an_undo_to_another_format_a_restore_from_the_copy_is_refused",
+   "an_upgrade_with_no_old_copy_leaves_no_old_file",
+   "each_release_fixture_is_upgraded_in_place",
+   "fixtures_are_what_their_seed_makes",
+   "off_by_default_and_then_nothing_of_the_packs_is_there",
+   "on_packs_the_old_runs_and_off_again_keeps_them_readable",
+   "packs_deletes_and_merges_work_on_segments_of_format_14",
+   "the_old_copy_and_the_new_generation_share_files_safely"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 10,
+  "what": "a pack column is read with the strict call of Tantivy",
+  "file": "crates/core/src/packs.rs",
+  "caught": true,
+  "tests": [
+   "a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change",
+   "a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens",
+   "a_later_build_keeps_the_more_fixtures",
+   "a_later_build_keeps_the_release_fixtures",
+   "a_relink_gives_each_file_a_second_name_and_writes_no_segment",
+   "a_volume_with_no_hard_links_gets_copies",
+   "each_release_fixture_is_upgraded_in_place",
+   "off_by_default_and_then_nothing_of_the_packs_is_there",
+   "packs_deletes_and_merges_work_on_segments_of_format_14",
+   "the_old_copy_and_the_new_generation_share_files_safely"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 11,
+  "what": "the step from 14 is a rebuild",
+  "file": "crates/core/src/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_copy_that_is_not_its_source_stops_the_upgrade",
+   "a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens",
+   "a_relink_asks_for_little_room",
+   "a_relink_gives_each_file_a_second_name_and_writes_no_segment",
+   "a_schema_that_is_not_the_start_of_ours_is_not_linked",
+   "a_segment_of_format_14_has_neither_pack_column",
+   "a_volume_with_no_hard_links_gets_copies",
+   "check_of_a_release_fixture_only_reads",
+   "each_release_fixture_is_upgraded_in_place",
+   "the_old_copy_and_the_new_generation_share_files_safely",
+   "with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 12,
+  "what": "the room of a relink is the room of a rebuild",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_relink_asks_for_little_room",
+   "a_volume_with_no_hard_links_gets_copies"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 13,
+  "what": "a relink with no hard link asks for no room for its copies",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_volume_with_no_hard_links_gets_copies"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 14,
+  "what": "an open with Upgrade::Never upgrades an older store",
+  "file": "crates/core/src/door.rs",
+  "caught": true,
+  "tests": [
+   "a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens",
+   "a_later_build_keeps_the_more_fixtures",
+   "a_later_build_keeps_the_release_fixtures",
+   "on_packs_the_old_runs_and_off_again_keeps_them_readable",
+   "packs_deletes_and_merges_work_on_segments_of_format_14",
+   "with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 15,
+  "what": "the list of schema numbers of a pack starts at 14",
+  "file": "crates/core/src/pack/format.rs",
+  "caught": true,
+  "tests": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 16,
+  "what": "after a swap no segment is written again",
+  "file": "crates/core/src/merge.rs",
+  "caught": true,
+  "tests": [
+   "a_segment_that_packing_left_mostly_dead_is_written_again_in_a_quiet_store",
+   "off_by_default_and_then_nothing_of_the_packs_is_there"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 17,
+  "what": "after a swap every touched segment with a dead document is written again",
+  "file": "crates/core/src/merge.rs",
+  "caught": true,
+  "tests": [
+   "a_segment_under_the_line_is_not_written_again"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 18,
+  "what": "the readers do not follow the rewrite after a swap",
+  "file": "crates/core/src/store/publish.rs",
+  "caught": true,
+  "tests": [
+   "a_segment_that_packing_left_mostly_dead_is_written_again_in_a_quiet_store"
+  ],
+  "build": "ok"
+ },
+ {
+  "bug": 19,
+  "what": "a store with the option off starts the pack thread",
+  "file": "crates/core/src/store.rs",
+  "caught": true,
+  "tests": [
+   "off_by_default_and_then_nothing_of_the_packs_is_there"
+  ],
+  "build": "ok"
+ }
+]

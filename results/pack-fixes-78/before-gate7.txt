@@ -1,0 +1,28 @@
+test finding_a_read_only_open_ignores_the_work_limit ... review 7: a limit of 1 byte: the writer refuses, the read-only store says Ok(1)
+thread 'finding_a_read_only_open_ignores_the_work_limit' (2370) panicked at crates/core/tests/pack_review_gate7.rs:453:5:
+assertion failed: got.is_err()
+test finding_a_store_and_its_copy_in_one_process ... review 7: the store (3, ["b2", "b1", "b0"]); its copy (0, []); the copy has 3
+review 7: a delete by a filter of the word took 0 runs of the copy, and 3 spans with the word are left
+thread 'finding_a_store_and_its_copy_in_one_process' (2404) panicked at crates/core/tests/pack_review_gate7.rs:410:5:
+assertion `left == right` failed: the copy lost its rows
+  left: ((0, []), 0, 3)
+ right: ((3, ["a2", "a1", "a0"]), 1, 0)
+test finding_a_store_put_back_from_a_copy ... 
+thread 'finding_a_store_put_back_from_a_copy' (2472) panicked at crates/core/tests/pack_review_gate7.rs:434:5:
+assertion `left == right` failed: run a is there, and the count does not find it
+  left: 0
+ right: 3
+test finding_answers_of_the_lane_pass_the_limit ... review 7: exports open: the first forced reservation at Some((545, State { limit: 7340032, floor: 6291456, held: 6474384, high: 7347020, counts: [37111, 30657, 754, 30657, 36171, 6, 33283, 32529] })); at the end State { limit: 7340032, floor: 6291456, held: 17785008, high: 18657644, counts: [110569, 92667, 754, 92667, 40863, 68772, 100063, 99309] }
+thread 'finding_answers_of_the_lane_pass_the_limit' (2533) panicked at crates/core/tests/pack_review_gate7.rs:593:5:
+test finding_large_pages_at_the_start_values ... review 7: one page of 8,000 held at most 17869349; 32 callers: State { limit: 134217728, floor: 50331648, held: 1158168, high: 100639059, counts: [190005, 1119, 55167, 1119, 32971, 0, 58709, 3342] }
+test finding_the_kept_segments_fill_the_account ... review 7: bytes held between calls, every 15th commit: [8893, 46333, 84253, 122173, 160093, 198013, 230080, 268000, 305920, 305920, 305920]; after the store closed: 305920 of a wide part of 307200
+thread 'finding_the_kept_segments_fill_the_account' (6783) panicked at crates/core/tests/pack_review_gate7.rs:518:5:
+test finding_the_pack_thread_outlives_a_refused_call ... review 7: reservations at the return 3, 3 s later 713
+review 7: Err("invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone"); asked 1983..1984: frames at the return 0, 3 s later 707; held 4383042 then 4248099
+thread 'finding_the_pack_thread_outlives_a_refused_call' (8189) panicked at crates/core/tests/pack_review_gate7.rs:556:5:
+assertion `left == right` failed: the search of the packs went on after the call
+  left: ([1984, 82272, 0, 5, 1, 697, 90093225, 1, 0, 0, 1, 7377, 0, 4552, 1661, 323], 3)
+ right: ([1984, 82272, 0, 5, 708, 67181770, 90093225, 2829, 0, 0, 1, 7377, 0, 4552, 1661, 323], 713)
+test finding_the_work_limit_is_of_one_condition_not_of_one_call ... review 7: one call with 5 conditions read 21820 plain bytes with a limit of 4364: 6
+thread 'finding_the_work_limit_is_of_one_condition_not_of_one_call' (8223) panicked at crates/core/tests/pack_review_gate7.rs:484:5:
+test result: FAILED. 1 passed; 7 failed; 0 ignored; 0 measured; 4 filtered out; finished in 34.50s

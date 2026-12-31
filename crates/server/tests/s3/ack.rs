@@ -951,7 +951,9 @@ pub fn release() -> Res<PathBuf> {
 }
 
 /// The server of 0.4.0 on a bucket whose log is in use: refused, as writer and as reader, and nothing in the bucket is
-/// changed. After a run with the option off it starts, with every write.
+/// changed. On the folder of the writer it is refused before that, by the format of the store (15 since the packs; 0.4.0
+/// reads 14). After a run with the option off the log is no reason any more, and 0.4.0 is still refused, by the format,
+/// and again changes nothing.
 pub fn an_older_server_is_refused(env: &Env) -> Res<Value> {
     let old = release()?;
     let p = "ack-older";
@@ -968,7 +970,7 @@ pub fn an_older_server_is_refused(env: &Env) -> Res<Value> {
     let mut texts = Vec::new();
     for (what, dir) in [("on the folder of the writer", &own), ("on an empty folder", &new)] {
         let (code, text) = refused(env, &old, &["--s3", &url, "--s3-endpoint", &endpoint, "--dir", dir.to_str().ok_or("a path")?, "--s3-take-over"])?;
-        ensure!(code != 0 && text.contains("magpie-s3-2"), "0.4.0 {what}: exit {code}, {text}");
+        ensure!(code != 0 && (text.contains("magpie-s3-2") || text.contains("format version 15")), "0.4.0 {what}: exit {code}, {text}");
         texts.push(text.lines().last().unwrap_or("").to_string());
     }
     let (code, text) = refused(env, &old, &["--s3", &url, "--s3-endpoint", &endpoint, "--read-only", "--cache-dir", cache.to_str().ok_or("a path")?])?;
@@ -982,8 +984,14 @@ pub fn an_older_server_is_refused(env: &Env) -> Res<Value> {
     srv.stop()?;
     let formats: Vec<_> = b.manifests().map_err(s)?.into_iter().map(|(n, _)| (n, b.manifest(n).map(|m| (m.format, m.wal_seq)).map_err(s))).collect();
     ensure!(formats.last().is_some_and(|(_, m)| m.as_ref().is_ok_and(|m| m.0 == "magpie-s3-1")), "the manifests after a run with the option off: {formats:?}");
-    let srv = Srv::start_bin(env, &old, env.endpoint.as_deref(), "ack-older-last", p, &["--dir", env.dir("ack-older-last").to_str().ok_or("a path")?, "--s3-take-over"], &[])?.served("ack-older-last")?;
-    check(&srv, &state(&ops), 10, "0.4.0 after the option was off")?;
+    let before = objects()?;
+    let last = env.dir("ack-older-last");
+    let (code, text) = refused(env, &old, &["--s3", &url, "--s3-endpoint", &endpoint, "--dir", last.to_str().ok_or("a path")?, "--s3-take-over"])?;
+    ensure!(code != 0 && !text.contains("magpie-s3-2"), "0.4.0 after the option was off: exit {code}, {text}");
+    texts.push(text.lines().last().unwrap_or("").to_string());
+    let after: Vec<_> = objects()?.into_iter().filter(|(k, _)| !k.starts_with("probe")).collect();
+    let before: Vec<_> = before.into_iter().filter(|(k, _)| !k.starts_with("probe")).collect();
+    ensure!(after == before, "0.4.0 changed the bucket after the option was off: {before:?} and then {after:?}");
     Ok(json!({"refused": texts}))
 }
 

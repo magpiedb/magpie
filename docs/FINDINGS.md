@@ -13668,3 +13668,110 @@ So with 2 s the repair does not help, and with 6 s the old code passes too. That
 - A store that already has spans two times is not repaired by this change.
 
 **Run it.** `cargo test --release -p magpiedb-tantivy --test lost_merge`, `cargo test --release -p magpiedb --lib a_save_that_may`, `cargo test --release -p magpiedb --test disk_space a_commit_whose`.
+
+## F231. The tight pack is in the format: a store of 0.4.0 upgrades with no span copied, and the old text of packed spans leaves a quiet store
+
+**Status: BUILT, counts only (no times, no sizes).** Date: 2026-12-29. Branch `claude/pack-format-step`. One Linux machine with 4 cores, made-up text, the fixtures of the repo. The sizes and times of the feature: F233.
+
+**What changed.** The normal build is format 15 (D-pack-fs-1). A store of format 14 (releases 0.1.0 to 0.4.0) needs the upgrade in place, and that upgrade is a relink: every file of the store gets a second name in the new generation, and two new `meta.json` are written.
+
+**What Tantivy does with a column that a segment does not have** (read in `crates/tantivy/src/fastfield/readers.rs`, then run):
+
+| Read of `pk_pack` or `pk_row` in a segment of format 14 | Answer |
+|---|---|
+| `fast_fields().u64(name)` | an error: "is missing or is not configured as a fast field" |
+| `fast_fields().column_opt::<u64>(name)` | no column |
+| a column of format 14 (`doc_type`) | one value for each document, as before |
+
+Test: `a_segment_of_format_14_has_neither_pack_column`. One strict read was left in the engine (the check of rule I4): `packs_deletes_and_merges_work_on_segments_of_format_14` failed on it, and it is repaired.
+
+**The step on the stores of 0.4.0.**
+
+| What | Test | Result |
+|---|---|---|
+| each of the 7 fixtures `v14-*` gives its expected answers after the step; an undo gives the fixture back byte for byte | `fixtures_more.rs`, `fixtures.rs` | pass |
+| no segment file is written: each is one file with two names | `a_relink_gives_each_file_a_second_name_and_writes_no_segment` | pass |
+| a volume with no hard link: copies with the same bytes; too little room is refused before a byte | `a_volume_with_no_hard_links_gets_copies` | pass |
+| a kill after each of the 14 steps, three fixtures; and in the upgrade of an open | `a_kill_at_every_step_of_a_relink_leaves_a_store_that_opens` | pass |
+| packs, a purge, a merge of every segment into one, a rebuild, on segments of 14 | `packs_deletes_and_merges_work_on_segments_of_format_14` | pass |
+| the server of release 0.4.0 makes the store; it opens it after a kill at each of 12 steps, is refused after the step, and opens it after an undo | `scripts/upgrade-from-release.sh`, `results/pack-format-step/from-release-0.4.0.txt` | OK, 75 spans |
+
+**The old text of packed spans (D-pack-fs-8).** A pack job deletes the documents of the spans that it packed. The merge rule lets an open segment with an open neighbour wait for 8 neighbours, and in a store with no more writes they never come.
+
+| `a_segment_that_packing_left_mostly_dead_is_written_again_in_a_quiet_store` | Before | Now |
+|---|---|---|
+| the segment with 10 live and 20 dead documents, 20 s after the pack job | still there | gone; one segment of 10 documents in its place |
+| the two segments that the job did not touch | the same files | the same files |
+| dead documents in the span index | 20 | 0 |
+
+**What it costs in writes.** Only a segment that the swap took documents out of, and only when more than 30% of it is dead after the swap. Its live documents are written once. So for 3 documents removed at most 7 are written. A segment under the line is not written (`a_segment_under_the_line_is_not_written_again`). Bytes and time: not measured.
+
+**Limits.**
+
+- No timed run and no real data set. The 57.7% of the report that named the fault was not made again here.
+- A stop of the process between the swap and the end of the rewrite leaves the dead text until the next merge of the rule or a purge.
+- A segment that several pack jobs take documents out of can be written more than once: each time it is over the line.
+- The relink runs no checksum of the old files: it reads no segment file. A file that was damaged before the step is damaged after it.
+- Windows and macOS were not run here. On a volume with no hard link the step copies every file.
+
+**Run it.** `cargo test --release -p magpiedb --test upgrade_relink --test fixtures_more --test pack_dead_text --test pack_off`.
+
+## F232. The old text of packed spans leaves a quiet store also after a stop, a full disk or a merge at the swap
+
+The repairs after the review of the format step (ANU-157, D-pack-fs-12 to D-pack-fs-15). F231 has the rewrite right after a swap. It was tried once, by the process that made the swap.
+
+| The rewrite missed its moment | Test (`tests/pack_rewrite.rs`) | Before | Now |
+|---|---|---|---|
+| the process stopped between the swap and the rewrite | `after_a_stop_between_the_swap_and_the_rewrite_the_old_text_goes` | 104,506 bytes of old text stay | 0 |
+| no room on the disk at the swap, room later | `a_rewrite_with_no_room_starts_when_there_is_room` | the segment stays 20 of 30 dead | rewritten |
+| a merge of 8 segments ran over the swap | `a_segment_that_a_merge_held_at_the_swap_is_written_again` | 13,455,817 bytes stay | 0 |
+
+**What it costs.** A store with no pack does not look: `merge.rs` differs from `main` only by the calls of the pack jobs (`dead_alone`, `over_the_line`). A store with packs looks once after each open. With no segment over 30% dead it reads the list of segments. With one, it also reads two columns of numbers once, on the writer thread, so the first write after the open can wait for it. Time: not measured.
+
+**`upgrade --check` on a volume with no hard links.** It said "enough room" for a relink, and the upgrade then refused for the room of the copies. Now both ask for the same number of bytes (`check_says_the_room_of_the_copies`).
+
+**Limits.**
+
+- `--check` makes no file, so it knows only FAT and exFAT as volumes with no hard links. On another volume it names the room of the copies when less is free.
+- A trace that got spans after it was packed can have a replaced span in a segment over the line. That segment is written again too.
+- No real volume with no hard links, no real full disk, no power cut. One Linux machine, made-up texts.
+
+**Run it.** `cargo test --release -p magpiedb --test pack_rewrite --test pack_dead_text --test upgrade_relink --test upgrade_relink_life --test pack_anchor_property`.
+
+## F233. The tight pack on two sets of real agent runs: 78x to 110x of the raw text, no wrong answer, no slow family (ANU-157)
+
+**Status: MEASURED, one laptop.** Date: 2026-12-31. Raw files: `results/pack-gate10/`. Sets: `real-lmcache` (2,525,562,750 bytes raw, 48,034 spans, 767 traces) and `real-swe-smith` (12,645,921,903 bytes, 341,370 spans, 6,026 traces). Each also as `-up`: a part of the spans written again after the packs.
+
+**Sizes** (`sizes-<set>.json`). Control: the same spans in a store with no pack. Packed: every old run in packs, after `purge_deleted()`.
+
+| Set | Control | Packed | Raw / packed | Control / packed |
+|---|---|---|---|---|
+| lmcache | 84,753,879 (29.80x) | 22,980,882 | 109.90x | 3.69 |
+| lmcache-up | 104,304,281 (24.21x) | 27,913,872 | 90.48x | 3.74 |
+| swe | 497,090,033 (25.44x) | 139,248,399 | 90.82x | 3.57 |
+| swe-up | 596,449,242 (21.20x) | 161,322,024 | 78.39x | 3.70 |
+
+**Answers.** 936 questions for each set, 68 families, to the packed store and to the control. Wrong answers: 0 in all four sets, before and after the purge.
+
+**Times** (`verdict.txt`). The acceptance line: a family fails when its median is 100 ms or more AND more than 1.20 times the control. 5 repeats, each question to both stores in turns.
+
+| | Before the four search changes (`verdict-before.txt`) | With them (`verdict.txt`) |
+|---|---|---|
+| cells over the acceptance line | 6 of 816 | 0 of 816 |
+| highest median, swe | 122.4 ms (control 155.7) | 83.8 ms (control 164.6) |
+| highest median, swe-up | 128.5 ms (control 162.5) | 54.6 ms (control 161.8) |
+| highest median, lmcache | 22.8 ms (control 42.1) | 17.9 ms (control 42.2) |
+| worst single call, swe | 1,119 ms | 353 ms |
+
+The four changes are commit cf857b68: the byte search for a word part (D-pack-6-8), the place of the start texts in the memory account, the live rows kept with the segment, and a thread with no pack left helps another pack.
+
+**The stricter line of the design** (section 13 of `pack-design.md`: a median over 50 ms) still has 5 of 816 cells: `contains` with 2 to 5 letters on swe, 51 to 84 ms. The control needs 59 to 165 ms for the same questions.
+
+**The pack job** (`sizes-<set>.json`, `job`). swe: 17 packs in 345.9 s, peak memory 476,824,752 bytes. lmcache: 3 packs in 107.9 s, peak 671 MB.
+
+**Limits.**
+
+- One laptop (Apple M5, 10 cores), on battery. A job of another program ran during a part of the swe set. The before-run is of 2026-12-29; its machine file was not kept.
+- The measured engine is f0359c07 with the four changes, not the tip of the branch. The measuring program is not in the repo, and the data sets are private: a reader cannot run it again.
+- The sizes are after a purge. The size of a quiet store with no purge, after the rewrite of F231 and F232, is not measured on these sets.
+- Small questions are slower by ratio: 110 to 140 of 204 cells are over 1.20 times the control, all under 100 ms (for example 13.0 ms against 0.9 ms).

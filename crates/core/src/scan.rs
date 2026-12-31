@@ -603,7 +603,7 @@ pub struct IndexedSpan {
 /// of the writer. It reads everything: for tests only.
 pub fn documents(store: &Store) -> Result<Vec<IndexedSpan>> {
     use tantivy::schema::FieldType;
-    let (searcher, fs) = (store.searcher(), &store.fields);
+    let ((searcher, packs), fs) = (store.spans(), &store.fields);
     let schema = searcher.schema().clone();
     let text = |column: &tantivy::columnar::StrColumn, doc: DocId| -> Result<Vec<String>> {
         let mut out = Vec::new();
@@ -615,15 +615,16 @@ pub fn documents(store: &Store) -> Result<Vec<IndexedSpan>> {
         Ok(out)
     };
     let mut out = Vec::new();
-    let mut texts = Texts::new(*fs, Owners::Commit(&searcher), CALL_CACHE, crate::owners::counts());
+    let mut texts = Texts::new(*fs, Owners::Commit(&searcher), CALL_CACHE, crate::owners::counts(), packs);
     for seg in searcher.segment_readers() {
         let (at, ff) = (out.len(), seg.fast_fields());
         let mut place = vec![usize::MAX; seg.max_doc() as usize];
         let stored = seg.get_store_reader(1)?;
         for doc in (0..seg.max_doc()).filter(|doc| !seg.is_deleted(*doc)) {
             let d: TantivyDocument = stored.get(doc)?;
+            // (A packed span too: its document has no text, and `whole` takes both from its pack.)
             let pointed = texts.pointed(seg, doc)?.contains(&true);
-            let d = if pointed { texts.whole(seg, doc, d)? } else { d };
+            let d = if texts.apart(seg, doc)? { texts.whole(seg, doc, d)? } else { d };
             let one = |field| d.get_first(field).and_then(|v| v.as_str()).unwrap_or_default().to_string();
             let mut span = IndexedSpan { trace_id: one(fs.trace_id), span_id: one(fs.span_id), started_at: d.get_first(fs.started_at).and_then(|v| v.as_i64()).unwrap_or_default(), ..Default::default() };
             span.stored = d.field_values().map(|(field, value)| (schema.get_field_name(field).to_string(), format!("{:?}", tantivy::schema::OwnedValue::from(value)))).collect();

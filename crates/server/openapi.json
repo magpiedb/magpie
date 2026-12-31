@@ -8544,7 +8544,12 @@
           "segmentsWithDeleted",
           "bytesBefore",
           "bytesAfter",
-          "oldCopyBytesRemoved"
+          "oldCopyBytesRemoved",
+          "packsMadeAgain",
+          "packsRemoved",
+          "packRowsEmptied",
+          "packBytesBefore",
+          "packBytesAfter"
         ],
         "properties": {
           "segmentsRewritten": {
@@ -8574,7 +8579,32 @@
           "oldCopyBytesRemoved": {
             "type": "integer",
             "minimum": 0,
-            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none."
+            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. After an upgrade that copied no span the store uses the same files, so these bytes were shared and little room comes free."
+          },
+          "packsMadeAgain": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Packs that the purge made again from their live rows."
+          },
+          "packsRemoved": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Packs with no live row that the purge removed."
+          },
+          "packRowsEmptied": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Rows that the new pack files hold empty."
+          },
+          "packBytesBefore": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes of the files of those packs before the purge."
+          },
+          "packBytesAfter": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes of the files of those packs after the purge."
           }
         }
       },
@@ -8596,7 +8626,8 @@
           "mode",
           "spans",
           "traces",
-          "diskBytes"
+          "diskBytes",
+          "packs"
         ],
         "properties": {
           "mode": {
@@ -8618,6 +8649,90 @@
           "diskBytes": {
             "type": "integer",
             "minimum": 0
+          },
+          "packs": {
+            "type": "object",
+            "description": "The tight pack (`--pack-after`): the texts of old runs in pack files. All 0 in a store that never made a pack. A read-only server (`mode` is `s3-reader`) knows `count` and `bytes` only: there the other numbers are 0 also when the store has packs.",
+            "required": [
+              "count",
+              "bytes",
+              "rows",
+              "rowsLive",
+              "rowsDead",
+              "rowsEmptied",
+              "jobsDone",
+              "jobsCancelled",
+              "jobsFailed",
+              "tracesOverLimit",
+              "lastPackMs",
+              "lastError"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Packs that the store has."
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Bytes of their files."
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Rows of the packs: one for each span that was packed."
+              },
+              "rowsLive": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Rows that a span of the store names."
+              },
+              "rowsDead": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Rows of spans that were deleted or replaced since. They leave the disk when their pack is made again (`POST /v1/purge` does it at once)."
+              },
+              "rowsEmptied": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Rows that a pack holds empty: their span was gone when the pack was made again."
+              },
+              "jobsDone": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Pack jobs of this server since the store opened that made a pack."
+              },
+              "jobsCancelled": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Jobs that stopped because a write, a delete or a drop touched their traces. They run again later."
+              },
+              "jobsFailed": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Jobs that failed. Nothing of the store changed, and the work is tried again. `lastError` and the log of the server have the reason."
+              },
+              "tracesOverLimit": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Traces that are too large for a pack and stay as they are."
+              },
+              "lastPackMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "When this server last made a pack (ms since 1970). `null`: not since the store opened."
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why pack work last failed since the store opened: a job, a pack that was not made again, or a run whose text could not be read. It stays when a later job works. `null`: nothing failed."
+              }
+            }
           },
           "ack": {
             "type": "string",

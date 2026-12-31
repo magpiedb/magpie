@@ -1,0 +1,144 @@
+{
+ "commit": "1927bac41b7f5ba052216c4c016ec5c55e475cc5",
+ "note": "bug 5 ran again with the tests of main, bug 10 again after its test was repaired",
+ "caught": 16,
+ "of": 16,
+ "bugs": [
+  {
+   "bug": 1,
+   "name": "B1: a purge sweeps packs/ after its commit of packs failed",
+   "file": "crates/core/src/store/pack_again.rs",
+   "tests_that_fail": [
+    "a_purge_that_half_saved_its_packs_loses_no_pack"
+   ]
+  },
+  {
+   "bug": 2,
+   "name": "B1: a round removes its new files after a commit that failed",
+   "file": "crates/core/src/store/pack_again.rs",
+   "tests_that_fail": [
+    "a_purge_that_half_saved_its_packs_loses_no_pack"
+   ]
+  },
+  {
+   "bug": 3,
+   "name": "B1: a job removes its pack after a publish that failed",
+   "file": "crates/core/src/store/pack_job.rs",
+   "tests_that_fail": [
+    "a_publish_that_half_saved_loses_no_span_and_no_pack"
+   ]
+  },
+  {
+   "bug": 4,
+   "name": "B1: a commit whose folder flush failed is told as good",
+   "file": "crates/core/src/dir.rs",
+   "tests_that_fail": [
+    "a_commit_that_half_saved_loses_no_span_and_no_pack",
+    "a_drop_that_half_saved_loses_no_pack_that_is_named",
+    "a_publish_that_half_saved_loses_no_span_and_no_pack",
+    "a_purge_that_half_saved_its_packs_loses_no_pack"
+   ]
+  },
+  {
+   "bug": 5,
+   "name": "B1: the failed flush does not close the fence and does not fail the writer",
+   "file": "crates/core/src/dir.rs",
+   "tests_that_fail": [
+    "a_purge_whose_merge_cannot_flush_its_folder_is_an_error",
+    "dir::tests::a_save_that_may_or_may_not_be_there_ends_the_changes_of_its_store"
+   ]
+  },
+  {
+   "bug": 6,
+   "name": "B2: the cache does not let go of a pack that no manifest names",
+   "file": "crates/s3/src/reader.rs",
+   "tests_that_fail": [
+    "packs_tests::a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again"
+   ]
+  },
+  {
+   "bug": 7,
+   "name": "B2: a pack that is closed late keeps its blocks",
+   "file": "crates/s3/src/reader.rs",
+   "tests_that_fail": [
+    "packs_tests::a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again"
+   ]
+  },
+  {
+   "bug": 8,
+   "name": "B2: a reader that starts does not look at the blocks of an earlier one",
+   "file": "crates/s3/src/reader.rs",
+   "tests_that_fail": [
+    "packs_tests::a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again"
+   ]
+  },
+  {
+   "bug": 9,
+   "name": "B2: a pack is open under another name than its blocks",
+   "file": "crates/s3/src/reader.rs",
+   "tests_that_fail": [
+    "packs_tests::a_reader_lets_go_of_the_blocks_of_a_pack_that_was_made_again"
+   ]
+  },
+  {
+   "bug": 10,
+   "name": "B3: one table of kept segments for all stores of the process",
+   "file": "crates/core/src/packs.rs",
+   "tests_that_fail": [
+    "a_store_its_copy_and_an_upgrade_of_a_copy_do_not_share_segments",
+    "finding_a_store_and_its_copy_in_one_process",
+    "finding_a_store_put_back_from_a_copy"
+   ]
+  },
+  {
+   "bug": 11,
+   "name": "B3: the source of an upgrade reads its packs through the account",
+   "file": "crates/core/src/store/upgrade.rs",
+   "tests_that_fail": [
+    "an_upgrade_and_a_backup_take_nothing_of_the_account"
+   ]
+  },
+  {
+   "bug": 12,
+   "name": "B4: the sweep of a purge takes the list of before the purge",
+   "file": "crates/core/src/store/pack_again.rs",
+   "tests_that_fail": [
+    "a_purge_removes_every_name_that_no_commit_names",
+    "a_purge_with_packs_leaves_no_old_file_and_no_purged_text_at_once"
+   ]
+  },
+  {
+   "bug": 13,
+   "name": "B4: no sweep, and the old file of a pack stays",
+   "file": "crates/core/src/store/pack_again.rs",
+   "tests_that_fail": [
+    "a_purge_removes_every_name_that_no_commit_names",
+    "a_purge_that_is_done_again_after_a_file_that_could_not_be_removed"
+   ]
+  },
+  {
+   "bug": 14,
+   "name": "B4: the end of a purge does not wait for a merge that lost",
+   "file": "crates/core/src/store/delete.rs",
+   "tests_that_fail": [
+    "a_purge_with_packs_leaves_no_old_file_and_no_purged_text_at_once"
+   ]
+  },
+  {
+   "bug": 15,
+   "name": "9a.5: an old state that cannot be read has no file",
+   "file": "crates/s3/src/sync.rs",
+   "tests_that_fail": [
+    "packs_tests::a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch"
+   ]
+  },
+  {
+   "bug": 16,
+   "name": "9a.5: the half written files of such a state stay",
+   "file": "crates/s3/src/sync.rs",
+   "tests_that_fail": [
+    "packs_tests::a_folder_whose_list_of_packs_cannot_be_read_loses_no_file_before_the_switch"
+   ]
+  }
+ ]
+}

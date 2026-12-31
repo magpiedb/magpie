@@ -26,17 +26,19 @@
 //! `results/` are made this way).
 //!
 //! **The upgrade of a store in a bucket** (`s3/upgrade.rs`, ANU-118): an old server, its readers and the new server on
-//! one bucket. These tests need a build with the test format, and a server of format 14 next to it: the normal build,
-//! or the server of the release 0.2.1 (`gh release download v0.2.1`, check its SHA-256):
+//! one bucket. These tests need a server of format 14 next to this build: the server of a release from 0.2.1 to 0.4.0
+//! (`gh release download v0.4.0`, check its SHA-256). This build is the new side: the normal build (format 15, the
+//! step of release 0.5.0), or a build with the test format 16.
 //!
 //! ```sh
-//! cargo build --release -p magpie-server
-//! MAGPIE_OLD_BIN=$PWD/target/release/magpie-server MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server \
-//!     --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade
+//! MAGPIE_OLD_BIN=<magpie-server of 0.4.0> MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3 -- upgrade
 //! ```
 //!
-//! Without the two they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
-//! `MAGPIE_OLD_BIN` may be the server of a release (0.2.1, from its GitHub release) or of the normal build: a delete
+//! **Packs** (`s3/packs.rs`, ANU-157) need the feature `test-pack-thread` of the server, and no older server:
+//! `--features test-pack-thread --test s3 -- pack_`.
+//!
+//! Without what they need they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
+//! `MAGPIE_OLD_BIN` is the server of a release (from its GitHub release): a delete
 //! takes one log record in 0.2.1 and two since D699. The run asks the older server once which it is (ANU-153), and
 //! counts the writes of each server by the rule of its own build.
 //!
@@ -84,6 +86,10 @@ mod copy;
 /// A server that answers a write when it is in the bucket (`--s3-ack bucket`).
 #[path = "s3/ack.rs"]
 mod ack;
+/// The tight packs of a store in a bucket (ANU-157, gate 9b).
+#[path = "s3/packs.rs"]
+#[allow(dead_code)] // the look into every file is the one of the core's tests
+mod packs;
 /// A disk that really fills.
 #[cfg(target_os = "macos")]
 #[path = "../../core/tests/shared/disk_image.rs"]
@@ -3981,6 +3987,8 @@ enum Needs {
     OldBuild,
     /// `Proxy`, and the server of release 0.4.0 (`MAGPIE_RELEASE_BIN`).
     Release,
+    /// `Proxy`, and a build with the test format, which alone makes packs.
+    Packs,
 }
 
 const TESTS: &[(&str, Test, Needs)] = &[
@@ -4080,6 +4088,13 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("ack_an_older_server_is_refused", ack::an_older_server_is_refused, Needs::Release),
     ("ack_off_is_as_the_release_before", ack::off_is_as_the_release_before, Needs::Release),
     ("ack_requests_per_second", ack::requests_per_second, Needs::Bucket),
+    ("pack_a_lost_disk_loses_no_text", packs::a_lost_disk_loses_no_text, Needs::Packs),
+    ("pack_a_question_makes_the_same_requests", packs::a_question_makes_the_same_requests, Needs::Packs),
+    ("pack_a_purge_leaves_no_text_in_the_bucket", packs::a_purge_leaves_no_text_in_the_bucket, Needs::Packs),
+    ("pack_made_again_during_an_upload", packs::made_again_during_an_upload, Needs::Packs),
+    ("pack_a_catch_up_killed_at_each_step", packs::a_catch_up_killed_at_each_step, Needs::Packs),
+    ("pack_traffic_a_reader_and_a_purge", packs::traffic_a_reader_and_a_purge, Needs::Packs),
+    ("pack_many_packs_and_a_large_one", packs::many_packs_and_a_large_one, Needs::Packs),
     ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
     ("an_upload_that_begins_late_keeps_the_lease", upgrade::an_upload_that_begins_late_keeps_the_lease, Needs::Proxy),
     ("uploads_that_fail_keep_the_lease", upgrade::uploads_that_fail_keep_the_lease, Needs::Proxy),
@@ -4218,7 +4233,14 @@ fn main() {
             results.push(json!({"test": name, "result": format!("not run: {why}")}));
             continue;
         }
-        if [Needs::Proxy, Needs::Release].contains(needs) && !can_proxy {
+        if *needs == Needs::Packs && !cfg!(feature = "test-pack-thread") {
+            let why = "the server of this build has no switch for its pack thread: --features test-pack-thread";
+            println!("test {name} ... NOT RUN ({why})");
+            not_run.push(*name);
+            results.push(json!({"test": name, "result": format!("not run: {why}")}));
+            continue;
+        }
+        if [Needs::Proxy, Needs::Release, Needs::Packs].contains(needs) && !can_proxy {
             println!("test {name} ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)");
             not_run.push(*name);
             results.push(json!({"test": name, "result": "not run: a fault test needs a plain http endpoint"}));

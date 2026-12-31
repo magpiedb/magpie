@@ -2,10 +2,12 @@
 //! an import, and the numbers in them. A program reads the JSON of a command or of the API, not these texts; the
 //! readers of the start message in this repo are in `crates/server/AGENTS.md` ("Tests").
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use magpiedb::{DropReport, OnRetentionDrop};
+use magpiedb::{DropReport, OnPackError, OnRetentionDrop};
 
 use crate::import::Report;
 
@@ -108,6 +110,31 @@ pub fn log_drops(tenant: Option<&str>) -> OnRetentionDrop {
     OnRetentionDrop::new(move |r| eprintln!("magpie-server: {}", dropped(r, tenant.as_deref())))
 }
 
+/// The lines of failed pack work that the log had in the last minute (`log_pack_errors`), of every store of the server.
+static PACK_ERRORS: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+/// Is this line new, or a minute old? A job is tried again each minute, and it can fail for the same reason each time.
+fn once_a_minute(said: &mut HashMap<String, Instant>, line: &str, now: Instant) -> bool {
+    said.retain(|_, at| now.duration_since(*at) < Duration::from_secs(60));
+    if said.contains_key(line) {
+        return false;
+    }
+    said.insert(line.to_owned(), now);
+    true
+}
+
+/// `Options::on_pack_error` of a store of the server: one line of the log for each reason, at most once a minute.
+pub fn log_pack_errors(tenant: Option<&str>) -> OnPackError {
+    let of = tenant.map_or(String::new(), |t| format!(" of tenant {t:?}"));
+    OnPackError::new(move |why| {
+        let line = format!("the tight pack{of}: the pack work failed: {why}. Nothing of the store changed; it is tried again.");
+        let mut said = PACK_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+        if once_a_minute(said.get_or_insert_default(), &line, Instant::now()) {
+            eprintln!("magpie-server: {line}");
+        }
+    })
+}
+
 /// Where a program on this computer reaches `addr`: `0.0.0.0` and `[::]` mean "every address of this computer" to the
 /// server, and no browser opens them everywhere.
 pub fn reach(addr: SocketAddr) -> String {
@@ -140,6 +167,15 @@ pub fn mcp_proxies(n: usize) -> Option<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_reason_of_failed_pack_work_is_said_once_a_minute() {
+        let (mut said, t0) = (HashMap::new(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(once_a_minute(&mut said, "a", at(0)) && once_a_minute(&mut said, "b", at(1)));
+        assert!(!once_a_minute(&mut said, "a", at(59)) && once_a_minute(&mut said, "a", at(60)));
+        assert!(once_a_minute(&mut said, "c", at(500)) && said.len() == 1, "old lines are forgotten");
+    }
 
     #[test]
     fn numbers_as_a_person_reads_them() {

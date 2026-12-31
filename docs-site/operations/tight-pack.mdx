@@ -1,0 +1,146 @@
+---
+title: "Use less disk for old runs"
+sidebarTitle: "The tight pack"
+description: "Move the texts of old runs into pack files: much less disk, the same answers. Off by default."
+---
+
+From the next release, one flag turns it on:
+
+```sh
+magpie-server --dir traces --pack-after 7d
+```
+
+A run whose every span started more than 7 days ago is then packed in the background. Its facts (ids, times, tokens, cost, errors, attributes) stay where they are. Only its texts, the inputs and outputs, move into a pack file.
+
+On two sets of real agent runs (2.5 GB and 12.6 GB of text), the packed store took 3.6 to 3.7 times less disk than the normal store. It was 78 to 110 times smaller than the text itself, measured after a purge.
+
+## When to turn it on
+
+| | With `--pack-after` | Without (the default) |
+|---|---|---|
+| disk for old runs | much less: the texts of many runs are packed together | as written |
+| filters, sums, sessions, scores, deletes | the same answers | |
+| reading a trace or a span | the same text, read from its pack | |
+| text search in old runs | the same answers, slower | |
+| text search in new runs | as before | as before |
+
+Turn it on when most of your disk is old runs that you rarely search by text. Leave it off when you search the text of old runs all day.
+
+On the same sets, 936 questions of 68 kinds gave the same answers. The typical time of every kind of text search stayed under 100 ms. The slowest kind took 84 ms. Short searches that take 1 ms in new runs took about 13 ms in packed runs.
+
+## What it costs
+
+- **A background thread** in each open store. It looks once a minute, and packs a run only after an hour with no write to it. The hour is of this process: after a restart, only writes since the start count.
+- **Small stores stay as they are.** A pack is made when at least 16 MiB of new text of old runs wait for it.
+- **Disk while it works:** the pack, a temporary file and a new part of the store, before the old text goes. It keeps the reserve (`--min-free-mb`) and does not start without room.
+- **Writes:** the facts of each packed span are written once more, and a part of the store that lost over 30% of its spans to a pack is written again.
+- **A look at the open.** A store with packs finishes that rewrite if a stop cut it off. When a part of the store is over 30% gone, it reads two columns of numbers once, and no text.
+- **A work limit for text search.** A search that would open more than 2,048 MiB of packed text gets `400`, never half an answer. The message says how to narrow it. `--pack-scan-mb` changes the limit. A read-only server has the default limit and refuses both flags.
+
+One pack job on the larger set (341,370 spans, 12.6 GB of text) made 17 packs in under 6 minutes on a laptop, with about 480 MB of memory at its peak.
+
+## See what it did
+
+```sh
+curl localhost:4318/v1/storage
+```
+
+```json
+{
+  "mode": "local",
+  "spans": 16,
+  "traces": 7,
+  "diskBytes": 122063,
+  "packs": {
+    "count": 0,
+    "bytes": 0,
+    "rows": 0,
+    "rowsLive": 0,
+    "rowsDead": 0,
+    "rowsEmptied": 0,
+    "jobsDone": 0,
+    "jobsCancelled": 0,
+    "jobsFailed": 0,
+    "tracesOverLimit": 0,
+    "lastPackMs": null,
+    "lastError": null
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `count`, `bytes` | the packs of the store, and the bytes of their files |
+| `rows`, `rowsLive` | packed spans, and those that are still in the store |
+| `rowsDead` | packed spans that were deleted or replaced since. `POST /v1/purge` takes their text off the disk |
+| `rowsEmptied` | packed spans whose text a pack that was made again no longer has |
+| `jobsDone`, `jobsCancelled`, `jobsFailed` | pack jobs since the server started. A write to a run cancels its job; it runs again later |
+| `lastError` | why pack work last failed: a job, or a run whose text could not be read. The store is unchanged. The log has a line for a failed job, at most one a minute for the same reason |
+| `lastPackMs` | when this server last made a pack |
+| `tracesOverLimit` | runs that are too large for a pack. They stay as they are |
+
+A read-only server knows `count` and `bytes` only. The other numbers are 0 there, also when the store has packs.
+
+The files are in `traces/packs/`. In a store that was upgraded from 0.4.0 they are in a folder of the new generation, such as `traces/gen-0000000002/packs/`, also after you finalize.
+
+## In the libraries
+
+<CodeGroup>
+```rust Rust
+let store = Store::open("traces", Options {
+    pack_after: Some(Duration::from_secs(7 * 86_400)),
+    ..Default::default()
+})?;
+let status = store.pack_status()?;
+```
+
+```js Node.js
+const store = await Store.open('traces', { packAfterMs: 7 * 86_400_000 })
+```
+
+```python Python
+store = Store.open("traces", pack_after_ms=7 * 86_400_000)
+```
+</CodeGroup>
+
+The age must be more than 0. To make no pack, leave the option out.
+
+## Coming from 0.4.0
+
+The packs need store format 15. A store of 0.4.0 has format 14 and is upgraded once, with or without `--pack-after`:
+
+```sh
+magpie-server upgrade --dir traces
+```
+
+This step copies no span: it keeps every file of the store. On a volume that makes no hard links it copies the files, and needs room for them. [Upgrade a store](/operations/upgrade) has the check before it, the way back (`--undo`), and `--upgrade auto`.
+
+<Warning>
+After the upgrade, 0.4.0 refuses the store. Go back with `magpie-server upgrade --undo` before you finalize. After that, or with `--upgrade auto`, the way back is your own copy of the folder.
+</Warning>
+
+## Turn it off again
+
+Start the server without `--pack-after`. No new pack is made. The packs that the store has stay, and every read and search of them works. Packed runs are not unpacked.
+
+<AccordionGroup>
+<Accordion title="Deletes, retention and purge">
+- A delete or a replace of a packed span works at once: no answer shows the old text. Its bytes stay in the pack until the pack is made again.
+- `POST /v1/purge` makes those packs again before it returns, so the deleted text is off the disk.
+- Retention removes a pack as a whole file when every run in it is too old.
+</Accordion>
+<Accordion title="Backup, S3 and tenants">
+- `magpie-server backup` copies the packs with the store.
+- With `--s3`, a pack goes to the bucket as every other file, and read-only servers read it from there.
+- With `--tenants-dir`, the flag holds for every tenant store.
+</Accordion>
+</AccordionGroup>
+
+<Columns cols={2}>
+  <Card title="Upgrade a store" icon="arrow-up" href="/operations/upgrade">
+    The check, the command, the way back.
+  </Card>
+  <Card title="Keep, drop and delete data" icon="clock" href="/operations/data-lifecycle">
+    Retention and what it removes.
+  </Card>
+</Columns>

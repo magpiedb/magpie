@@ -16,6 +16,7 @@ use tantivy::tokenizer::MAX_TOKEN_LEN;
 use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TERMINATED};
 
 use crate::owners::{Owners, Texts, CALL_CACHE, EXPORT_CACHE};
+use crate::packs::{Frames, Set, EXPORT_FRAMES};
 use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Hit, ListWork, Pos, Strings};
 use crate::rollup::HOUR_MS;
 use crate::store::{testing, UNPACKED_BYTES};
@@ -227,9 +228,9 @@ impl Store {
     pub fn trace_spans(&self, q: &TraceSpansQuery) -> Result<TraceSpanList> {
         self.still_live()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACE_SPANS, Sort::Oldest)).transpose()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let query = term(self.fields.trace_id, &q.trace_id);
-        let (count, hits, next_cursor) = self.count_and_page(&s, &*query, f::STARTED_AT, f::SPAN_ID, LIST_TRACE_SPANS, Sort::Oldest, q.limit, after)?;
+        let (count, hits, next_cursor) = self.count_and_page(&s, &*query, f::STARTED_AT, f::SPAN_ID, LIST_TRACE_SPANS, Sort::Oldest, q.limit, after, &packs)?;
         let mut cols: HashMap<SegmentOrdinal, SpanColumns> = HashMap::new(); // opened once per segment
         let mut spans = Vec::with_capacity(hits.len());
         let mut with_parent: Vec<(DocAddress, usize)> = Vec::new();
@@ -278,7 +279,7 @@ impl Store {
     /// each is dropped after its `f`: only what `f` gives is kept.
     pub(crate) fn map_spans<T>(&self, trace_id: &str, span_ids: &[&str], mut f: impl FnMut(&Span) -> T) -> Result<Vec<Option<T>>> {
         self.still_live()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let mut found = Vec::with_capacity(span_ids.len());
         for (i, id) in span_ids.iter().enumerate() {
             let places = self.latest_of(&s, trace_id, id)?;
@@ -286,10 +287,11 @@ impl Store {
                 found.push((places, i));
             }
         }
-        found.sort_unstable();
         let mut out: Vec<Option<T>> = span_ids.iter().map(|_| None).collect();
-        let mut spans = SpanReader::new(self, &s);
-        for (places, i) in found {
+        let mut spans = SpanReader::new(self, &s, packs);
+        let mut found = found.into_iter().map(|(p, i)| Ok((spans.place(p[0])?, p, i))).collect::<Result<Vec<_>>>()?;
+        found.sort_unstable();
+        for (_, places, i) in found {
             out[i] = Some(f(&spans.span(&places)?));
         }
         Ok(out)
@@ -303,9 +305,10 @@ impl Store {
     /// texts, the line of `export`), so the answer does not depend on where the copies lie in the index.
     pub fn get_span(&self, trace_id: &str, span_id: &str) -> Result<Option<Span>> {
         self.still_live()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let latest = self.latest_of(&s, trace_id, span_id)?;
-        (!latest.is_empty()).then(|| SpanReader::new(self, &s).span(&latest)).transpose()
+        // A packed span gives its texts from its pack (packs.rs; `Texts::texts_of`).
+        (!latest.is_empty()).then(|| SpanReader::new(self, &s, packs).span(&latest)).transpose()
     }
 
     /// For each of `hits`, the places of the stored copies that `get_span` chooses from: of the live spans of the
@@ -405,8 +408,10 @@ impl Store {
     pub fn export(&self, q: &ExportQuery) -> Result<Export> {
         self.still_live()?;
         q.filter.check_depth()?;
-        let query = self.build(&q.filter)?;
-        Export::new(&self.searcher(), &*query, self.fields, Kind::Spans, self.owner_counts.clone())
+        // The snapshot first: the query is built for the packs of the commit that it runs on.
+        let (s, packs) = self.spans();
+        let query = self.build(&crate::packs::At::new(&s, &packs), &q.filter)?;
+        Export::new(&s, packs, &*query, self.fields, Kind::Spans, self.owner_counts.clone())
     }
 
     /// Every score (with a time range on `at`, if given) as JSON Lines, in the shape that `write_scores` takes.
@@ -420,12 +425,12 @@ impl Store {
         self.still_live()?;
         let mut must = vec![self.of_type(DOC_SCORE)];
         must.extend(time_range(self.fields.sc_at, q.from, q.to));
-        Export::new(&self.tsearcher(), &BooleanQuery::intersection(must), self.fields, Kind::Scores, crate::owners::counts())
+        Export::new(&self.tsearcher(), Set::none(), &BooleanQuery::intersection(must), self.fields, Kind::Scores, crate::owners::counts())
     }
 }
 
-/// Reads many spans, each as `get_span` gives it. Read them in the order of the doc store: neighbours share a block,
-/// and it is unpacked once for them.
+/// Reads many spans, each as `get_span` gives it. Read them in the order of `place`: neighbours share a block, or a
+/// frame of a pack, and it is unpacked once for them.
 ///
 /// The unpacked blocks are those of the store (`UNPACKED_BYTES`): it keeps none of its own, only the pieces of `Texts`.
 pub(crate) struct SpanReader<'a> {
@@ -435,8 +440,9 @@ pub(crate) struct SpanReader<'a> {
 }
 
 impl<'a> SpanReader<'a> {
-    pub(crate) fn new(st: &Store, s: &'a Searcher) -> SpanReader<'a> {
-        SpanReader { s, fields: st.fields, texts: Texts::new(st.fields, Owners::Commit(s), CALL_CACHE, st.owner_counts.clone()) }
+    /// `packs`: of the commit of `s` (`Store::spans`).
+    pub(crate) fn new(st: &Store, s: &'a Searcher, packs: Arc<Set>) -> SpanReader<'a> {
+        SpanReader { s, fields: st.fields, texts: Texts::new(st.fields, Owners::Commit(s), CALL_CACHE, st.owner_counts.clone(), packs) }
     }
 
     /// The span of these places (not empty) that `get_span` chooses from: of several, the least by the copy order (D140).
@@ -449,7 +455,13 @@ impl<'a> SpanReader<'a> {
         self.read(copies[least_copy(&exact)?], |d, texts| d.span(texts))
     }
 
-    /// `make` of the stored span at a place and of its texts that have a pointer (`Texts::texts_of`).
+    /// The order in which to ask for many spans: `Texts::place`.
+    pub(crate) fn place(&mut self, a: DocAddress) -> Result<(Option<(u64, u64)>, DocAddress)> {
+        self.texts.place(self.s.segment_reader(a.segment_ord), a.doc_id, a)
+    }
+
+    /// `make` of the stored span at a place and of its texts that have a pointer or that are in a pack
+    /// (`Texts::texts_of`).
     fn read(&mut self, a: DocAddress, make: impl FnOnce(&Parts<'_>, [Option<String>; 2]) -> Result<Span>) -> Result<Span> {
         testing::doc_read(a.segment_ord, a.doc_id);
         let stored = Stored::read(self.s.store_reader(a.segment_ord), a.doc_id)?;
@@ -483,6 +495,8 @@ struct Open {
     /// Keeps one decompressed block.
     store: StoreReader,
     seg: SegmentReader,
+    /// For an export that carries packs (`Export::carrying`): the columns of the packed documents of the segment.
+    packed: Option<PackedColumns>,
 }
 
 /// The chunks of an export (`Store::export`, `Store::export_scores`): an iterator of `Result<String>`. After an
@@ -501,6 +515,8 @@ pub struct Export {
     pending: VecDeque<(i64, usize, DocId)>,
     /// Rows to try for the next chunk.
     batch: usize,
+    /// This chunk reads its packed rows from the last frame to the first: every second one (`chunk_of`).
+    back: bool,
     /// The owners of the pieces that a text with a pointer points to (owners.rs, docs/DESIGN-PIECES.md 5.2): looked
     /// for in a list of ALL segments of the commit that own a piece, kept apart from the rows. A segment there is
     /// not one of `waiting` or `open`: an owner can be in a segment with no matching row, or in one that the rows
@@ -511,27 +527,86 @@ pub struct Export {
     owner_ends: Vec<(tantivy::index::SegmentId, Option<i64>)>,
     /// The unpacked blocks of the rows and of the owners: apart from those of the store, which other reads need.
     blocks: Arc<SharedBlocks>,
+    /// Some: the packs whose documents come as `Entry::Carried`, with no text read (`Carry`).
+    carry: Option<Carry>,
 }
 
 /// One row of an export as a value (`Export::entries`).
 pub(crate) enum Entry {
     Span(Box<Span>),
     Score(Box<Score>),
+    /// A packed span that the reader carries (`Carry`): its facts, with both texts empty, and where its texts are.
+    /// Its line is the line of those facts, then a tab and `pack row has_input has_output`.
+    Carried(Box<Span>, crate::store::Carried),
+}
+
+/// Which packed documents an export does NOT read the texts of (the upgrade in place, docs/pack-design.md section
+/// 10): those of these packs. They come as `Entry::Carried`. A packed document of another pack is read through its
+/// pack, as every export reads it.
+pub(crate) type Carry = Arc<std::collections::HashSet<u64>>;
+
+/// The four columns that say where a packed document has its texts, of one segment.
+struct PackedColumns {
+    at: [tantivy::columnar::Column<u64>; 2],
+    has: [tantivy::columnar::Column<bool>; 2],
+}
+
+impl PackedColumns {
+    /// None: the schema has no packs, or no document of the segment is packed.
+    fn open(fields: &Fields, seg: &SegmentReader) -> Result<Option<PackedColumns>> {
+        if fields.pk.is_none() {
+            return Ok(None);
+        }
+        let ff = seg.fast_fields();
+        let at = [crate::packs::column(seg, f::PK_PACK)?, crate::packs::column(seg, f::PK_ROW)?];
+        if at[1].values.num_vals() == 0 {
+            return Ok(None);
+        }
+        Ok(Some(PackedColumns { at, has: [ff.bool(f::HAS_INPUT)?, ff.bool(f::HAS_OUTPUT)?] }))
+    }
+
+    /// Where `doc` has its texts, when it is a document of a pack that is carried.
+    fn carried(&self, carry: &Carry, doc: DocId) -> Result<Option<crate::store::Carried>> {
+        let (Some(pack), Some(row)) = (self.at[0].first(doc), self.at[1].first(doc)) else { return Ok(None) };
+        if !carry.contains(&pack) {
+            return Ok(None);
+        }
+        let (Some(input), Some(output)) = (self.has[0].first(doc), self.has[1].first(doc)) else {
+            return Err(crate::store::refuse(format!("the store is damaged: document {doc} is packed (pack {pack}, row {row}) and does not say if it has an input and an output")));
+        };
+        Ok(Some(crate::store::Carried { pack, row, has: [input, output], kept: None }))
+    }
+}
+
+/// The line of a carried span: the line of its facts, and where its texts are.
+fn carried_line(line: String, c: &crate::store::Carried) -> String {
+    format!("{line}\t{} {} {} {}", c.pack, c.row, c.has[0], c.has[1])
 }
 
 impl Export {
     /// The spans that `q` finds in the span index of `s`, by start: for a reader that has no `Store` (the source
     /// of an upgrade in place, `store/upgrade.rs`).
     pub(crate) fn spans_of(s: &Searcher, q: &dyn Query, fields: Fields) -> Result<Export> {
-        Export::new(s, q, fields, Kind::Spans, crate::owners::counts())
+        // No store, so no packs: a packed span is an error of the read, never an empty text.
+        Export::new(s, Set::none(), q, fields, Kind::Spans, crate::owners::counts())
+    }
+
+    /// `spans_of` for a source with packs (gate 9, docs/pack-design.md section 10). `packs`: of the commit of `s`.
+    /// A document of a pack in `carry` comes as `Entry::Carried` and no text of it is read; a document of another
+    /// pack is read through `packs`.
+    pub(crate) fn carrying(s: &Searcher, packs: Arc<Set>, carry: Carry, q: &dyn Query, fields: Fields) -> Result<Export> {
+        let mut export = Export::new(s, packs, q, fields, Kind::Spans, crate::owners::counts())?;
+        export.carry = Some(carry);
+        Ok(export)
     }
 
     /// The scores that `q` finds in the traces index of `s`.
     pub(crate) fn scores_of(s: &Searcher, q: &dyn Query, fields: Fields) -> Result<Export> {
-        Export::new(s, q, fields, Kind::Scores, crate::owners::counts())
+        Export::new(s, Set::none(), q, fields, Kind::Scores, crate::owners::counts())
     }
 
-    fn new(s: &Searcher, q: &dyn Query, fields: Fields, kind: Kind, counts: crate::owners::Counts) -> Result<Export> {
+    /// `packs`: of the commit of `s`. The export holds them until it ends, as it holds the segments.
+    fn new(s: &Searcher, packs: Arc<Set>, q: &dyn Query, fields: Fields, kind: Kind, counts: crate::owners::Counts) -> Result<Export> {
         let weight = q.weight(EnableScoring::disabled_from_searcher(s))?;
         let (mut owners, mut owner_ends) = (Vec::new(), Vec::new());
         if let Kind::Spans = kind {
@@ -547,7 +622,7 @@ impl Export {
             }
         }
         let blocks = SharedBlocks::new(UNPACKED_BYTES);
-        let texts = Texts::new(fields, Owners::Segments(owners, blocks.clone()), EXPORT_CACHE, counts);
+        let texts = Texts::new(fields, Owners::Segments(owners, blocks.clone()), EXPORT_CACHE, counts, packs).with_frames(Frames::new(EXPORT_FRAMES));
         let mut waiting = Vec::with_capacity(s.segment_readers().len());
         for (i, seg) in s.segment_readers().iter().enumerate() {
             let lo = match kind {
@@ -565,7 +640,7 @@ impl Export {
         }
         waiting.sort_by_key(|x| Reverse(x.0));
         // Only the segments are kept, not the searcher: a segment's files are free when the export has passed it.
-        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64, texts, owner_ends, blocks })
+        Ok(Export { fields, kind, weight, waiting, open: Vec::new(), heap: BinaryHeap::new(), pending: VecDeque::new(), batch: 64, back: false, texts, owner_ends, blocks, carry: None })
     }
 
     /// Finds the matching documents of a segment and puts it among the open ones.
@@ -589,7 +664,11 @@ impl Export {
         }
         rows.sort_unstable();
         self.heap.push(Reverse((rows[0].0, self.open.len())));
-        self.open.push(Some(Open { rows, at: 0, out: 0, store: seg.get_store_reader_shared(&self.blocks)?, seg }));
+        let packed = match (&self.carry, self.kind) {
+            (Some(_), Kind::Spans) => PackedColumns::open(&self.fields, &seg)?,
+            _ => None,
+        };
+        self.open.push(Some(Open { rows, at: 0, out: 0, store: seg.get_store_reader_shared(&self.blocks)?, seg, packed }));
         Ok(())
     }
 
@@ -623,6 +702,11 @@ impl Export {
     /// The stored document of a row as the value that `write` or `write_scores` takes, and its line.
     fn entry(&mut self, (_, slot, doc): (i64, usize, DocId)) -> Result<(Entry, String)> {
         let o = self.open[slot].as_ref().expect("a row keeps its segment open");
+        if let (Some(carry), Some(packed)) = (&self.carry, &o.packed) {
+            if let Some(c) = packed.carried(carry, doc)? {
+                return carried_entry(&self.fields, &o.store, doc, c);
+            }
+        }
         entry_of(&self.fields, self.kind, &o.store, doc, |d| self.texts.texts_of(&o.seg, doc, d))
     }
 
@@ -658,7 +742,7 @@ impl Export {
     /// threads that read the rows before and after (the rebuild of an upgrade in place). Not for a store with pieces
     /// (an owner of a text can be in a segment that these rows do not name). None: the end.
     pub(crate) fn rows(&mut self, n: usize) -> Result<Option<Rows>> {
-        let mut out = Rows { fields: self.fields, kind: self.kind, rows: Vec::with_capacity(n.min(CHUNK_ROWS)), segs: Vec::new(), at: 0, batch: n };
+        let mut out = Rows { fields: self.fields, kind: self.kind, rows: Vec::with_capacity(n.min(CHUNK_ROWS)), segs: Vec::new(), at: 0, batch: n, carry: self.carry.clone(), packed: Vec::new() };
         let mut place: HashMap<usize, usize> = HashMap::new();
         while out.rows.len() < n {
             let Some((_, slot, doc)) = self.next_row()? else { break };
@@ -688,7 +772,23 @@ impl Export {
         if rows.is_empty() {
             return Ok(None);
         }
-        let (lines, held, done) = read_rows(&rows, |r| (r.1, r.2), |r| read(self, r))?;
+        // Neighbour chunks have rows of the same frames. When these are more than the reader keeps, an order that is
+        // the same each time finds none of them: the oldest goes right before it is asked for. So every second chunk
+        // goes backwards, and begins with the frames that the chunk before ended with (docs/agent-pack-pages.md).
+        let mut places = Vec::with_capacity(rows.len());
+        self.back = !self.back;
+        for &(_, slot, doc) in &rows {
+            let o = self.open[slot].as_ref().expect("a row keeps its segment open");
+            places.push(match self.kind {
+                Kind::Spans if self.carry.is_some() && o.packed.as_ref().map(|p| p.carried(self.carry.as_ref().expect("checked"), doc)).transpose()?.flatten().is_some() => (None, (slot, doc)),
+                Kind::Spans => match self.texts.place(&o.seg, doc, (slot, doc))? {
+                    (Some((pack, row)), at) if self.back => (Some((!pack, !row)), at), // `!`: the largest first
+                    place => place,
+                },
+                Kind::Scores => (None, (slot, doc)),
+            });
+        }
+        let (lines, held, done) = read_rows(&rows, |i| places[i], |r| read(self, r))?;
         let n = lines.len();
         let mut out = Vec::with_capacity(n);
         for (line, &(_, slot, _)) in lines.into_iter().zip(&rows) {
@@ -717,12 +817,13 @@ impl Export {
     }
 }
 
-/// Reads rows in the order of the document store (`place`), so that rows of one block follow each other. It stops when
+/// Reads rows in the order of `place` (of the row with this number): the document store, then the packs
+/// (`Texts::place`), so that rows of one block or frame follow each other. It stops when
 /// the values hold `CHUNK_BYTES`: the answer is then the values of the rows from the first up to the first one not
 /// read, at least one. With them: the bytes of all that was read, and how many rows were.
-fn read_rows<R: Copy, T>(rows: &[R], place: impl Fn(&R) -> (usize, DocId), mut read: impl FnMut(R) -> Result<(usize, T)>) -> Result<(Vec<T>, usize, usize)> {
+fn read_rows<R: Copy, P: Ord, T>(rows: &[R], place: impl Fn(usize) -> P, mut read: impl FnMut(R) -> Result<(usize, T)>) -> Result<(Vec<T>, usize, usize)> {
     let mut by_place: Vec<usize> = (0..rows.len()).collect();
-    by_place.sort_unstable_by_key(|&i| place(&rows[i]));
+    by_place.sort_unstable_by_key(|&i| place(i));
     let mut values: Vec<Option<T>> = (0..rows.len()).map(|_| None).collect();
     let (mut held, mut done) = (0, 0);
     for i in by_place {
@@ -751,6 +852,9 @@ pub(crate) struct Rows {
     at: usize,
     /// Rows to try for the next part.
     batch: usize,
+    /// `Export::carry`, and for each segment of `segs` its packed columns once a row of it was read.
+    carry: Option<Carry>,
+    packed: Vec<Option<Option<PackedColumns>>>,
 }
 
 impl Rows {
@@ -764,17 +868,36 @@ impl Rows {
         if self.len() == 0 {
             return Ok(None);
         }
-        let (fields, kind, segs) = (self.fields, self.kind, &mut self.segs);
+        let (fields, kind, segs, carry, packed) = (self.fields, self.kind, &mut self.segs, &self.carry, &mut self.packed);
+        packed.resize_with(segs.len(), || None);
         let rows = &self.rows[self.at..(self.at + self.batch).min(self.rows.len())];
         let (part, _, done) = read_rows(
             rows,
-            |r| *r,
-            |(seg, doc)| {
-                let (seg, store) = &mut segs[seg];
+            |i| rows[i],
+            |(at, doc)| {
+                let (seg, store) = &mut segs[at];
                 let store = match store {
                     Some(s) => s,
                     None => store.insert(seg.get_store_reader(1)?),
                 };
+                if let (Some(carry), Kind::Spans) = (carry, kind) {
+                    let columns = match &mut packed[at] {
+                        Some(c) => c,
+                        none => none.insert(PackedColumns::open(&fields, seg)?),
+                    };
+                    if let Some(columns) = columns {
+                        match columns.carried(carry, doc)? {
+                            Some(c) => {
+                                let x = carried_entry(&fields, store, doc, c)?;
+                                return Ok((x.1.len(), x));
+                            }
+                            // These rows have no reader of packs (`Export::rows`): the caller takes them only when every
+                            // pack is carried. Never an empty text.
+                            None if columns.at[1].first(doc).is_some() => return Err(crate::store::refuse("a packed span whose pack is not carried was given to a reader with no packs".into())),
+                            None => {}
+                        }
+                    }
+                }
                 let x = entry_of(&fields, kind, store, doc, |_| Ok([None, None]))?;
                 Ok((x.1.len(), x))
             },
@@ -807,6 +930,17 @@ fn entry_of(fields: &Fields, kind: Kind, store: &StoreReader, doc: DocId, texts:
     })
 }
 
+/// A packed document that is carried: its facts as a span with no text, and its line (`carried_line`).
+fn carried_entry(fields: &Fields, store: &StoreReader, doc: DocId, c: crate::store::Carried) -> Result<(Entry, String)> {
+    let stored = Stored::read(store, doc)?;
+    let span = Parts::of(fields, &stored)?.exact_span([None, None])?;
+    if !(span.input.is_empty() && span.output.is_empty()) {
+        return Err(crate::store::refuse(format!("the store is damaged: span {:?} of trace {:?} is packed (pack {}, row {}) and has a stored text", span.span_id, span.trace_id, c.pack, c.row)));
+    }
+    let line = carried_line(span_line(&span)?, &c);
+    Ok((Entry::Carried(Box::new(span), c), line))
+}
+
 /// The bindings and the server move an export to other threads.
 const _: fn() = || {
     fn is_send<T: Send>() {}
@@ -819,7 +953,7 @@ impl Iterator for Export {
         let res = self.chunk();
         if res.is_err() {
             (self.waiting, self.open, self.heap, self.pending, self.owner_ends) = Default::default(); // nothing more after an error
-            self.texts = Texts::new(self.fields, Owners::Segments(Vec::new(), self.blocks.clone()), 0, crate::owners::counts());
+            self.texts = Texts::new(self.fields, Owners::Segments(Vec::new(), self.blocks.clone()), 0, crate::owners::counts(), Set::none());
         }
         res.transpose()
     }

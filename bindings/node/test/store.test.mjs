@@ -162,6 +162,24 @@ test('dropBefore removes old spans by whole hours; retentionMs does it on a time
   await assert.rejects(Store.open(newDir(), { retentionMs: -1 }), /invalid value: integer `-1`/)
 })
 
+test('packAfterMs turns the tight pack on; without it a store has no folder of packs', async () => {
+  const [off, on] = [newDir(), newDir()]
+  const span = { traceId: 'a', spanId: 'r', kind: 'agent_run', startedAt: Date.now(), input: 'a made-up question', output: 'a made-up answer' }
+  for (const [dir, opts] of [[off, quiet], [on, { ...quiet, packAfterMs: 7 * 24 * 3_600_000 }]]) {
+    const s = await Store.open(dir, opts)
+    await s.write([span])
+    await s.commit()
+    assert.equal((await s.getSpan({ traceId: 'a', spanId: 'r' })).input, 'a made-up question')
+    await s.close()
+  }
+  // Off: nothing of the packs is in the folder. (On: a span of now is not old enough, so no pack is made here.)
+  assert.equal(fs.existsSync(path.join(off, 'packs')), false)
+  await assert.rejects(Store.open(newDir(), { packAfterMs: -1 }), /invalid value: integer `-1`/)
+  // The engine refuses 0, so this fails when the package does not give the option to the engine.
+  const zero = newDir()
+  await assert.rejects(Store.open(zero, { packAfterMs: 0 }), /the tight pack: .* must be more than 0/)
+})
+
 test('deleteTraces removes whole traces by user, session, ids and filter; purgeDeleted takes the bytes off the disk', async () => {
   const dir = newDir()
   const s = await Store.open(dir, { ...quiet, compression: 'lz4' })
@@ -596,6 +614,7 @@ test('errors: invalid input is a rejected Promise with the error text, and the s
     [() => s.aggregate({ groupBy: 'all', metrics: ['tokens'] }), /unknown variant `tokens`/],
     [() => s.getTrace(5), /invalid type: integer `5`, expected a string/],
     [() => Store.open(newDir(), { readonly: true }), /unknown field `readonly`/],
+    [() => Store.open(newDir(), { packAfter: 1000 }), /unknown field `packAfter`/], // no public option makes a pack
     [() => Store.open(newDir(), { compression: { zstd: 99 } }), /zstd level must be 1 to 22/],
     [() => Store.open(newDir(), { durability: 'fast' }), /unknown variant `fast`/],
     [() => Store.open(undefined), /path must be a string/],

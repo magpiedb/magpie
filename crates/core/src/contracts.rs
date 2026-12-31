@@ -35,6 +35,7 @@ use tantivy::columnar::{Column, StrColumn};
 use tantivy::query::{BooleanQuery, Query, TermSetQuery};
 use tantivy::{DocId, Searcher, SegmentOrdinal, SegmentReader, Term};
 
+use crate::packs::At;
 use crate::query::{check_levels, DistinctNum, InNumSet, Levels, NumRange, NumSet, Plan, Text};
 use crate::span::{f, DOC_TRACE};
 use crate::steps::{attribute_path_ok, columns, Budget, Charge, Cut, Pattern, RawRow, Rows, SameField, Scalar, StepRows, TraceData, Values, Walk, WithParent, MAX_STEPS};
@@ -1037,9 +1038,9 @@ impl Store {
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
         let _after = After(self.terms());
         self.still_live()?;
-        let (spans, s) = self.both();
+        let (spans, s, packs) = self.all();
         crate::store::testing::after_contract_snapshot();
-        Ok(self.run_contract(&spans, &s, c, None, &HashSet::new())?.report)
+        Ok(self.run_contract(&At::new(&spans, &packs), &spans, &s, c, None, &HashSet::new())?.report)
     }
 
     /// Checks 1 to 8 contracts against one commit: every contract is checked for its rules first, and each has its
@@ -1054,9 +1055,9 @@ impl Store {
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
         let _after = After(self.terms());
         self.still_live()?;
-        let (spans, s) = self.both();
+        let (spans, s, packs) = self.all();
         crate::store::testing::after_contract_snapshot();
-        cs.iter().map(|c| Ok(self.run_contract(&spans, &s, c, None, &HashSet::new())?.report)).collect()
+        cs.iter().map(|c| Ok(self.run_contract(&At::new(&spans, &packs), &spans, &s, c, None, &HashSet::new())?.report)).collect()
     }
 
     /// Checks a contract against traces whose verdict is known (`VerifyQuery`), on one commit.
@@ -1065,10 +1066,10 @@ impl Store {
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
         let _after = After(self.terms());
         self.still_live()?;
-        let (spans, s) = self.both();
+        let (spans, s, packs) = self.all();
         crate::store::testing::after_contract_snapshot();
         let ids: HashSet<&str> = v.known_failures.iter().chain(&v.known_successes).map(String::as_str).collect();
-        let mut run = self.run_contract(&spans, &s, &v.contract, v.held_out.as_ref(), &ids)?;
+        let mut run = self.run_contract(&At::new(&spans, &packs), &spans, &s, &v.contract, v.held_out.as_ref(), &ids)?;
         // Where each id is: no summary, or not in the population, or in it.
         let (summaries, scan_stopped) = self.summaries_of(&s, &ids)?;
         if scan_stopped {
@@ -1076,7 +1077,7 @@ impl Store {
             run.report.limit_hit = Some(LimitHit::StoredBytes);
             run.unchecked_labeled = true;
         }
-        let population = self.population(&spans, &s, &v.contract, v.held_out.as_ref())?;
+        let population = self.population(&At::new(&spans, &packs), &spans, &s, &v.contract, v.held_out.as_ref())?;
         let nums: NumSet = summaries.values().fold(NumSet::default(), |mut set, n| {
             set.insert(*n);
             set
@@ -1170,30 +1171,30 @@ impl Store {
     }
 
     /// The summaries of the population of a contract: `scope`, `heldOut`, and a `forEach` span. None: no trace.
-    fn population(&self, spans: &Searcher, s: &Searcher, c: &Contract, held_out: Option<&TraceFilter>) -> Result<Option<Box<dyn Query>>> {
+    fn population(&self, at: &At, spans: &Searcher, s: &Searcher, c: &Contract, held_out: Option<&TraceFilter>) -> Result<Option<Box<dyn Query>>> {
         let mut all = Vec::new();
-        self.plan_filter(&c.scope, &mut all)?;
+        self.plan_filter(at, &c.scope, &mut all)?;
         if let Some(h) = held_out {
-            self.plan_filter(h, &mut all)?;
+            self.plan_filter(at, h, &mut all)?;
         }
         if let Some(a) = &c.for_each {
-            self.plan_spans(std::slice::from_ref(&a.span), &mut all)?;
+            self.plan_spans(at, std::slice::from_ref(&a.span), &mut all)?;
         }
         self.resolve(spans, s, Plan::All(all))
     }
 
     /// The check of one contract on one commit. `labeled`: the traces whose evidence is kept whole (a verify).
-    fn run_contract(&self, spans: &Searcher, s: &Searcher, c: &Contract, held_out: Option<&TraceFilter>, labeled: &HashSet<&str>) -> Result<Run> {
+    fn run_contract(&self, at: &At, spans: &Searcher, s: &Searcher, c: &Contract, held_out: Option<&TraceFilter>, labeled: &HashSet<&str>) -> Result<Run> {
         let lim = LIMITS.with(Cell::get);
         let compiled = Compiled::new(c);
         let patterns: Vec<Pattern> = compiled.branches.iter().map(|b| Pattern::with_max(b, MAX_STEPS + 1)).collect::<Result<_>>()?;
         // Every query is built before any runs: a filter that cannot be built is an error even when no trace is in
         // scope.
-        let anchor_q = c.for_each.as_ref().map(|a| self.build(&a.span)).transpose()?;
+        let anchor_q = c.for_each.as_ref().map(|a| self.build(at, &a.span)).transpose()?;
         let first = usize::from(c.for_each.is_some());
-        let step_q: Vec<Vec<Box<dyn Query>>> = compiled.branches.iter().map(|b| b[first..].iter().map(|st| self.build(&st.span)).collect::<Result<_>>()).collect::<Result<_>>()?;
-        let cost_q = compiled.cost.as_ref().map(|(f, _)| self.build(f)).transpose()?;
-        let population = self.population(spans, s, c, held_out)?;
+        let step_q: Vec<Vec<Box<dyn Query>>> = compiled.branches.iter().map(|b| b[first..].iter().map(|st| self.build(at, &st.span)).collect::<Result<_>>()).collect::<Result<_>>()?;
+        let cost_q = compiled.cost.as_ref().map(|(f, _)| self.build(at, f)).transpose()?;
+        let population = self.population(at, spans, s, c, held_out)?;
         let mut run = Run {
             report: CheckReport {
                 verdict: Verdict::Unknown,

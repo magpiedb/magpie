@@ -68,9 +68,10 @@ use tonic::codec::CompressionEncoding;
 
 /// The options of a store that a server has open, where a flag says nothing else: no bulk loads
 /// (`Options::load_memory_bytes`, D599). A server takes many small writes and answers while it does; a load would
-/// hold its spans back for seconds and take its memory. `magpie-server import` turns them on.
+/// hold its spans back for seconds and take its memory. `magpie-server import` turns them on. The reason of failed pack
+/// work goes to the log (a tenant store: with its name, `tenants.rs`).
 pub fn store_options() -> magpiedb::Options {
-    magpiedb::Options { load_memory_bytes: Some(0), ..magpiedb::Options::default() }
+    magpiedb::Options { load_memory_bytes: Some(0), on_pack_error: Some(say::log_pack_errors(None)), ..magpiedb::Options::default() }
 }
 
 /// The value of `--pieces`: `on` or `off`, and `true` or `false` as every switch of the server takes after a `=`.

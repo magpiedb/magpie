@@ -1,8 +1,10 @@
 //! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D431, and D545 to D547 of ANU-136).
 //!
 //! The copy is the last commit of the store: both `meta.json` at one write-log number, and the segment files that
-//! they name. Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them is a
-//! whole store as of that commit, whatever the writer does meanwhile. Nothing else of the folder is copied: not the
+//! they name, and the pack files that the payload of the span index names (docs/pack-design.md section 10; a build
+//! with packs only). Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them
+//! is a whole store as of that commit, whatever the writer does meanwhile. Of `packs/` only the named files are
+//! copied: never the files of a pack job in work, which hold text too. Nothing else of the folder is copied: not the
 //! write log (every record up to the commit is in the indexes, and the records after it are not part of the
 //! backup), not the spool, the locks, the mark of a damaged log, or the note and the lock of an S3 writer.
 //!
@@ -250,6 +252,9 @@ fn snapshot(root: &Path, from: &Path, waiting: &mut dyn FnMut(&str)) -> Result<S
             (Some(a), Some(b)) if a == b => {
                 let [spans_meta, traces_meta] = metas.clone();
                 let point = CommitPoint { wal_seq: a, spans_meta, traces_meta };
+                if let Some(between) = testing::BACKUP_READ.with_borrow_mut(|b| b.take()) {
+                    between();
+                }
                 match open_all(from, &point)? {
                     Ok(files) => return Ok(Snapshot { point, files }),
                     Err(gone) => Some(gone),
@@ -452,7 +457,25 @@ impl Drop for Unfinished<'_> {
 /// A flush of a folder: the names in it are on stable storage (on macOS a full flush of the drive, `F_FULLFSYNC`,
 /// which puts every file that was written before with a plain `fsync` there too).
 fn flush_folder(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    File::open(dir)?.sync_all()?;
+    tell_flushed(dir);
+    Ok(())
+}
+
+/// The data of a file of the copy goes to the disk (`dir::to_disk`).
+fn file_to_disk(file: &File, path: &Path) -> io::Result<()> {
+    crate::dir::to_disk(file)?;
+    tell_flushed(path);
+    Ok(())
+}
+
+/// The tests read what a backup flushed, in order (`testing::BACKUP_FLUSHED`).
+fn tell_flushed(path: &Path) {
+    testing::BACKUP_FLUSHED.with_borrow_mut(|f| {
+        if let Some(f) = f {
+            f.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()));
+        }
+    });
 }
 
 /// The bytes of a read and a write of the copy.
@@ -462,6 +485,11 @@ const CHUNK: usize = 1 << 20;
 /// removes the mark. Returns the count of files copied (both `meta.json` included).
 fn copy(snap: &Snapshot, to: &Path, steps: &mut Steps) -> Result<usize> {
     fs::create_dir(to.join(TRACES_DIR)).map_err(|e| full(e, to))?;
+    // The packs of the commit (docs/pack-design.md section 10): only a store with packs has the folder.
+    let packs = snap.files.iter().any(|h| h.rel.starts_with(crate::packs::DIR));
+    if packs {
+        fs::create_dir(to.join(crate::packs::DIR)).map_err(|e| full(e, to))?;
+    }
     let mut buf = vec![0u8; CHUNK];
     let mut copied = 0usize;
     for h in &snap.files {
@@ -491,6 +519,9 @@ fn copy(snap: &Snapshot, to: &Path, steps: &mut Steps) -> Result<usize> {
         steps.step("meta");
     }
     flush_folder(&to.join(TRACES_DIR))?;
+    if packs {
+        flush_folder(&to.join(crate::packs::DIR))?;
+    }
     flush_folder(to)?;
     steps.step("flush");
     crate::door::write_record(to).map_err(|e| match e {
@@ -538,7 +569,7 @@ fn copy_file(h: &Held, to: &Path, buf: &mut [u8]) -> io::Result<()> {
         return Err(io::Error::other(format!("{}: {n} bytes copied, the file had {} when it was opened", h.rel.display(), h.len)));
     }
     crate::dir::release_slack(&out)?;
-    crate::dir::to_disk(&out)
+    file_to_disk(&out, to)
 }
 
 /// A new file with these bytes, moved to the disk.

@@ -410,14 +410,26 @@ fn json_lines(chunks: impl Iterator<Item = Result<String, Error>> + Send + 'stat
 }
 
 /// Where the store is. With `--s3`: the newest manifest, what was uploaded or fetched, and "fenced" (README "S3").
-/// And the size of the request's store: `spans`, `traces`, `diskBytes` (D231; the viewer shows them).
+/// And the size of the request's store: `spans`, `traces`, `diskBytes` (D231; the viewer shows them), and its packs
+/// (`--pack-after`, `packs`: all 0 in a store that never made one).
 async fn storage(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
-    let (spans, traces, disk) = srv.blocking(tenant(&h)?, false, |s| (s.span_count(), s.trace_count(), s.disk_bytes())).await?;
+    let (spans, traces, disk, packs) = srv.blocking(tenant(&h)?, false, |s| (s.span_count(), s.trace_count(), s.disk_bytes(), s.pack_status())).await?;
     let mut out = srv.storage();
     out["spans"] = spans.into();
     out["traces"] = traces.into();
     out["diskBytes"] = disk?.into();
+    out["packs"] = packs_json(&packs?);
     Ok(Json(out))
+}
+
+/// The packs of a store in `GET /v1/storage`. `lastError` can name a trace: this
+/// answer is for the key of that store alone.
+fn packs_json(p: &magpiedb::PackStatus) -> Value {
+    serde_json::json!({
+        "count": p.packs, "bytes": p.bytes, "rows": p.rows, "rowsLive": p.rows_live, "rowsDead": p.rows_dead, "rowsEmptied": p.rows_emptied,
+        "jobsDone": p.jobs_done, "jobsCancelled": p.jobs_cancelled, "jobsFailed": p.jobs_failed, "tracesOverLimit": p.traces_over_limit,
+        "lastPackMs": p.last_pack_ms, "lastError": p.last_error,
+    })
 }
 
 /// What the mask policy (`--mask`) replaced in this store since the store opened: counts per rule, never a value.

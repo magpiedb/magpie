@@ -341,7 +341,7 @@ Not designed here. On the backlog list (Anurag, 2026-12-02).
 
 # PART B. The upgrade in place (ANU-118). Version 3
 
-**Built but the relink: gates L, R, N and C (2026-12-12), S and M (2026-12-13). The text below is the design as it was written; the "Built" notes say where the code differs.** Version 3 (2026-12-11) is part B of version 2.1 brought to the code of today (`a585f1a0`, store format 14, release 0.1.0 published from `057a1bcc`, tag `v0.1.0`) and made buildable: the gates are in B12, in build order. Every statement about the code names its file and function, read on `a585f1a0`. Every time, size and memory number is **not measured**. The decisions are `D512` to `D525` in `docs/PLAN.md` (PROPOSED).
+**Built: gates L, R, N and C (2026-12-12), S and M (2026-12-13), and the relink (2026-12-29, with the first real format step, 14 to 15: D-pack-fs-1 to D-pack-fs-4, F231).** The text below is the design as it was written; the "Built" notes say where the code differs.** Version 3 (2026-12-11) is part B of version 2.1 brought to the code of today (`a585f1a0`, store format 14, release 0.1.0 published from `057a1bcc`, tag `v0.1.0`) and made buildable: the gates are in B12, in build order. Every statement about the code names its file and function, read on `a585f1a0`. Every time, size and memory number is **not measured**. The decisions are `D512` to `D525` in `docs/PLAN.md` (PROPOSED).
 
 Part B of version 2.1: `git show a585f1a0:docs/DESIGN-UPGRADE.md`.
 
@@ -588,6 +588,8 @@ A kill does not test this order; a test that notes the steps does (as `magpie_s3
 - Built as: hard links into `gen-N+1` to every file that the two `meta.json` name (`CommitPoint::files`; a copy where a link fails, flushed: B4); new `meta.json` made from Tantivy's `IndexMeta` with the schema of the build and the payload of the new number; `.managed.json`; the tail. A source that is apart stays apart, and the open of Recover repairs it. Hard links are safe because a named file never changes (B0.2 fact 8): the old generation and the new one share bytes, and a merge of the new one writes new files.
 - Verify for a relink: the same sums as a rebuild (it reads every stored document), or only the counts: decided when a relink is built.
 
+**Built (2026-12-29, `store/upgrade.rs` `relink` and `verify_links`).** The step from 14 to 15 is the first relink. Verify compares identity, not content: the segments of each index, and each named file as the same file or a copy with the same bytes. No checksum of the source runs. The test format (16) is still a rebuild. The text below is the design of before.
+
 Losing the relink loses only the cheap way; a rebuild is a whole upgrade by itself. **The relink is NOT built in phase 2 (the review's point 10, accepted): the test format of gate N is a rebuild only. The relink stays here as an option for the first real format change that fits C1 to C5.** One more rule for that day: **never hard-link a file of the write log.** `Wal::open` truncates a file with the name of its next record (`new_file`) and appends to it: through a hard link that would change the source.
 
 ## B7. The tail, and a change of the log form
@@ -652,7 +654,7 @@ The example of the review of version 1: a trace with `café`; the old tokenizer 
 - **An empty folder and `auto`:** the download is an older store, whose record has the older number, and the note has `download_of`: the writer whose manifest it is. After the upgrade the folder is taken only when the newest manifest is still by that writer and the folder holds its last write. Without that note a stop between the upgrade and the claim would leave a folder that belongs to nobody.
 - **A hole that the design did not see:** an upload that is longer than the lease let another writer take the store (the lease was renewed only between two uploads; also in 0.1.0). The first upload after an upgrade is the whole store. The lease is renewed while files go up now.
 - **The command on the folder of an S3 writer** is the right way and not refused (point 4 of the review): the upgrade is local, and the line says what the bucket still has and what comes next.
-- **The uploader after a relink** is not read: no relink is built.
+- **The uploader after a relink** (read and run, 2026-12-29): `Uploader::upload` takes a file as uploaded by its NAME, from the manifest that the writer claimed. A relink keeps the names, so the new manifests name the objects of the old writer and only new files go up (`upgrade_of_a_writer_and_its_readers`: 33 objects shared).
 
 ## B10. Going back (downgrade)
 

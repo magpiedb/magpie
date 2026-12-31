@@ -564,6 +564,8 @@ struct S3File {
     /// `block_prefix` of the key.
     cached: String,
     len: u64,
+    /// A pack: from here to its last byte is what an open reads (`FileAt::end`). The length of the file: every other file.
+    end_from: u64,
 }
 
 impl Drop for S3File {
@@ -611,16 +613,30 @@ impl FileHandle for S3File {
             while j < blocks.len() && blocks[j].is_none() {
                 j += 1;
             }
-            let from = (first + i as u64) * bs;
-            let to = ((first + j as u64) * bs).min(self.len);
+            // The end of a pack: the first read of it (the footer) brings all that the open reads next, in this one request.
+            let (mut lo, mut hi) = (first + i as u64, first + j as u64);
+            if self.end_from < self.len && hi * bs > self.end_from {
+                let there = |b: u64| self.r.cache.lock().unwrap().touch(&name(b));
+                while i == 0 && lo > self.end_from / bs && !there(lo - 1) {
+                    lo -= 1;
+                }
+                while hi < self.len.div_ceil(bs) && !there(hi) {
+                    hi += 1;
+                }
+            }
+            let from = lo * bs;
+            let to = (hi * bs).min(self.len);
             let data = self.r.get(&self.key, from..to)?;
             if data.len() as u64 != to - from {
                 return Err(io::Error::other(format!("{}: asked for {from}..{to}, got {} bytes", self.key, data.len())));
             }
             for (k, chunk) in data.chunks(bs as usize).enumerate() {
                 // A cache that cannot take the block (disk full) does not fail the read.
-                let _ = self.r.cache.lock().unwrap().put(&name(first + (i + k) as u64), chunk, self.r.tmp.fetch_add(1, Relaxed));
-                blocks[i + k] = Some(chunk.to_vec());
+                let b = lo + k as u64;
+                let _ = self.r.cache.lock().unwrap().put(&name(b), chunk, self.r.tmp.fetch_add(1, Relaxed));
+                if let Some(place) = b.checked_sub(first).and_then(|at| blocks.get_mut(at as usize)) {
+                    *place = Some(chunk.to_vec());
+                }
             }
             i = j;
         }
@@ -646,7 +662,7 @@ impl Directory for S3Dir {
         let at = self.r.at(&name).ok_or_else(|| OpenReadError::FileDoesNotExist(path.into()))?;
         let cached = block_prefix(&at.key);
         *self.r.cache.lock().unwrap().open.entry(cached.clone()).or_default() += 1;
-        Ok(Arc::new(S3File { r: self.r.clone(), key: at.key, cached, len: at.size }))
+        Ok(Arc::new(S3File { r: self.r.clone(), key: at.key, cached, len: at.size, end_from: at.size.saturating_sub(at.end.unwrap_or(0)) }))
     }
     fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
         if path != Path::new("meta.json") {

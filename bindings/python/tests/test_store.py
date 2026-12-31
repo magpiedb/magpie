@@ -218,6 +218,22 @@ class StoreTest(unittest.TestCase):
         with self.assertRaisesRegex(MagpieError, "invalid value: integer `-1`"):
             Store.open(new_dir(), retention_ms=-1)
 
+    def test_pack_after_ms_turns_the_tight_pack_on_and_without_it_a_store_has_no_folder_of_packs(self):
+        off, on = new_dir(), new_dir()
+        span = {"traceId": "a", "spanId": "r", "kind": "agent_run", "startedAt": int(time.time() * 1000), "input": "a made-up question", "output": "a made-up answer"}
+        for d, more in ((off, {}), (on, {"pack_after_ms": 7 * 24 * 3_600_000})):
+            with Store.open(d, **more, **QUIET) as s:
+                s.write([span])
+                s.commit()
+                self.assertEqual(s.get_span({"traceId": "a", "spanId": "r"})["input"], "a made-up question")
+        # Off: nothing of the packs is in the folder. (On: a span of now is not old enough, so no pack is made here.)
+        self.assertFalse(os.path.exists(os.path.join(off, "packs")))
+        with self.assertRaisesRegex(MagpieError, "invalid value: integer `-1`"):
+            Store.open(new_dir(), pack_after_ms=-1)
+        # The engine refuses 0, so this fails when the package does not give the option to the engine.
+        with self.assertRaisesRegex(MagpieError, "the tight pack: .* must be more than 0"):
+            Store.open(new_dir(), pack_after_ms=0)
+
     def test_delete_trace_removes_spans_scores_and_summary(self):
         with filled() as s:
             s.write_scores([{"traceId": "t2", "name": "q", "value": 1, "at": 1}])
@@ -630,6 +646,7 @@ class StoreTest(unittest.TestCase):
                 (lambda: s.get_trace(5), "invalid type: integer `5`, expected a string"),
                 (lambda: Store.open(new_dir(), readonly=True), "unknown field `readonly`"),
                 (lambda: Store.open(new_dir(), readOnly=True), "unknown field `readOnly`"),
+                (lambda: Store.open(new_dir(), pack_after=1000), "unknown field `pack_after`"),  # no public option makes a pack
                 (lambda: Store.open(new_dir(), compression={"zstd": 99}), "zstd level must be 1 to 22"),
                 (lambda: Store.open(new_dir(), durability="fast"), "unknown variant `fast`"),
                 (lambda: Store.open(new_dir(), commit_interval=0.5), "invalid type: floating point `0.5`"),

@@ -1,0 +1,10 @@
+upgrade-from-release: old: magpie-server 0.4.0 (store format 14, GenAI mapping v4)
+upgrade-from-release: new: magpie-server 0.4.0 (store format 15, GenAI mapping v4)
+upgrade-from-release: 1. the 0.4.0 server stored 75 spans
+upgrade-from-release: 2. --check: needs an upgrade, no file changed
+upgrade-from-release: 3. the new server does not start, names the command, no file changed
+upgrade-from-release: 4. after an upgrade killed at each of 12 steps the 0.4.0 server answers 75 spans
+upgrade-from-release: 5. upgraded; the 0.4.0 server is refused (magpie-server: cannot open store <work>/from-release2/store: io: /tmp/claude-0/-home-us...), no file changed
+upgrade-from-release: 6. the new server answers 75 spans and took a run (78 spans)
+upgrade-from-release: 7. after --undo --lose-writes the 0.4.0 server answers 75 spans
+upgrade-from-release: OK

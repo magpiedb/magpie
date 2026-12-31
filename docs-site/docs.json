@@ -138,6 +138,7 @@
               "operations/keys-tls",
               "operations/tenants",
               "operations/data-lifecycle",
+              "operations/tight-pack",
               "operations/deletes",
               "operations/masking",
               "operations/backup-import",

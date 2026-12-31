@@ -174,7 +174,7 @@ fn check_json(c: &UpgradeCheck) -> Value {
     json!({
         "action": "check", "from": c.from, "to": c.to, "needed": c.needed, "kind": c.kind, "generation": c.generation,
         "sourceBytes": c.source_bytes, "tailBytes": c.tail_bytes, "tailRecords": c.tail_records, "deletesByFilter": c.deletes_by_filter,
-        "queriesChange": c.queries_change, "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room,
+        "queriesChange": c.queries_change, "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room, "needBytesWithCopies": c.need_bytes_with_copies,
         "oldCopyBytes": c.old_copy_bytes, "oldCopySinceMs": c.old_copy_since_ms, "canUndo": c.can_undo, "leftovers": leftovers(c),
     })
 }
@@ -200,7 +200,11 @@ fn cmd(flags: &str, dir: &Path) -> String {
 pub fn check_line(dir: &Path, c: &UpgradeCheck) -> String {
     let mut line = if c.needed {
         let room = match (c.need_bytes, c.free_bytes) {
-            (Some(need), Some(free)) if c.enough_room => format!("It needs {} MB free on the volume of the store, and {} MB are free: enough room.", mb(need), mb(free)),
+            (Some(need), Some(free)) if c.enough_room => {
+                // A relink on a volume that may make no hard link (`UpgradeCheck::need_bytes_with_copies`).
+                let copies = c.need_bytes_with_copies.filter(|n| *n > free).map_or(String::new(), |n| format!(" if the volume makes hard links, as most do. Where it makes none, the upgrade copies the files and needs {} MB", mb(n)));
+                format!("It needs {} MB free on the volume of the store, and {} MB are free: enough room{copies}.", mb(need), mb(free))
+            }
             (Some(need), Some(free)) => format!("NOT ENOUGH ROOM: it needs {} MB free on the volume of the store, and {} MB are free. Free {} MB first.", mb(need), mb(free), mb(need - free)),
             _ => "The volume gives no numbers of free space: the room was not checked.".to_string(),
         };
@@ -267,8 +271,14 @@ fn done_line(action: Action, dir: &Path, r: &UpgradeReport) -> String {
             } else {
                 String::new()
             };
+            // A relink copies no span: the new store has the files of the old one under a second name.
+            let (work, copy) = if r.kind == "relink" {
+                ("are in the files of before, which were kept as they are", ", the same files on the disk under their old names: it takes no room of its own until the store writes them again")
+            } else {
+                ("of the old files were written again and checked against them", "")
+            };
             format!(
-                "upgraded: {} now has format version {} (it had {}): {} spans and {} scores of the old files were written again and checked against them, then {} records of the write log were applied.{not_run} Now: start the server of this build. The old files are kept as the old copy ({} MB): when you are sure, free them with {}; to go back, run {}. An older release of Magpie now refuses this store.",
+                "upgraded: {} now has format version {} (it had {}): {} spans and {} scores {work}, then {} records of the write log were applied.{not_run} Now: start the server of this build. The old files are kept as the old copy ({} MB{copy}): when you are sure, free them with {}; to go back, run {}. An older release of Magpie now refuses this store.",
                 dir.display(),
                 r.to,
                 r.from,
@@ -281,7 +291,7 @@ fn done_line(action: Action, dir: &Path, r: &UpgradeReport) -> String {
             )
         }
         Action::Finalize if r.old_copy_bytes == 0 => format!("nothing to do: {} has no old copy. Nothing was changed.", dir.display()),
-        Action::Finalize => format!("finalized: the old copy of {} is removed ({} MB freed). There is no undo any more. Nothing more to do.", dir.display(), mb(r.old_copy_bytes)),
+        Action::Finalize => format!("finalized: the old copy of {} is removed ({} MB of files; a file that the store uses too, under its new name, frees no room). There is no undo any more. Nothing more to do.", dir.display(), mb(r.old_copy_bytes)),
         Action::Undo { .. } => format!(
             "undone: {} has format version {} again (the files as they were before the upgrade), and the new files are removed ({} MB). {} Now: start the release of Magpie that wrote the store.",
             dir.display(),

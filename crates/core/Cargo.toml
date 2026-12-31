@@ -15,7 +15,9 @@ categories = ["database-implementations", "development-tools::debugging"]
 # `magpiedb_repo`, without which the crate refuses its test features (below): out of the package, a build from
 # crates.io never has it (D340). `cargo package --list -p magpiedb` shows what goes in; `.github/package-check.sh`
 # builds against the package as a user of crates.io would.
-exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md", "tests/", "/build.rs"]
+# `docs/` has the design pages and the instruction files of the engine, for the people and the agents who build it:
+# not in the package. `examples/pack-check.rs` is a tool of this repo for one pack file: not in the package.
+exclude = ["AGENTS.md", "CLAUDE.md", "docs/", "tests/", "/build.rs", "examples/"]
 
 [features]
 # The five features below are for the tests of this repository only. Cargo cannot leave a feature out of the

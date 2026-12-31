@@ -1,5 +1,10 @@
-//! Gate F of the upgrade design (docs/DESIGN-UPGRADE.md A4, Linear ANU-82): stores of the release format, checked
+//! Gate F of the upgrade design (docs/DESIGN-UPGRADE.md A4, Linear ANU-82): stores of each release format, checked
 //! into `testdata/stores/`, and the tests that every later build must pass on them. Made-up data only.
+//!
+//! Two formats have fixtures: `v14-*` (releases 0.1.0 to 0.4.0) and `v15-*` (release 0.5.0, the tight pack; made by
+//! this file at the format step, D-pack-fs-5). The same writes made both, so their expected files are byte for byte
+//! the same, but the `format` of `seed.json`. A build of 15 upgrades a `v14` fixture in place at its open (a relink);
+//! a build of the test format 16 upgrades both (a rebuild).
 //!
 //! - `v14-clean`: closed clean.
 //! - `v14-damaged`: the same writes, but the process stopped between the two commits of its last commit
@@ -36,8 +41,12 @@ use tantivy::directory::MmapDirectory;
 mod folder;
 use folder::{changes, copy_dir, files};
 
-/// The fixtures of this release format: `testdata/stores/<RELEASE>-<case>`.
-const RELEASE: &str = "v14";
+/// The fixtures that the maker of this file makes: `testdata/stores/<RELEASE>-<case>`, the format of the release
+/// that this source is (a build with the test feature `test-next-format` makes them in its own format, under this
+/// name: only their expected files are compared).
+const RELEASE: &str = "v15";
+/// Every release format with fixtures, the oldest first. A later build must keep all of them.
+const RELEASES: [&str; 2] = ["v14", RELEASE];
 /// The number in the record and the payloads of `newer`.
 const LATER: u64 = u32::MAX as u64;
 const T0: i64 = 1_764_000_000_000;
@@ -58,7 +67,11 @@ fn root() -> PathBuf {
 }
 
 fn fixture(case: &str) -> PathBuf {
-    root().join(format!("{RELEASE}-{case}"))
+    fixture_of(RELEASE, case)
+}
+
+fn fixture_of(release: &str, case: &str) -> PathBuf {
+    root().join(format!("{release}-{case}"))
 }
 
 fn dir(name: &str) -> PathBuf {
@@ -67,11 +80,11 @@ fn dir(name: &str) -> PathBuf {
     d
 }
 
-/// In a build of a later format (today: the test feature `test-next-format`, format 15) an open for writing
-/// upgrades a fixture in place first (`Upgrade::Auto`): "whatever its upgrade is, with no step of a person".
+/// In a build of a later format than a fixture has, an open for writing upgrades the fixture in place first
+/// (`Upgrade::Auto`): "whatever its upgrade is, with no step of a person". (A store of this build's format: the
+/// option does nothing.)
 fn opts() -> Options {
-    let upgrade = if testing::NEXT_FORMAT { magpiedb::Upgrade::Auto } else { magpiedb::Upgrade::Never };
-    Options { commit_interval: None, durability: Durability::Os, pieces: false, upgrade, ..Options::default() }
+    Options { commit_interval: None, durability: Durability::Os, pieces: false, upgrade: magpiedb::Upgrade::Auto, ..Options::default() }
 }
 
 // ---------------------------------------------------------------- the writes
@@ -376,29 +389,32 @@ fn fixtures_are_what_their_seed_makes() -> Result<()> {
 #[test]
 fn a_later_build_keeps_the_release_fixtures() -> Result<()> {
     let _one = one();
-    for case in ["clean", "damaged"] {
-        let want = (std::fs::read_to_string(fixture(case).join("expected.jsonl"))?, std::fs::read_to_string(fixture(case).join("expected-traces.jsonl"))?);
-        let copy = dir(&format!("keep-{case}"));
-        copy_dir(&fixture(case), &copy);
-        let st = Store::open(&copy, opts()).unwrap_or_else(|e| {
-            panic!("{case}: the fixture of format {RELEASE} does not open: {e}. Before release 1 a change of the format number makes the fixtures again (fixtures.rs, a decision in docs/PLAN.md); after release 1 a build must open them.")
-        });
+    for (release, case) in RELEASES.iter().flat_map(|r| ["clean", "damaged"].map(|c| (*r, c))) {
+        let fixture = fixture_of(release, case);
+        let want = (std::fs::read_to_string(fixture.join("expected.jsonl"))?, std::fs::read_to_string(fixture.join("expected-traces.jsonl"))?);
+        let copy = dir(&format!("keep-{release}-{case}"));
+        copy_dir(&fixture, &copy);
+        let st = Store::open(&copy, opts()).unwrap_or_else(|e| panic!("{case}: the fixture of format {release} does not open: {e}. A build must open the fixtures of every release from `door::OLDEST_SOURCE` on, by an upgrade in place if their format is older."));
         let got = answers(&st)?;
         st.close()?;
-        assert!(got.0 == want.0, "{case}: the spans and scores are not the expected ones:\n{}", got.0);
-        assert!(got.1 == want.1, "{case}: the traces are not the expected ones:\n{}", got.1);
+        assert!(got.0 == want.0, "{release}-{case}: the spans and scores are not the expected ones:\n{}", got.0);
+        assert!(got.1 == want.1, "{release}-{case}: the traces are not the expected ones:\n{}", got.1);
         std::fs::remove_dir_all(&copy)?;
-        // A read-only open never upgrades: in a build of a later format it is `Error::NeedsUpgrade`
+        // A read-only open never upgrades: for a fixture of an older format it is `Error::NeedsUpgrade`
         // (`tests/fixtures_more.rs`, `with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes`).
-        if case == "clean" && !testing::NEXT_FORMAT {
+        if case == "clean" && release == RELEASE && !testing::NEXT_FORMAT {
             let read = dir("keep-clean-read");
-            copy_dir(&fixture(case), &read);
+            copy_dir(&fixture, &read);
             let folder = |p: PathBuf| MmapDirectory::open(p).unwrap();
             for st in [Store::open(&read, Options { read_only: true, ..opts() })?, Store::open_on(folder(magpiedb::testing::live(&read)), folder(magpiedb::testing::live(&read).join("traces")))?] {
                 assert!(answers(&st)? == want, "clean: a read-only open gives other answers");
             }
             std::fs::remove_dir_all(&read)?;
         }
+    }
+    // The two formats hold the same writes: the same answers.
+    for (case, f) in ["clean", "damaged"].into_iter().flat_map(|c| ["expected.jsonl", "expected-traces.jsonl"].map(|f| (c, f))) {
+        assert!(std::fs::read(fixture_of("v14", case).join(f))? == std::fs::read(fixture(case).join(f))?, "{case}/{f}: the fixtures of the two formats differ");
     }
     Ok(())
 }
@@ -408,10 +424,17 @@ fn a_later_build_keeps_the_release_fixtures() -> Result<()> {
 #[test]
 fn every_open_refuses_the_newer_fixture_and_changes_no_byte() -> Result<()> {
     let _one = one();
-    let copy = dir("newer");
-    copy_dir(&fixture("newer"), &copy);
+    for release in RELEASES {
+        refuses_the_newer_fixture(release)?;
+    }
+    Ok(())
+}
+
+fn refuses_the_newer_fixture(release: &str) -> Result<()> {
+    let copy = dir(&format!("newer-{release}"));
+    copy_dir(&fixture_of(release, "newer"), &copy);
     let before = files(&copy);
-    assert_eq!(before, files(&fixture("newer")), "the copy is not the fixture");
+    assert_eq!(before, files(&fixture_of(release, "newer")), "the copy is not the fixture");
     let folder = |p: PathBuf| MmapDirectory::open(p).unwrap();
     let ways: [(&str, Box<dyn Fn() -> Result<()>>); 5] = [
         ("a writer", Box::new(|| Store::open(&copy, opts()).map(drop))),
@@ -433,6 +456,6 @@ fn every_open_refuses_the_newer_fixture_and_changes_no_byte() -> Result<()> {
         }
     }
     std::fs::remove_dir_all(&copy)?;
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(problems.is_empty(), "{release}: {}", problems.join("\n"));
     Ok(())
 }

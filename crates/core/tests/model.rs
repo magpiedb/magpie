@@ -219,8 +219,14 @@ struct Cfg {
     /// it may run that delete (a copy has no switch: there the delete would pass). Only `model_refused_deletes` has
     /// it above 0; with 0 the generator takes the same random numbers as before it was there.
     refuse_pct: u64,
+    /// The tight pack (ANU-157, gate 5; docs/agent-pack-job.md), only in a build with the test format: after a commit
+    /// the store of the case runs a pack job (`testing::pack_now`), and for one seed in three its own thread runs
+    /// jobs all the time (`Options::pack_after`). Every answer must still be the reference's, and rule I4 must hold.
+    /// The case asks every query, text conditions and deletes by them too (gates 6b and 7). The rebuild
+    /// of the whole store and the copy of a commit point run too (gate 9a). Only `model_packs` has it on; with it off the generator takes the same random numbers as before it was there.
+    packs: bool,
 }
-const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 };
+const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0, packs: false };
 
 // ---------------------------------------------------------------- reference: text
 
@@ -3043,6 +3049,73 @@ enum Q {
     ScoreAgg(ScoreAggregateQuery),
 }
 
+impl Q {
+    fn json(&self) -> Value {
+        match self {
+            Q::Count(f) | Q::Search(f, ..) => serde_json::to_value(f),
+            Q::Find(q) | Q::FindPages(q) => serde_json::to_value(q),
+            Q::Agg(q) => serde_json::to_value(q),
+            Q::SearchPages(q) => serde_json::to_value(q),
+            Q::Sessions(q) => serde_json::to_value(q),
+            Q::ScoreAgg(q) => serde_json::to_value(q),
+        }
+        .unwrap()
+    }
+}
+
+/// Does a query or a filter, as JSON, ask a condition on the input and the output of a span (`Filter::text`)? A
+/// condition on the error text (`errorText`) is no such one: the error of a packed span stays in the index.
+fn asks_text(v: &Value) -> bool {
+    match v {
+        Value::Object(m) => m.iter().any(|(k, v)| (k == "text" && !v.is_null()) || asks_text(v)),
+        Value::Array(a) => a.iter().any(asks_text),
+        _ => false,
+    }
+}
+
+/// Packs published by the cases of `model_packs`, jobs cancelled, jobs with nothing to pack, packed documents seen.
+static PACKS_MADE: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+/// Gate 8: packs made again by a round of the test, packs with no live row that it let go, rows emptied, purges of a
+/// store with packs, packs that those purges made again.
+static PACKS_AGAIN: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+/// Queries with a text condition that a store with packs was asked, and deletes by such a filter.
+static PACKS_TEXT: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+/// One pack job of the store of a case with packs (`Cfg::packs`), or none: a random cutoff and a random size of a
+/// pack, no quiet time. A job never fails. Then rule I4.
+fn pack_some(ctx: &str, st: &Store, r: &mut Rng) {
+    use magpiedb::internals::pack::write::{Shape, SHAPE};
+    if r.chance(60) {
+        let shape = Shape { frame: 2 << 10, cut: 6 << 10, page: 1 << 10, level: 3, ..SHAPE };
+        // The cutoff: none, or a time between the base times of the generator (`BASE_TIMES`).
+        let cutoff = if r.chance(50) { i64::MAX } else { [0, 1000, 3_600_000, 3_600_021, 1_700_000_000_010][r.below(5) as usize] };
+        let close_at = [1, 3_000, u64::MAX][r.below(3) as usize];
+        let plan = testing::PackPlan { quiet: Duration::ZERO, min_new: 0, close_at, shape, ..testing::PackPlan::before(cutoff) };
+        match testing::pack_now(st, &plan, None).unwrap_or_else(|e| panic!("{ctx}: {e}")) {
+            testing::PackOutcome::Done(_) => PACKS_MADE[0].fetch_add(1, Ordering::Relaxed),
+            testing::PackOutcome::Cancelled(_) => PACKS_MADE[1].fetch_add(1, Ordering::Relaxed),
+            testing::PackOutcome::Nothing(..) => PACKS_MADE[2].fetch_add(1, Ordering::Relaxed),
+            testing::PackOutcome::Failed(why) => panic!("{ctx}: A PACK JOB FAILED: {why}"),
+        };
+    }
+    // Gate 8: a round of the packs that are made again, by the rule of the background or for every dead row (as a
+    // purge). No answer changes by it: the checks after it say so. After "every dead row" no pack holds a dead row.
+    if r.chance(35) {
+        let shape = Shape { frame: 2 << 10, cut: 6 << 10, page: 1 << 10, level: 3, ..SHAPE };
+        let which = if r.chance(50) { testing::PackWhich::Rule } else { testing::PackWhich::EveryDead };
+        let done = testing::pack_again(st, which, Some(shape)).unwrap_or_else(|e| panic!("{ctx}: A PACK WAS NOT MADE AGAIN: {e}"));
+        for (n, v) in PACKS_AGAIN.iter().zip([done.again.len(), done.let_go.len(), done.rows_emptied as usize]) {
+            n.fetch_add(v, Ordering::Relaxed);
+        }
+        if which == testing::PackWhich::EveryDead {
+            let status = testing::pack_status(st).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+            assert_eq!(status.rows_dead, 0, "{ctx}: A PACK HOLDS A DEAD ROW AFTER EVERY PACK WITH ONE WAS MADE AGAIN: {status:?}");
+        }
+    }
+    let rule = testing::pack_rule(st).unwrap_or_else(|e| panic!("{ctx}: RULE I4 OF THE PACKS DOES NOT HOLD: {e}"));
+    PACKS_MADE[3].fetch_add(rule.packed as usize, Ordering::Relaxed);
+}
+
 fn diff(what: &str, got: &dyn std::fmt::Debug, want: &dyn std::fmt::Debug) -> Result<(), String> {
     Err(format!("{what}\n  store: {got:?}\n  model: {want:?}"))
 }
@@ -4076,8 +4149,10 @@ fn crash_copy(src: &Path, dst: &Path) {
         // both indexes' lists of live segments
         let metas = || [magpiedb::testing::live(&src).join("meta.json"), magpiedb::testing::live(&src).join("traces/meta.json")].map(|p| std::fs::read(p).unwrap());
         let before = metas();
-        for sub in ["", "wal", "traces"] {
+        // (`packs`: the pack files of a store with packs, ANU-157. A store with none has no such folder.)
+        for sub in ["", "wal", "traces", "packs"] {
             let Ok(entries) = std::fs::read_dir(magpiedb::testing::live(&src).join(sub)) else { continue };
+            std::fs::create_dir_all(dst.join(sub)).unwrap();
             // The newest log file first. A commit that is done can still delete the log files that it covers, the
             // oldest first: a copy in this order holds the end of the log with no hole, as the disk does at every
             // moment. In the order of the folder it could hold a file and not the next one, which no crash leaves
@@ -4171,6 +4246,9 @@ thread_local! {
     static CASE_KINDS: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false; 4]) };
 }
 
+/// The rebuilds that carried a pack into the new generation (gate 9a of ANU-157): only `model_packs` has any.
+static REBUILT_WITH_PACKS: AtomicUsize = AtomicUsize::new(0);
+
 fn count_whole_rebuild(kind: usize) {
     WHOLE_REBUILDS[kind].fetch_add(1, Ordering::Relaxed);
     for (i, on) in CASE_KINDS.get().into_iter().enumerate() {
@@ -4192,6 +4270,9 @@ fn whole_rebuild(ctx: &str, dir: &Path, opts: &Options) {
     upgrade::finalize(dir).unwrap_or_else(|e| panic!("{ctx}: the finalize before a rebuild of the whole store failed: {e}"));
     let report = upgrade::rebuild_same(dir, opts).unwrap_or_else(|e| panic!("{ctx}: THE REBUILD OF THE WHOLE STORE FAILED: {e}"));
     assert!(report.generation >= 2 && report.old_copy_bytes > 0, "{ctx}: {report:?}");
+    if std::fs::read_dir(testing::live(dir).join("packs")).is_ok_and(|mut d| d.next().is_some()) {
+        REBUILT_WITH_PACKS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 fn verify_prefix(ctx: &str, st: &Store, states: &[State], tids: &[String]) -> usize {
@@ -4340,6 +4421,7 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
             }
             // The upgrade in place (gate R): the rebuild of the folder of a crash, with its tail in the write log,
             // gives the store that its open gives.
+            // With packs too: the upgrade carries them (gate 9a of ANU-157).
             whole_rebuild(&format!("{ctx} copy of the copy"), &copy3.0, &manual);
             count_whole_rebuild(2);
             let c3 = Store::open(&copy3.0, manual.clone()).unwrap();
@@ -4366,9 +4448,11 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
 
 fn copy_dir(src: &Path, dst: &Path) {
     let (src, dst) = (&testing::live(src), &testing::copy_layout(src, dst).unwrap());
-    for sub in ["", "wal", "traces"] {
+    // (`packs`: the pack files of a store with packs, ANU-157. A store with none has no such folder.)
+    for sub in ["", "wal", "traces", "packs"] {
+        let Ok(entries) = std::fs::read_dir(magpiedb::testing::live(&src).join(sub)) else { continue };
         std::fs::create_dir_all(dst.join(sub)).unwrap();
-        for e in std::fs::read_dir(magpiedb::testing::live(&src).join(sub)).unwrap().flatten() {
+        for e in entries.flatten() {
             if e.path().is_file() {
                 std::fs::copy(e.path(), dst.join(sub).join(e.file_name())).unwrap();
             }
@@ -4618,6 +4702,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         false => opts_for(seed),
     };
     let opts = if rests { Options { trace_cache_spans: Options::default().trace_cache_spans, ..opts } } else { opts };
+    let opts = Options { pack_after: (cfg.packs && seed % 3 == 0).then_some(Duration::from_millis(1)), ..opts };
     testing::BULK.set(groups(seed, cfg, &opts));
     // A case of `model_cut` and `model_rebuild` cuts every long text, also one that nothing repeats. `model_seen`, and
     // every other test of this file with the option on by default, cuts as the product does (`src/seen.rs`).
@@ -4640,6 +4725,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     let sink = (opts.durability != Durability::None).then(|| CopySink::new(&format!("{seed}-sink"), linger));
     let sinked = |o: Options| Options { log_sink: sink.clone().map(|s| s as std::sync::Arc<dyn LogSink>), ..o };
     let mut st = Store::open(&dir.0, sinked(opts.clone())).unwrap();
+    let mut pack_rng = Rng::new(seed ^ 0x9ac4);
     // The cases of deletes refused at their turn: a backup of the new store, for a restore from it and the copy of the
     // log alone at each crash check (ANU-149).
     if let (Some(sink), true) = (&sink, cfg.refuse_pct > 0) {
@@ -4745,6 +4831,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             control.commit().unwrap();
         }
         same_documents(c, "after commit", &st, &control);
+        if cfg.packs {
+            pack_some(&ctx(c, "the pack job after a commit"), &st, &mut pack_rng);
+        }
         if opts.pieces && testing::bulk_counts(&st)[0] > 0 {
             CUT_GROUPS[0].fetch_add(1, Ordering::Relaxed);
             CUT_GROUPS[1].fetch_add(testing::bulk_counts(&st)[0], Ordering::Relaxed);
@@ -4770,6 +4859,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             check_cut_needles(&ctx(c, "after commit"), &st, &m.vis, &g.needles);
         }
         let qs = g.queries(&m.vis, n_queries);
+        if cfg.packs && !testing::packs(&st).is_empty() {
+            PACKS_TEXT[0].fetch_add(qs.iter().filter(|q| asks_text(&q.json())).count(), Ordering::Relaxed);
+        }
         verify(&ctx(c, "after commit"), &st, &m.vis, &g.tids, &qs);
         if (seed + c as u64) % 3 == 0 {
             round_trip(&ctx(c, "export loaded into an empty store"), &st, &m.vis, &g.tids, &qs, &opts);
@@ -4829,7 +4921,8 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 assert!(matches!(ro.commit(), Err(Error::ReadOnly)));
                 ro.close().unwrap();
                 // What an uploader gets (docs/S3.md): the current commit point, its files copied in the hook (a
-                // merge may delete them right after), opens on two folders as exactly this commit.
+                // merge may delete them right after), opens on two folders as exactly this commit. With packs: the
+                // point names each pack file (gate 9a of ANU-157), and the copy reads every packed text.
                 let up = TempDir::new("point");
                 let (to, src) = (up.0.clone(), testing::live(&dir.0));
                 let copied = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -5148,8 +5241,18 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
             (1, DeleteTraces::SessionId(id))
         }
         5 | 6 => (2, DeleteTraces::TraceIds((0..g.r.below(4)).map(|_| if g.r.chance(10) { g.orphan.clone() } else { g.some_tid() }).collect())),
-        _ => (3, DeleteTraces::Filter(g.trace_filter(cur, 2))),
+        _ => {
+            let mut tf = g.trace_filter(cur, 2);
+            // With packs most of these deletes have a condition on the text: packed rows say which traces go.
+            if g.cfg.packs && g.r.chance(80) {
+                tf.any_span.push(Filter { text: Some(g.query_text()), ..Default::default() });
+            }
+            (3, DeleteTraces::Filter(tf))
+        }
     };
+    if g.cfg.packs && !testing::packs(st).is_empty() && asks_text(&serde_json::to_value(&what).unwrap()) {
+        PACKS_TEXT[1].fetch_add(1, Ordering::Relaxed);
+    }
     log!("X {}", serde_json::to_string(&what).unwrap());
     let count = |i: usize, n: u64| DELETES[kind][i].fetch_add(n as usize, Ordering::Relaxed);
     count(0, 1);
@@ -5208,6 +5311,14 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
         }
         let dead: Vec<SegmentInfo> = st.segments().unwrap().into_iter().filter(|s| s.deleted_docs > 0).collect();
         assert!(p.segments_with_deleted == 0 && dead.is_empty(), "purge_deleted left deleted documents: {p:?} {dead:?}");
+        // Gate 8 of the packs: after a purge no pack holds a dead row, and rule I4 holds.
+        if g.cfg.packs {
+            let status = testing::pack_status(st).unwrap();
+            assert_eq!(status.rows_dead, 0, "purge_deleted left a dead row in a pack: {status:?} {p:?}");
+            testing::pack_rule(st).unwrap_or_else(|e| panic!("RULE I4 OF THE PACKS DOES NOT HOLD after a purge: {e}"));
+            PACKS_AGAIN[3].fetch_add(1, Ordering::Relaxed);
+            PACKS_AGAIN[4].fetch_add((p.packs_made_again + p.packs_removed) as usize, Ordering::Relaxed);
+        }
         for (n, v) in PURGES.iter().zip([1, p.segments_rewritten, p.docs_removed]) {
             n.fetch_add(v as usize, Ordering::Relaxed);
         }
@@ -5523,7 +5634,7 @@ fn model_two_builds() {
     }
     par(seeds(9000..9024), |seed| {
         TWO_BUILDS.set(true);
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: seed % 3 == 1, json: seed % 5 == 0, rebuild: false, refuse_pct: 0 };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: seed % 3 == 1, json: seed % 5 == 0, rebuild: false, refuse_pct: 0, packs: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 4, 20);
         TWO_BUILDS.set(false);
     });
@@ -5538,7 +5649,7 @@ fn model_two_builds() {
 fn model_small() {
     par(seeds(0..32), |seed| {
         // Two seeds of three have drops, one of two has deletes.
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0, packs: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
@@ -5607,7 +5718,7 @@ const SINK_FLOOR: usize = 5;
 
 #[test]
 fn model_long() {
-    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 12, 20, 40));
+    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0, packs: false }, 12, 20, 40));
     print_drops("model_long");
     print_moves("model_long");
     print_deletes("model_long");
@@ -5618,7 +5729,7 @@ fn model_long() {
 /// Retention: one operation in five is a `drop_before`.
 #[test]
 fn model_retention() {
-    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 3 + seed as usize % 6, 10, 20));
+    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0, packs: false }, 3 + seed as usize % 6, 10, 20));
     print_drops("model_retention");
     print_moves("model_retention");
     let n = print_session_scores("model_retention");
@@ -5632,7 +5743,7 @@ fn model_retention() {
 fn model_big_traces() {
     // Stores that keep the trace in the cache, with no commit timer, where a trace is a big one from 1 or 6 spans.
     let cached: Vec<u64> = seeds(4000..4060).into_iter().filter(|s| std::env::var_os("MODEL_SEED").is_some() || (s / 2 % 4 >= 2 && s % 5 != 2 && big_from(*s) < 256)).collect();
-    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 1 + seed as usize % 3, 20, 8));
+    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false, json: false, rebuild: false, refuse_pct: 0, packs: false }, 1 + seed as usize % 3, 20, 8));
     let n = print_moves("model_big_traces");
     let whole = print_whole_rebuilds("model_big_traces");
     assert!(std::env::var_os("MODEL_SEED").is_some() || whole[4] >= WHOLE_REBUILD_FLOOR, "too few rebuilds of a whole store with traces that grow: {whole:?}");
@@ -5649,7 +5760,7 @@ fn model_big_traces() {
 #[test]
 fn model_cut() {
     par(seeds(5000..5024), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: false, rebuild: false, refuse_pct: 0 };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: false, rebuild: false, refuse_pct: 0, packs: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 30)
     });
     let n: Vec<usize> = CUTS.iter().map(|n| n.load(Ordering::Relaxed)).collect();
@@ -5734,7 +5845,7 @@ const PUSHED_FLOOR: u64 = 100;
 #[test]
 fn model_seen() {
     par(seeds(MODEL_SEEN), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: seed % 4 == 1, rebuild: seed % 4 == 2, refuse_pct: 0 };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: seed % 4 == 1, rebuild: seed % 4 == 2, refuse_pct: 0, packs: false };
         run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 25)
     });
     let n = SEEN_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -5751,7 +5862,7 @@ const SEEN_FLOORS: [u64; 5] = [150, 100, 20, 60, 20];
 fn model_rest() {
     par(seeds(MODEL_REST), |seed| {
         let i = seed as usize;
-        let cfg = Cfg { big_numbers: seed % 8 >= 6, drop_pct: [0, 6, 12][i % 3], delete_pct: [0, 6][i / 2 % 2], big_traces: seed % 8 < 4, cut: seed % 2 == 0, json: false, rebuild: false, refuse_pct: 0 };
+        let cfg = Cfg { big_numbers: seed % 8 >= 6, drop_pct: [0, 6, 12][i % 3], delete_pct: [0, 6][i / 2 % 2], big_traces: seed % 8 < 4, cut: seed % 2 == 0, json: false, rebuild: false, refuse_pct: 0, packs: false };
         run_case(seed, cfg, 2 + i % 5, 10, 15)
     });
     let n = RESTED.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -5774,7 +5885,7 @@ const RESTED_FLOOR: usize = 40;
 fn model_rebuild() {
     par(seeds(7000..7024), |seed| {
         let i = seed as usize;
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 12][i % 3], delete_pct: [0, 8][i / 2 % 2], big_traces: seed % 8 == 1, cut: seed % 2 == 0, json: seed % 8 >= 6, rebuild: true, refuse_pct: 0 };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 12][i % 3], delete_pct: [0, 8][i / 2 % 2], big_traces: seed % 8 == 1, cut: seed % 2 == 0, json: seed % 8 >= 6, rebuild: true, refuse_pct: 0, packs: false };
         run_case(seed, cfg, 2 + i % 5, 6 + i % 5, 25)
     });
     let n = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -5810,7 +5921,7 @@ fn model_rebuild() {
 #[test]
 fn model_json() {
     par(seeds(6000..6016), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5][seed as usize % 2], delete_pct: [0, 5][seed as usize / 2 % 2], big_traces: false, cut: seed % 2 == 0, json: true, rebuild: false, refuse_pct: 0 };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5][seed as usize % 2], delete_pct: [0, 5][seed as usize / 2 % 2], big_traces: false, cut: seed % 2 == 0, json: true, rebuild: false, refuse_pct: 0, packs: false };
         run_case(seed, cfg, 2 + seed as usize % 4, 8, 15)
     });
     let n = [0, 1, 2].map(|i| JSON_MADE[i].load(Ordering::Relaxed));
@@ -5821,10 +5932,42 @@ fn model_json() {
     assert!(std::env::var_os("MODEL_SEED").is_some() || (n[0] >= 200 && n[1] >= 200 && n[2] >= 6), "the generator makes too few spans with a reserved key, or too few crash checks: {n:?}");
 }
 
+/// The tight pack (ANU-157, gate 5): the cases of the model with pack jobs between their commits, and for one seed in
+/// three with the thread of the jobs too. Drops, deletes, replaced spans, traces that grow, crash copies, reopens,
+/// with pieces and without: every answer is the reference's, and rule I4 holds after every job.
+#[test]
+fn model_packs() {
+    // The thread of a store with `pack_after`: a job every 3 ms, no quiet time, a pack of any size, small frames.
+    testing::PACK_PERIOD_MS.store(3, Ordering::Relaxed);
+    for (i, n) in [0, 0, 8_000, 1].into_iter().enumerate() {
+        testing::PACK_THREAD[i].store(n, Ordering::Relaxed);
+    }
+    par(seeds(9000..9036), |seed| {
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5, 12][seed as usize % 3], delete_pct: [0, 10][seed as usize / 3 % 2], big_traces: seed % 4 == 0, cut: seed % 2 == 0, json: false, rebuild: false, refuse_pct: 0, packs: true };
+        run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 30)
+    });
+    let n = PACKS_MADE.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("model_packs: {} packs published by a job of the test, {} such jobs cancelled, {} with nothing to pack; {} packed documents seen by rule I4 (summed over its checks)", n[0], n[1], n[2], n[3]);
+    print_drops("model_packs");
+    print_deletes("model_packs");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (n[0] >= 40 && n[3] >= 400), "too few packs in the cases with packs: {n:?}");
+    let a = PACKS_AGAIN.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("model_packs: {} packs made again by a round of the test, {} let go, {} rows emptied; {} purges of a store with packs, which made again or removed {} packs", a[0], a[1], a[2], a[3], a[4]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (a[0] >= 10 && a[1] >= 5 && a[3] >= 5), "too few packs made again in the cases with packs: {a:?}");
+    let carried = REBUILT_WITH_PACKS.load(Ordering::Relaxed);
+    eprintln!("model_packs: {carried} rebuilds of a whole store that carried a pack");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || carried >= 5, "too few rebuilds of a store with packs: {carried}");
+    // The text conditions: asked of the store, and answered by rows of packs (by their lists, and by their texts).
+    let t = PACKS_TEXT.each_ref().map(|n| n.load(Ordering::Relaxed));
+    let s = testing::pack_search_counts();
+    eprintln!("model_packs: {} queries with a text condition of a store with packs, {} deletes by one; {}", t[0], t[1], testing::PACK_SEARCH_NAMES.iter().zip(s).map(|(n, c)| format!("{n}: {c}")).collect::<Vec<_>>().join("; "));
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (t[0] >= 300 && t[1] >= 3 && s[1] >= 1_000 && s[6] >= 100 && s[7] >= 100), "too few text conditions in the cases with packs: {t:?} {s:?}");
+}
+
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
 #[test]
 fn model_deletes() {
-    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 4 + seed as usize % 9, 8, 20));
+    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0, packs: false }, 4 + seed as usize % 9, 8, 20));
     print_deletes("model_deletes");
     print_moves("model_deletes");
     let n = print_session_scores("model_deletes");
@@ -5841,7 +5984,7 @@ fn model_deletes() {
 fn model_refused_deletes() {
     let cases = |from: u64, to: u64| {
         par(seeds(from..to), |seed| {
-            let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 30, big_traces: false, cut: seed % 4 == 1, json: false, rebuild: seed % 8 == 2, refuse_pct: 50 };
+            let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 30, big_traces: false, cut: seed % 4 == 1, json: false, rebuild: seed % 8 == 2, refuse_pct: 50, packs: false };
             run_case(seed, cfg, 4 + seed as usize % 9, 8, 20)
         })
     };

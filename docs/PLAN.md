@@ -1096,6 +1096,55 @@ Tried and left out, because each gained under 4%: a faster read of short numbers
 |---|---|
 | D703 | BUILT. Amends D35. A merge of the rule that would give less than 1.5 times the documents of its OLDEST segment passes over that segment and looks at the next 8 neighbours. Never over a segment with a deleted span (`Seg::take`): its text leaves the disk as soon as before. `purge_plan` follows the same rule, the merges after a load (D606) do not. The rule holds in the span index only: `GROW_TRACES` in `merge.rs` is `false`, because each commit replaces summaries there, so a deleted summary (it holds previews) cannot be told from an old version, and more segments made paging 33% to 36% slower. Why: all segments under 10,000 documents are one level, so each 7 tiny commits wrote a growing segment of up to 47,000 documents again. Tried and dropped: a lower `MIN_LEVEL_DOCS` (more segments and more text searches over them, in scratch runs), and passing over the biggest segment (2,479 segments after 20,000 commits in bursts, where the oldest leaves 25). The price: some more segments, so a phrase, a `contains` and a word can take longer; and a load that writes each span twice keeps little or none of the gain. No format or API change. Numbers: `results/cost-2026-12-26/merge-grow/`. |
 
+## The tight pack, gate 1: the reader of one pack file (ANU-157, 2026-12-27)
+
+The design: `crates/core/docs/pack-design.md`. Facts for the builders: `crates/core/docs/agent-pack.md`. The ids `D-pack-..` stay as they are (D-pack-fs-9). Where the rows of each id are: the section "The tight pack: the format step" at the end of this file.
+
+| id | decision |
+|---|---|
+| D-pack-1 | BUILT. The reader of one pack file is `crates/core/src/pack/` (`format.rs`, `util.rs`, `read.rs`). When it was built no store used it. Since the format step (D-pack-fs-1, D-pack-fs-3) a store with `Options::pack_after` does. Tests reach it as `internals::pack`. |
+| D-pack-2 | BUILT. The bytes of a file come through the trait `read::Source` (a length, a read at a place). A `File` and a `Vec<u8>` have it. Why: a map, a bucket and a test folder need a few lines each (design 7.1), and the reader reserves every buffer itself, so a test can count them. |
+| D-pack-3 | BUILT. A frame is unpacked with the start text as a prefix of zstd (`ZSTD_DCtx_refPrefix`), not as a dictionary object. It is always raw content, and no copy of the start text is made. Not chosen: `DDict`, which copies up to 4 MiB into the C heap for each open pack. |
+| D-pack-4 | BUILT. A packed block is tested before zstd unpacks it: the magic of a zstd frame, one frame as long as the block, no dictionary id, and a content size equal to the plain bytes when the header has one. So a block that lies about its size reserves nothing. |
+| D-pack-5 | BUILT. A reader has a list of schema numbers, and a unit test fails when its last number is not `SCHEMA_VERSION`. AMENDED by D-pack-fs-6: the list is `[15]`, and `[15, 16]` in a build with `test-next-format` (it was `[14]` and `[14, 15]` until the format step). |
+| D-pack-6 | BUILT. The open is stricter than the trial where the page gives a rule: parts 7 to 9 come together, a part that is no packed block says 0 plain bytes, no common key is before the first page, and the first keys of pages rise. Lists of kind 0 are left out as every unknown kind is. |
+| D-pack-7 | BUILT. An open pack keeps the streams of its popular blocks and tests them at the open. It makes the set of rows of a block when a caller asks. Not chosen: a set for each block at the open, up to 16 MiB for 256 blocks (calculated: 256 sets of 524,288 bits). |
+| D-pack-8 | BUILT. The reader says what it holds: `Pack::memory`, and before a read `frame_memory` and `page_memory`. The account of design 8.6 can reserve first with them. zstd's context (96,000 bytes, `an_open_pack_holds_what_it_says`) is in the C heap and in none of the three. |
+| D-pack-9 | BUILT. A frame whose latest time is before its earliest time is refused, as in the trial. Section 3.4 of the design does not say it: OPEN for the page. A writer that lets a sum of times wrap would make such a frame. |
+| D-pack-10 | Limits of gate 1, each in `agent-pack.md`: the work of a crafted frame is not bounded by a constant for each row; the limits of 3.10 allow an open pack far over the 4 MB of 8.6; no read is timed. None blocks gate 2 or 3. |
+
+
+## The tight pack: the writer of a pack file and its check (ANU-157, gate 2, 2026-12-27)
+
+The design: `crates/core/docs/pack-design.md`. The facts of the code: `crates/core/docs/agent-pack-write.md`. No store uses the module.
+
+| id | decision |
+|---|---|
+| D-pack-2-1 | BUILT. `pack::write::Writer` takes texts trace by trace and row by row. It holds the last 8 inputs and the open run. Each finished run goes to a temporary file, and `finish` makes the pack in passes over that file. |
+| D-pack-2-2 | BUILT. A list is made from sorted files on the disk, not in memory. One pass holds one run, one page and 32 MiB of entries (`Shape::chunk`). The design asked for this in 5.2. |
+| D-pack-2-3 | BUILT. What the format leaves free is chosen as the trial chose it. For the same input the file has the trial's bytes (`the_bytes_of_the_trial`, three stores). The three differences are in the agent page. |
+| D-pack-2-4 | BUILT. The writer tests the limits of a trace (5.1), not the job. The new text of a trace is known only after the rows are shared. `Writer::row` reports the trace (`Over`) and drops its rows. |
+| D-pack-2-5 | BUILT. The check (5.3, steps 1 to 5) has its own reading of the file. It also refuses every fault of form, so a file that passes is one that no reader refuses. Step 6 needs a store: gate 5. |
+| D-pack-2-6 | BUILT. Step 3 of the check compares, for each run, sums of 128-bit hashes from the lists and from the whole texts. The entries of the common keys are sorted by run on the disk, because the rows of a longer key are told from the rows of its parts. |
+| D-pack-2-7 | BUILT. An error of a pack is `pack::format::Fault`: `Io`, `Wrong` (form), `Differs` (the check), `Limit` (the writer). The public `Error` of the crate has no new case yet: gate 3 decides how a call shows a damaged pack. |
+| D-pack-2-8 | BUILT. The wrong writer of the tests (`write::testing::plant`) is only in a build with the test feature `test-pieces-by-hand`. The tool `pack-check` is an example, out of the package. |
+| D-pack-2-9 | MEASURED, one run, made-up text, a cloud machine. A pack of 64.1 MiB of new text: the writer thread held 78.1 MiB of Rust, the check thread 55.1 MiB, the process 179.4 MiB at most. The bound of 512 MiB holds. Source: `the_memory_of_a_full_pack_is_under_512_mib`. Not measured: a real data set. |
+
+## The tight pack: the join of the reader and the writer (ANU-157, 2026-12-27)
+
+What the two builders had in two ways, each with its reason: `crates/core/docs/pack-join.md`. The numbers `D-pack-j-..` are of the work branch.
+
+| id | decision |
+|---|---|
+| D-pack-j-1 | BUILT. ONE `pack/format.rs` for the reader, the writer and the check: every number and limit of section 3 once. The tools (varints, `cut`, `upto`) and the error type are in `pack/util.rs`, and `format.rs` gives them on. |
+| D-pack-j-2 | BUILT. Amends D-pack-2-7. The one error type is `pack::util::Fault` with four cases: `Io`, `Wrong`, `Differs`, `Limit`. The reader's `Error` is gone. The reader gives only the first two. |
+| D-pack-j-3 | BUILT. One door: `internals::pack` (D-pack-1). The writer's `pub mod pack` is gone. |
+| D-pack-j-4 | BUILT. Amends D-pack-2-5. Three rules of form that the check took and the reader refused, or the other way: plain bytes of a part that is no block (refused), a frame that ends before it starts (refused, D-pack-9), the limit of 15 lists for an unknown kind (not tested). Both now say the same. |
+| D-pack-j-5 | BUILT. Two rules of the longer lists that only the check had are now also in the reader: a common key in a run where no row has both parts, and a key whose two parts do not follow each other. The second is seen only by a read of the whole lists (`all_lists`). |
+| D-pack-j-6 | BUILT. `check::check_named` tests the form alone. `check` and `check_alone` stop at the first fault, so their `Differs` does not say that the form is right. Tests of "the reader and the check agree" use `check_named`. |
+| D-pack-j-7 | BUILT. `testdata/packs/cases/` has the 73 files of the `writer.py` of the base (gate 1: 46). The reader needed no change for the 28 new ones. |
+| D-pack-j-8 | OPEN for the design page: seven proposed texts for sections 3.2, 3.4, 3.6, 3.7, 3.8, 5.3 and 13 (`pack-join.md`, part 2). The code follows them already. |
+
 ## Pieces on by default (ANU-72, 2026-12-27)
 
 | id | decision |
@@ -1189,6 +1238,27 @@ The design and its reasons: `docs/S3.md`, "An answer after the bucket". Anurag d
 
 **The memory goes back to the system.** A store that held 10,000 spans or more then asks the allocator to give its free memory back (`give_back`, as after a load). Without that the allocator of Linux (glibc) keeps it.
 
+## The tight pack, gate 3: reading documents (ANU-157, 2026-12-28)
+
+The design: `crates/core/docs/pack-design.md`, sections 4, 6, 7 and 13. The facts of the code and the report: `crates/core/docs/agent-pack-docs.md`. The numbers `D-pack-3-..` are of the work branch.
+
+| id | decision |
+|---|---|
+| D-pack-3-1 | REPLACED by D-pack-fs-1. Until the format step the packs were the test feature `test-next-format` (format 15), not a switch at run time: a switch would make a store with the number 14 and another schema. |
+| D-pack-3-2 | BUILT. `pk_pack` and `pk_row` are `u64` columns with no terms. AMENDED by D-pack-fs-1: they are the LAST two fields of the schema, after the 15 fields of pieces (they were right after `x_next`). |
+| D-pack-3-3 | BUILT. The payload of the span index has `packs` and `next_pack`. Both are left out when there is no pack, so such a payload keeps its bytes. The traces index never has them. |
+| D-pack-3-4 | BUILT. The payload holds the name of a pack inside `packs/`. A name of another form than `<id>-<generation>-<16 hex>.pack` is refused. |
+| D-pack-3-5 | BUILT. A snapshot is the two searchers and the packs of the commit, changed under one lock (`store::Snapshot`, `Store::spans`). The writer takes the list that it writes, a read-only store the pinned `meta.json`. |
+| D-pack-3-6 | BUILT. "Opened as a file" is the file handle and its length. `Pack::open` runs at the first read, and compares the footer with the commit first (D-pack-3-7). |
+| D-pack-3-8 | BUILT. A lost pack file stops the open, or the reload, of the snapshot. `Error::Io`, `NotFound`, with the name of the file. |
+| D-pack-3-9 | BUILT. A damaged pack file is an error of the read that needs the damaged part. `Error::Io`, `InvalidData`. No new case of the public `Error` (D-pack-3-10). |
+| D-pack-3-11 | BUILT. `owners::Texts` gets the packs of its snapshot as an argument with no default. A packed span with no pack is an error. |
+| D-pack-3-12 | BUILT. A reader keeps the last frame that it unpacked. More is gate 4. |
+| D-pack-3-13 | BUILT, for tests only. `testing::publish_packs` adds documents one by one in one commit of the span index. The job, the ready segment and the swap are gate 5. |
+| D-pack-3-15 | BUILT. The rebuild of an hour leaves packed spans (6.2, step 8), and the test publish forgets the cache of its traces (step 5). Reader 6 of 7.2 needs a write after a publish. |
+| D-pack-3-16 | CLOSED. It said, at gate 3: a text condition does not find a packed span, and no public option makes a pack. Gate 6b built the search (`D-pack-6b-..`, `agent-pack-store-search.md`), and the format step the option (D-pack-fs-3). |
+| D-pack-3-17 | BUILT. Rule I4 is `testing::pack_rule` (`packs::rule`). |
+
 ## The lease of a writer that is alive (2026-12-28)
 
 | id | decision |
@@ -1198,3 +1268,46 @@ The design and its reasons: `docs/S3.md`, "An answer after the bucket". Anurag d
 | D763 | BUILT. A purge returns only when no file of a segment that no commit names is in the store folder. A merge that is not taken collects the garbage when it ends (change 21 of our Tantivy), and `purge_deleted` waits while such a merge runs, then collects once more. F228, ANU-159. |
 | D764 | BUILT. A block of the cache of an S3 reader lives as long as its name: while the newest manifest names its file, or while a query has the file open (its object can be gone, and the query would fail). While a full copy answers, the blocks of open files go too. F229, ANU-160. |
 | D765 | BUILT. A commit of our Tantivy saves `meta.json` first and changes its list of segments after (row 22). A commit that cannot save is then no commit in memory either, and a merge that ends later saves only what the last good commit names. A save whose file has its new name and whose folder flush failed closes the fence of its store (`IndexDir`) and fails its writer: no segment file or `meta.json` is deleted or replaced after it, and a purge does not say that it went well. F230, ANU-161. |
+
+## The tight pack: the format step, and where each decision is (ANU-157, gate 10, 2026-12-29)
+
+The design: `crates/core/docs/pack-design.md`. The step: `docs/DESIGN-UPGRADE.md` B6. The proof: `docs/FINDINGS.md` F231, `crates/core/tests/upgrade_relink.rs`.
+
+**Where the rows of a `D-pack-` id are.** An id with ONE number (`D-pack-1` to `D-pack-10`) is of gate 1. An id `D-pack-<gate>-<n>` is of that gate: `D-pack-3` is row 3 of gate 1, and `D-pack-3-1` is row 1 of gate 3.
+
+| ids | what | its rows are in |
+|---|---|---|
+| `D-pack-1` to `D-pack-10` | gate 1, the reader of one pack file | this file, "gate 1" |
+| `D-pack-2-..` | gate 2, the writer and the check | this file, "the writer of a pack file" |
+| `D-pack-j-..` | the join of the reader and the writer | this file, "the join" |
+| `D-pack-3-..` | gate 3, reading documents | this file, "gate 3"; the same rows in `crates/core/docs/agent-pack-docs.md` |
+| `D-pack-4-..` | gate 4, the frames that a reader keeps | `crates/core/docs/agent-pack-pages.md` |
+| `D-pack-5-..` | gate 5, the job and the publish | `crates/core/docs/agent-pack-job.md` |
+| `D-pack-6-..` | gate 6a, the search in one pack | `crates/core/docs/agent-pack-search.md` (in its text, no table) |
+| `D-pack-6a-fix-..`, `D-pack-6b-..` | gate 6b, the search in a store with packs | `crates/core/docs/agent-pack-store-search.md` |
+| `D-pack-7-..` | gate 7, lists, the work limit, memory | `crates/core/docs/agent-pack-lists.md` |
+| `D-pack-8-..` | gate 8, packs made again, the purge | `crates/core/docs/agent-pack-purge.md` |
+| `D-pack-9a-..` | gate 9a, copies of a store | `crates/core/docs/agent-pack-copies.md` |
+| `D-pack-9b-..` | gate 9b, a store in a bucket | `crates/s3/docs/agent-pack-bucket.md` |
+| `D-pack-fix78-..` | the repairs after the reviews of gates 7 and 8 | `agent-pack-lists.md`, `agent-pack-purge.md` |
+| `D-pack-fixw-..` | the repairs after the review of the whole | `agent-pack-lists.md`, `crates/s3/docs/agent-pack-bucket.md` |
+| `D-pack-int3-..`, `D-pack-int4-..`, `D-pack-int5-..` | the integrations: one gate meets another | no table: each is in the text of the page that cites it (`agent-pack-lists.md`, `agent-pack-purge.md`, `agent-pack-copies.md`, `agent-pack-store-search.md`, `agent-pack-bucket.md`) |
+| `D-pack-fs-..` | gate 10, the format step | the table below |
+
+| id | decision |
+|---|---|
+| D-pack-fs-1 | BUILT. Format 15 is the format of release 0.5.0: the two columns of a packed span (`pk_pack`, `pk_row`) as the LAST two fields of the schema, with no terms and no fieldnorms, and the two lists of packs in the commit payload of the span index. The step from 14 is a RELINK (`upgrade::STEPS`): hard links of every file that the two `meta.json` name, and a new `meta.json` with the schema and the number of this build. Why it is right: no document of a store of 14 is packed, so C1 to C4 of DESIGN-UPGRADE B6 hold, and with the fields at the end every field of 14 keeps its number (C5). |
+| D-pack-fs-2 | BUILT. A segment of format 14 has neither column, and Tantivy's strict read (`fast_fields().u64`) is an error for it (read in `crates/tantivy/src/fastfield/readers.rs`, run in `a_segment_of_format_14_has_neither_pack_column`). Every reader of the two columns goes through `packs::column`: a missing column is a column with no value. A merge writes the column for its new segment. |
+| D-pack-fs-3 | BUILT. The test feature `test-next-format` is format 16: the column `x_next` as the FIRST field, so every field has another number and the step from 15 is a rebuild. A build with it upgrades a store of 14 by a rebuild (the heaviest kind of the way). So both kinds, the door of a newer build and the refusal by an older build stay tested. `door::OLDEST_SOURCE` stays 14. |
+| D-pack-fs-4 | BUILT. The relink checks by identity, not by content: each index of the new generation is at the commit of the source with its segments, and each named file is the same file under a second name, or a copy with the same bytes. It reads no segment file, so it runs no checksum of the source (a rebuild does). Its room is 1 MiB, the write log three times, and the reserve. Where the volume makes no hard link every file is a copy, and the room of the copies is asked first. |
+| D-pack-fs-5 | BUILT (D255). `testdata/stores/v15-clean`, `v15-damaged`, `v15-newer`, made by `make_the_fixtures` of this build. The writes are those of `v14-*`, and the expected files are byte for byte the same. The `v14-*` fixtures stay: they are the stores of releases 0.1.0 to 0.4.0, and every later build must upgrade them. |
+| D-pack-fs-6 | BUILT. Amends D-pack-5: the list of schema numbers of a pack starts at 15, the first schema with packs. No release wrote a pack with 14. The fixtures of `testdata/packs/` were made again with 15. The test of the bytes of the trial puts 14 back into the footer and compares every byte. |
+| D-pack-fs-7 | BUILT. The feature for users is OFF by default: `Options::pack_after` (None), `Options::pack_scan_bytes`, `Store::pack_status`, the server flag `--pack-after`, `packAfterMs` in Node, `pack_after_ms` in Python, and `packs` in `GET /v1/storage`. With the option off and no pack a store has no pack thread, no folder `packs/` and no word of a pack in its commits (`tests/pack_off.rs`). No flag of the server has an environment variable, so this one has none. |
+| D-pack-fs-8 | BUILT. The old text of packed spans leaves a quiet store. Right after a swap the writer writes again, alone, each segment that the swap took documents out of and that is more than 30% dead (`CappedMerges::dead_alone`). The merge rule is not changed: for the dead documents of plain replaces the wait for 8 neighbours is right. Cost: only the live documents of such a segment, so at most 7 documents written for 3 removed. F231. |
+| D-pack-fs-9 | DECIDED. The ids `D-pack-..` are not renumbered: 185 ids are cited in the pages and in the code. This section says where each is. |
+| D-pack-fs-10 | BUILT. Names for tests only are in `magpiedb::testing` (`packs_for_a_test`, `pack_for_a_test`). The switch of the server for its pack thread (`MAGPIE_TEST_PACK_EVERY`) is behind the cargo feature `test-pack-thread` of `magpie-server`: a release reads no such variable. `pack-trial/` left the branch; its second writer and second reader are in `testdata/packs/`. |
+| D-pack-fs-11 | OPEN, for the main session. The start value of `pack_scan_bytes` (2 GiB), the thresholds of the pack thread (one hour of quiet, 16 MiB least, 64 MiB to close) and every size and time of the feature wait for the timed run. A stop of the process between a swap and the end of the rewrite of D-pack-fs-8 leaves the dead text until the next merge of the rule or a purge. |
+| D-pack-fs-12 | BUILT. Amends D-pack-fs-8 and the last sentence of D-pack-fs-11. The writer looks again for old text of packed spans: once after the open of a store with packs, and each minute while a segment is over the line and waits (no room, a merge holds it, a rewrite failed). Cost at an open: the counts of the segments; with one over 30% dead also the columns `trace_num` and `pk_row`, once, on the writer thread. Not timed. F232. |
+| D-pack-fs-13 | BUILT. The reason of failed pack work is in `GET /v1/storage` (`packs.lastError`) and in the log, one line a minute for one reason (`Options::on_pack_error`). The reason can name a trace: the answer is for the key of that store. |
+| D-pack-fs-14 | BUILT. `Options::pack_after` 0 is refused by the open, as the server refuses `0d`. A read-only server refuses `--pack-after` and `--pack-scan-mb`. |
+| D-pack-fs-15 | BUILT. `upgrade --check` makes no file, so it knows a volume with no hard links by its kind only (FAT, exFAT). On another volume it names the room of the copies when less than that is free (`need_bytes_with_copies`). |

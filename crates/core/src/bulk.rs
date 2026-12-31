@@ -423,6 +423,11 @@ pub(crate) struct Bulk {
     groups: u64,
     born: Born,
     counts: Counts,
+    /// Every delete is a `Before`, also in a store that never made a group: the store can get a ready segment of a
+    /// pack job (`add_ready`). Only a format with packs sets it.
+    always: bool,
+    /// Calls of `settle` (`testing::pack_writer_counts`).
+    pub settled: u64,
 }
 
 /// What a store did with its groups (`testing::bulk_counts`): groups, their segments, documents taken out of a group by a
@@ -431,7 +436,30 @@ pub(crate) type Counts = Arc<[std::sync::atomic::AtomicU64; 6]>;
 
 impl Bulk {
     pub fn new(limits: Option<Limits>, index: &Index, ids: [Field; 2], counts: Counts) -> Bulk {
-        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts }
+        Bulk { limits, index: index.clone(), ids, pool: None, docs: Vec::new(), text: 0, held: 0, largest: 0, places: None, queue: VecDeque::new(), groups: 0, born: Born::default(), counts, always: false, settled: 0 }
+    }
+
+    pub fn wrap_always(mut self, on: bool) -> Bulk {
+        self.always = on;
+        self
+    }
+
+    /// The delete of the swap of a pack (store/publish.rs; docs/pack-design.md 5.4, step 4), right before `add_ready`:
+    /// always a `Before`, so it passes over the ready segment whatever its query says.
+    pub fn delete_before_ready(&self, w: &IndexWriter, query: Box<dyn Query>) -> Result<()> {
+        w.delete_query(Box::new(Before { query: query.into(), groups: self.groups, born: self.born.clone() }))?;
+        Ok(())
+    }
+
+    /// The ready segment of a pack job (5.4, step 5). It counts as a group of its own, so no delete that the index
+    /// writer got before this call reaches its documents (module doc, "The order of writes and deletes"; the trap of
+    /// 5.4: Tantivy can give such a segment the deletes that were pushed before it). Call it with no group waiting
+    /// (`settle`).
+    pub fn add_ready(&mut self, w: &IndexWriter, segment: SegmentMeta) -> Result<()> {
+        self.groups += 1;
+        self.born.lock().unwrap().insert(segment.id(), self.groups);
+        w.add_segment(segment)?;
+        Ok(())
     }
 
     /// Do the documents go into groups now?
@@ -608,6 +636,9 @@ impl Bulk {
 
     /// Waits until the index writer has every document and every delete that came before this call.
     pub fn settle(&mut self, w: &IndexWriter) -> Result<()> {
+        {
+            self.settled += 1;
+        }
         self.flush(w)?;
         self.pump(w, true)
     }
@@ -643,7 +674,7 @@ impl Bulk {
     /// A delete that the index writer gets at once: of documents that it has already. Every delete of the span index
     /// goes through here or through the queue (module doc).
     pub fn delete_now(&self, w: &IndexWriter, query: Box<dyn Query>) -> Result<()> {
-        if self.limits.is_none() && self.groups == 0 {
+        if self.limits.is_none() && self.groups == 0 && !self.always {
             w.delete_query(query)?; // a store that never makes a group (a server)
             return Ok(());
         }
@@ -869,6 +900,55 @@ mod tests {
         }).collect();
         assert!(built.iter().all(|s| s.iter().sum::<u32>() == 2000 && s.last().is_some_and(|last| *last > 250)), "{all} {built:?}");
         assert!(built[0].len() > 1 && built.last().unwrap().len() == 1, "{all} {built:?}");
+    }
+
+    /// The trap of the swap of a pack (docs/pack-design.md 5.4): Tantivy can give a segment from `add_segment` the
+    /// deletes that were pushed BEFORE the call. A replaced span pushed "remove span X"; the ready segment of a pack
+    /// job holds the new copy of X. `add_ready` makes the segment a group of its own, and a delete that is a `Before`
+    /// passes over it. The same calls with a plain delete lose the copy: so the test proves the guard, and it fails
+    /// when Tantivy stops giving old deletes to such a segment (then the guard has nothing to do).
+    #[test]
+    fn a_ready_segment_is_not_reached_by_a_delete_that_came_before_it() {
+        use tantivy::collector::Count;
+        use tantivy::query::TermQuery;
+        use tantivy::schema::IndexRecordOption;
+        use tantivy::Term;
+        let left = |always: bool| -> usize {
+            let index = Index::create_in_ram(crate::span::schema());
+            crate::tokenizer::register(&index);
+            let schema = index.schema();
+            let (trace, span, name) = (schema.get_field("trace_id").unwrap(), schema.get_field("span_id").unwrap(), schema.get_field("name").unwrap());
+            let doc = |n: &str| {
+                let mut d = TantivyDocument::default();
+                d.add_text(trace, "t");
+                d.add_text(span, "x");
+                d.add_text(name, n);
+                d
+            };
+            let mut w: IndexWriter = index.writer_with_num_threads(1, 20 << 20).unwrap();
+            w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
+            w.add_document(doc("old")).unwrap();
+            w.commit().unwrap();
+            let mut bulk = Bulk::new(None, &index, [trace, span], Counts::default()).wrap_always(always);
+            // The delete of a replaced span, with the index writer and in no commit yet.
+            let gone = || -> Box<dyn Query> { Box::new(TermQuery::new(Term::from_field_text(trace, "t"), IndexRecordOption::Basic)) };
+            bulk.delete_now(&w, gone()).unwrap();
+            // The ready segment, with the new copy.
+            let segment = index.new_segment();
+            let mut ready = SegmentWriter::for_segment(16 << 20, segment.clone()).unwrap();
+            ready.add_document(AddOperation { opstamp: 0, document: doc("new") }).unwrap();
+            let n = ready.max_doc();
+            ready.finalize().unwrap();
+            let meta = segment.with_max_doc(n).meta().clone();
+            meta.untrack_temp_docstore();
+            bulk.add_ready(&w, meta).unwrap();
+            w.commit().unwrap();
+            let searcher = index.reader().unwrap().searcher();
+            assert_eq!(searcher.search(&TermQuery::new(Term::from_field_text(name, "old"), IndexRecordOption::Basic), &Count).unwrap(), 0, "the old copy is deleted");
+            searcher.search(&TermQuery::new(Term::from_field_text(name, "new"), IndexRecordOption::Basic), &Count).unwrap()
+        };
+        assert_eq!(left(true), 1, "the copy of the ready segment was deleted by a delete that came before it");
+        assert_eq!(left(false), 0, "a plain delete did not reach the ready segment: this test no longer proves the guard");
     }
 
     fn tempfile_dir(name: &str) -> std::path::PathBuf {

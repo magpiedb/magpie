@@ -4,6 +4,13 @@ Every package of a release has the same version: `magpiedb` for Rust, Node.js an
 
 ## Unreleased
 
+**This release changes the store format, from 14 to 15.** A store of 0.4.0 or older needs one upgrade step: `magpie-server upgrade --dir <folder>`, or `--upgrade auto`. The step copies no span, and `--undo` goes back until you finalize. After it, 0.4.0 refuses the store: [Upgrade a store](docs-site/operations/upgrade.mdx), [F231](docs/FINDINGS.md).
+
+- **Old runs can take much less disk: the tight pack.** With `--pack-after 7d`, the texts of runs older than 7 days move into pack files, in the background. Every query answers as before; a text search in old runs is slower. On real agent runs the store took 3.6 to 3.7 times less disk. Off by default: [The tight pack](docs-site/operations/tight-pack.mdx).
+- **In the libraries:** `Options::pack_after` and `Store::pack_status` in Rust, `packAfterMs` in Node.js, `pack_after_ms` in Python.
+- **`GET /v1/storage` shows the packs** of a store (`packs`, with `lastError` when pack work failed; the log has it too), and the answer of `POST /v1/purge` says what it did to them.
+- **A text search has a work limit in packs.** One that would open more than 2,048 MiB of packed text gets `400` with the ways to narrow it. `--pack-scan-mb` changes the limit.
+- In Rust, `Options` has three new fields (`pack_after`, `on_pack_error`, `pack_scan_bytes`; `..Default::default()` fills them), and `PurgeReport` has five.
 - **Reading one span, a diff or a page of an agent does far less work.** 100 single spans need 60 times fewer instructions, 20 whole traces half: [F205](docs/FINDINGS.md).
 - **A read-only server on S3 asks the bucket about half as often** for a trace or a span that is not in its cache: [F205](docs/FINDINGS.md).
 - **An open store with no data takes about 2 MB of memory**, not 7. A server with many tenants gets the most of it: [F222](docs/FINDINGS.md).

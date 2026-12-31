@@ -53,6 +53,10 @@ use crate::{switch, tokenizer, Error, Result, Score, Span};
 mod ahead;
 mod delete;
 mod known;
+pub(crate) mod pack_again;
+pub(crate) mod pack_job;
+pub(crate) mod publish;
+pub use publish::PackStatus;
 pub(crate) mod upgrade;
 pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
 
@@ -318,6 +322,29 @@ pub struct Options {
     /// An upgrade is a decision. The store takes no writes while it runs, it needs room for a second copy, and from its
     /// publish on the build that wrote the store refuses it.
     pub upgrade: Upgrade,
+    /// The tight pack (ANU-157, docs/pack-design.md section 11): the texts of a trace go into a pack when each of
+    /// its spans started longer ago than this. None (the default): no pack is made, the store has no pack thread
+    /// and no folder `packs/`; the packs that the store has stay readable. 0 is refused by the open: it would pack each
+    /// run as soon as no write came to it for an hour, and a run that is still open is written again later.
+    pub pack_after: Option<Duration>,
+    /// Called when a pack job of `pack_after` failed, or the work that makes a pack again, with the reason
+    /// (`PackStatus::last_error`). None (the default): no call. Nothing of the store changed, and the work is tried again.
+    ///
+    /// It runs on the thread of the pack jobs. It must not close the store. A panic in it is caught and changes nothing.
+    pub on_pack_error: Option<OnPackError>,
+    /// The work limit of a search in packs (docs/pack-design.md 8.4): the most plain bytes
+    /// of pack frames that ONE call opens to look at text. A call over it is refused (`Error::InvalidQuery`), never
+    /// answered in part. Start value: `PACK_SCAN_BYTES`, 2 GiB.
+    pub pack_scan_bytes: u64,
+}
+
+/// The start value of `Options::pack_scan_bytes` (docs/pack-design.md 8.4; the final value is OPEN until the timed
+/// run of gate 10).
+pub const PACK_SCAN_BYTES: u64 = 2 << 30;
+
+/// The work limit of the views of a store with these options.
+fn pack_scan_of(opts: &Options) -> u64 {
+    opts.pack_scan_bytes
 }
 
 // (A panic of `on_retention_drop` is caught on the writer thread, after the drop is done.)
@@ -357,6 +384,9 @@ impl Default for Options {
             max_sink_bytes: 256 << 20,
             strict_log: false,
             upgrade: Upgrade::Never,
+            pack_after: None,
+            on_pack_error: None,
+            pack_scan_bytes: PACK_SCAN_BYTES,
         }
     }
 }
@@ -399,6 +429,18 @@ struct CommitInfo {
     /// does it. Left out when it is not so: the payload of a store with no load is that of 0.1.0.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     after_load: bool,
+    /// The tight pack (ANU-157, docs/pack-design.md section 4): the packs of the store, by id, and the id that the
+    /// next one gets (never used again). In the payload of the SPAN index only; every later commit carries the list
+    /// on. Both are left out when there is no pack: the payload of a store with no pack has the bytes it had
+    /// (D-pack-3-3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    packs: Vec<crate::packs::Named>,
+    #[serde(default, skip_serializing_if = "no_pack_yet")]
+    next_pack: u64,
+}
+
+fn no_pack_yet(next: &u64) -> bool {
+    *next == 0
 }
 
 /// Spans of one trace written since the last commit.
@@ -809,7 +851,9 @@ const REF_BYTES: usize = 32;
 /// Both indexes at one commit. The writer puts a new pair here after it reloaded both, and a read-only store after
 /// it loaded both at one commit (`Follow`), so a query that reads both (a join, a sum with rows and spans) never
 /// mixes two commits (ANU-27).
-type Snapshot = Arc<Mutex<(Searcher, Searcher)>>;
+/// What the readers of a store read: the span index and the traces index at one commit, and the packs that this commit
+/// of the span index names (packs.rs; docs/pack-design.md 7.1). The three change in one step.
+type Snapshot = Arc<Mutex<(Searcher, Searcher, Arc<crate::packs::Set>)>>;
 
 /// Saved-sum rows the writer remembers between commits.
 const ROW_CACHE: usize = 100_000;
@@ -857,6 +901,22 @@ impl OnRetentionDrop {
 impl std::fmt::Debug for OnRetentionDrop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("OnRetentionDrop")
+    }
+}
+
+/// What `Options::on_pack_error` calls.
+#[derive(Clone)]
+pub struct OnPackError(Arc<dyn Fn(&str) + Send + Sync>);
+
+impl OnPackError {
+    pub fn new(f: impl Fn(&str) + Send + Sync + 'static) -> OnPackError {
+        OnPackError(Arc::new(f))
+    }
+}
+
+impl std::fmt::Debug for OnPackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnPackError")
     }
 }
 
@@ -1128,6 +1188,8 @@ pub mod testing {
     pub static PURGE_PAUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// How often a merge of `purge_deleted` lost such a race, in this process.
     pub static PURGE_LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// How many purges of this process had to wait at their end for a merge that lost (`Writer::purge_end` gave None).
+    pub static PURGE_WAITED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// A thread that sets `HOLD_AT` stops at that place of its next `Store::open` (once): it sets `HOLD_WAITING` and
     /// waits until `HOLD_RELEASE` is true. For the tests of two writers on one folder (`tests/second_writer.rs`).
     /// Places: 1: the commit numbers of the two indexes are read; 2: before the first `meta.json` of a new index is
@@ -1441,8 +1503,8 @@ pub mod testing {
             layout
         })
     }
-    /// The test feature `test-next-format` of this crate is on: the format of the store is 15, with the column
-    /// `x_next` (span.rs `SCHEMA_VERSION`). A release must never have it: `.github/release-check.sh` looks for
+    /// The test feature `test-next-format` of this crate is on: the format of the store is 16, the format of the
+    /// release and the column `x_next` (span.rs `SCHEMA_VERSION`). A release must never have it: `.github/release-check.sh` looks for
     /// `NEXT_FORMAT_MARK` in the built library.
     pub const NEXT_FORMAT: bool = cfg!(feature = "test-next-format");
     /// The words that only a build with the test feature `test-next-format` has in its file.
@@ -1454,6 +1516,192 @@ pub mod testing {
         return !std::hint::black_box(NEXT_FORMAT_MARK).is_empty();
         #[cfg(not(feature = "test-next-format"))]
         false
+    }
+    /// For the tests of the server and of the S3 crate: these options with packs on. The store packs every span older
+    /// than `after`, looks every `every`, with no quiet time, no least size and small frames. The times and sizes are
+    /// for the whole process.
+    pub fn packs_for_a_test(opts: super::Options, after: std::time::Duration, every: std::time::Duration) -> super::Options {
+        PACK_PERIOD_MS.store(every.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        for (at, n) in PACK_THREAD.iter().zip([0, 1, 256 << 10, 1]) {
+            at.store(n, std::sync::atomic::Ordering::Relaxed);
+        }
+        super::Options { pack_after: Some(after.max(std::time::Duration::from_millis(1))), ..opts } // (an open refuses 0)
+    }
+    /// For the same tests: one pack job now, of these traces, with small frames (`publish_packs`). Returns the packs
+    /// that the store names after it.
+    pub fn pack_for_a_test(store: &super::Store, traces: &[String]) -> crate::Result<Vec<(u64, u32, String, u64)>> {
+        use crate::pack::write::{Shape, SHAPE};
+        publish_packs(store, traces, Some(Shape { frame: 2 << 10, cut: 6 << 10, page: 1 << 10, level: 3, ..SHAPE }))?;
+        Ok(packs(store))
+    }
+    /// Rule I4 of the tight pack (docs/pack-design.md 6.2), asked of the snapshot that the store shows now: every
+    /// packed document has both numbers and no field of text or of pieces, its pack is in the commit, its row is in
+    /// the pack, and no other live document names that row. It reads every word list of the text fields.
+    pub fn pack_rule(store: &super::Store) -> crate::Result<crate::packs::Rule> {
+        let (s, packs) = store.spans();
+        crate::packs::rule(&store.fields, &s, &packs)
+    }
+    /// What the searches of packs did in this process (gate 6b; `packs::SEARCH_NAMES`). Counts, not times.
+    pub fn pack_search_counts() -> [u64; 16] {
+        std::array::from_fn(|i| crate::packs::SEARCHED[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub use crate::packs::SEARCH_NAMES as PACK_SEARCH_NAMES;
+    /// What the conditions on facts of those searches read of the span index: segments that one was asked of, and
+    /// documents that it gave there.
+    pub fn pack_fact_counts() -> [u64; 2] {
+        std::array::from_fn(|i| crate::packs::SEARCH_FACTS[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// What the repairs of the reviews of gates 7 and 8 count in this process (`PACK_LATER_NAMES`).
+    pub fn pack_later_counts() -> [u64; 3] {
+        std::array::from_fn(|i| crate::packs::SEARCH_LATER[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub use crate::packs::SEARCH_LATER_NAMES as PACK_LATER_NAMES;
+    /// Start texts of packs that this process read.
+    pub fn pack_starts_read() -> u64 {
+        crate::packs::STARTS_READ.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Plants a fault in the searches of packs of the process, for a test that must see its guard work (0: none; the
+    /// numbers: `packs::ask::PLANT`). Returns what was set.
+    pub fn pack_ask_plant(fault: usize) -> usize {
+        crate::packs::SEARCH_PLANT.swap(fault, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The memory account of the packs of the process (gate 7, packs/account.rs): its limit, its floor, what it
+    /// holds, the most it held, its counts (`PACK_MEMORY_NAMES`).
+    pub fn pack_memory() -> crate::packs::MemoryState {
+        crate::packs::account::account().state()
+    }
+    /// Of the packs of the last commit of this store: how many have their reader in memory now, the bytes of the
+    /// largest of those, and the most bytes that the open of one of them reserves.
+    pub fn pack_loaded(store: &super::Store) -> crate::Result<(usize, usize, usize)> {
+        store.spans().1.loaded()
+    }
+    /// What the searches of this store keep of its segments (`packs::ask::Kept`): the segments in its table, and
+    /// the segments of its last commit of spans. The table is of the store and goes when it closes.
+    pub fn pack_kept_segments(store: &super::Store) -> (usize, usize) {
+        let (s, packs) = store.spans();
+        (packs.kept.len(), s.segment_readers().len())
+    }
+    /// Sets the limit and the floor of that account for the whole process, and starts its counts again. Returns
+    /// what they were. Also forgets what the searches kept of the segments, in every store.
+    pub fn set_pack_memory(limit: usize, floor: usize) -> (usize, usize) {
+        crate::packs::forget_segments();
+        crate::packs::account::account().set(limit, floor)
+    }
+    pub use crate::packs::{MemoryState as PackMemory, FIRST_GROUP as PACK_FIRST_GROUP, LARGEST_GROUP as PACK_LARGEST_GROUP, MAX_HELPERS as PACK_MAX_HELPERS, MEMORY_FLOOR as PACK_MEMORY_FLOOR, MEMORY_LIMIT as PACK_MEMORY_LIMIT, MEMORY_NAMES as PACK_MEMORY_NAMES, SEARCH_SETS as PACK_SEARCH_SETS, TOP_MOST as PACK_TOP_MOST};
+    /// The threads of a search of packs in this process (0: the start value), and the order in which it asks the
+    /// packs (0: the order of the commit; else the seed of a shuffle). For the test that every order and every
+    /// number of threads gives one answer. Returns what they were.
+    pub fn pack_search_order(threads: usize, order: u64) -> (usize, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (crate::packs::SEARCH_THREADS.swap(threads, Relaxed), crate::packs::SEARCH_ORDER.swap(order, Relaxed))
+    }
+    /// What the readers of the packs of this store did so far (`PACK_COUNT_NAMES`): packs opened, frames unpacked,
+    /// rows read, bytes of texts given. All 0 in a store with no pack.
+    pub fn pack_counts(store: &super::Store) -> [u64; 4] {
+        let (_, packs) = store.spans();
+        std::array::from_fn(|i| packs.counts[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// The plain bytes of the frames that the readers of this store unpacked so far.
+    pub fn pack_unpacked_bytes(store: &super::Store) -> u64 {
+        store.spans().1.counts[4].load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub use crate::packs::{Rule as PackRule, COUNT_NAMES as PACK_COUNT_NAMES, FRAMES_OPENED};
+    /// The packs that the snapshot of the store names: (id, generation, the file name in `packs/`, bytes).
+    pub fn packs(store: &super::Store) -> Vec<(u64, u32, String, u64)> {
+        store.spans().1.named().into_iter().map(|n| (n.id, n.generation, n.file, n.len)).collect()
+    }
+    /// One pack of chosen traces, for a store with no traffic (the tests of gate 3, docs/agent-pack-docs.md): every
+    /// live span of these traces that is not packed yet goes into one new pack. It is one pack JOB (`pack_now`) with
+    /// no cutoff, no quiet time and no least size. `shape`: the choices of the pack writer (None:
+    /// `pack::write::SHAPE`). A trace over a limit of the writer stays live. A job that was cancelled or that failed
+    /// is an error.
+    pub fn publish_packs(store: &super::Store, traces: &[String], shape: Option<crate::pack::write::Shape>) -> crate::Result<super::publish::Published> {
+        // What waits is committed first, as the test publish of gate 3 did: a job reads the last commit.
+        store.commit()?;
+        let plan = PackPlan { traces: Some(traces.to_vec()), shape: shape.unwrap_or(crate::pack::write::SHAPE), quiet: std::time::Duration::ZERO, min_new: 0, ..PackPlan::before(i64::MAX) };
+        match pack_now(store, &plan, None)? {
+            PackOutcome::Done(done) | PackOutcome::Nothing(_, done) => Ok(done),
+            PackOutcome::Cancelled(why) => Err(super::refuse(format!("the pack job was cancelled: {why}"))),
+            PackOutcome::Failed(why) => Err(super::refuse(why)),
+        }
+    }
+    /// One pack job of the store, now, on the thread of the caller (store/pack_job.rs; docs/pack-design.md 5.2 to
+    /// 5.4). `look`: called with each step that the job itself comes to (`PACK_STEPS`: 10, 1, 2).
+    pub fn pack_now(store: &super::Store, plan: &PackPlan, look: Option<PackLook<'_>>) -> crate::Result<PackOutcome> {
+        let f = store.front.as_ref().ok_or(crate::Error::ReadOnly)?;
+        Ok(super::pack_job::run(&f.pack, plan, look))
+    }
+    pub use super::pack_job::{Look as PackLook, Plan as PackPlan, CLOSE_AT as PACK_CLOSE_AT, MIN_NEW as PACK_MIN_NEW};
+    pub use super::publish::{Outcome as PackOutcome, PackStatus, Published, STEPS as PACK_STEPS};
+    /// The process ends itself (`abort`) when a pack job or its publish comes to this step (`PACK_STEPS`). 0: never.
+    pub use super::publish::ABORT_AT as PACK_ABORT_AT;
+    /// The thread of the pack jobs (`Options::pack_after`) starts a job this often (ms).
+    pub static PACK_PERIOD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+    /// How long the thread of the jobs waits after a round of packs made again that failed, before its next round
+    /// (store/pack_again.rs, `tick`). Twice as long after each further failure, to 64 times. A round that passes
+    /// ends the wait.
+    pub static PACK_AGAIN_WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+    /// For the jobs of that thread: the quiet time (ms), the least new text of a pack, the new text that closes one,
+    /// and 1 for small frames and pages. `u64::MAX`: as the product (one hour, 16 MiB, 64 MiB).
+    pub static PACK_THREAD: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(u64::MAX) }; 4];
+    /// What the writer did for pack jobs: publishes, and commits that a publish made first because a write waited.
+    pub fn pack_swaps(store: &super::Store) -> [u64; 2] {
+        let f = store.front.as_ref().expect("a store with a writer");
+        std::array::from_fn(|i| f.pack_swaps[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Segments that the writer wrote again alone after a swap, because the swap left them more than 30% dead
+    /// (`CappedMerges::dead_alone`).
+    pub fn pack_rewrites(store: &super::Store) -> u64 {
+        store.front.as_ref().expect("a store with a writer").pack_swaps[4].load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Two more counts of the writer for pack jobs: how often its groups of a load were settled (`Bulk::settle`),
+    /// read at the last publish; and the traces whose last write it keeps the time of (`Packer::recent`).
+    pub fn pack_writer_counts(store: &super::Store) -> [u64; 2] {
+        let f = store.front.as_ref().expect("a store with a writer");
+        std::array::from_fn(|i| f.pack_swaps[i + 2].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    thread_local! {
+        /// A store that this thread opens keeps the time of the last write of each trace for this long, also with no
+        /// `Options::pack_after`: for a test that asks `pack_now` for a quiet time. None: as the product (one hour,
+        /// and only with `pack_after`).
+        pub static PACK_WRITE_TIMES: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+        /// The next job of this thread finds a writer whose reader has a later snapshot than the one it shows.
+        pub static PACK_LATER_READER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// When Some: each folder that a job of this thread flushes. A stop of a test cannot show a flush that is
+        /// missing (`abort` leaves the cache of the system as it is).
+        pub static PACK_FLUSHED: std::cell::RefCell<Option<Vec<std::path::PathBuf>>> = const { std::cell::RefCell::new(None) };
+    }
+    /// What the span index of the snapshot still holds of texts: [dead documents, bytes of their stored texts, live
+    /// documents that are not packed, bytes of their stored texts, live packed documents]. It reads every stored
+    /// document that is not a live packed one: for a count of a test.
+    pub fn pack_text_left(store: &super::Store) -> crate::Result<[u64; 5]> {
+        super::pack_job::text_left(&store.fields, &store.spans().0)
+    }
+    /// One round of the packs that are made again, now, on the thread of the caller (store/pack_again.rs; design
+    /// section 9 and 3.12). `which`: the rule of the background, or every pack with a dead row, as a purge takes
+    /// them. `shape`: the choices of the pack writer (None: `pack::write::SHAPE`). It waits for the job that runs.
+    pub fn pack_again(store: &super::Store, which: PackWhich, shape: Option<crate::pack::write::Shape>) -> crate::Result<PackAgainReport> {
+        let f = store.front.as_ref().ok_or(crate::Error::ReadOnly)?;
+        let _turn = f.pack.turn();
+        super::pack_again::round(&f.pack, which, shape.unwrap_or(crate::pack::write::SHAPE))
+    }
+    pub use super::pack_again::{AgainReport as PackAgainReport, Which as PackWhich, STEPS as PACK_AGAIN_STEPS};
+    /// The status of the packs of the store (docs/pack-design.md section 11).
+    pub fn pack_status(store: &super::Store) -> crate::Result<PackStatus> {
+        store.pack_status()
+    }
+    /// Reads rows of packs, (pack, row), in this order, as one reader that keeps at most `limit` bytes of frames: the
+    /// bytes of the texts, and the most bytes that one of the frames needs alone (packs.rs `read_rows`).
+    pub fn read_packed(store: &super::Store, rows: &[(u64, u64)], limit: usize) -> crate::Result<(u64, usize)> {
+        crate::packs::read_rows(&store.spans().1, rows, limit)
+    }
+    /// The limits of the frames that a reader keeps: a call, an export (docs/agent-pack-pages.md).
+    pub const KEPT_FRAMES: [usize; 2] = [crate::packs::CALL_FRAMES, crate::packs::EXPORT_FRAMES];
+    /// The next pack jobs write documents against rule I4 (store/publish.rs `WRONG`: 1 to 6 with no check of the
+    /// documents, 101 to 106 with it; 0: right ones), for the tests of the rule, of the readers' refusals and of
+    /// step 6 of the check. For the whole process: such a test has a file of its own.
+    pub fn publish_wrong(how: u64) {
+        super::publish::WRONG.store(how, std::sync::atomic::Ordering::Relaxed);
     }
     /// How many live span documents of the store have a value in the column `x_next` of the test format 15. 0 in
     /// every build without the test feature (no such column).
@@ -1487,7 +1735,7 @@ pub mod testing {
     /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.
     pub fn query(store: &super::Store, filter: &crate::Filter) -> crate::Result<Box<dyn tantivy::query::Query>> {
         filter.check_depth()?;
-        store.build(filter)
+        store.build_live(filter)
     }
     /// Turns the scan search on or off for one open store (`SCAN_SEARCH`), also for the queries that its writer
     /// thread runs (a delete by filter). Returns what it was.
@@ -1533,8 +1781,8 @@ pub mod testing {
     /// (Tantivy's executor), as a search on the search threads does: the scan of several segments at once.
     pub fn count_on_threads(store: &super::Store, filter: &crate::Filter, threads: usize) -> crate::Result<u64> {
         filter.check_depth()?;
-        let q = store.build(filter)?;
-        let s = store.searcher();
+        let (s, packs) = store.spans();
+        let q = store.build(&crate::packs::At::new(&s, &packs), filter)?;
         let pool = tantivy::Executor::multi_thread(threads, "magpie-test-search-")?;
         Ok(s.search_with_executor(&*q, &tantivy::collector::Count, &pool, tantivy::query::EnableScoring::disabled_from_searcher(&s))? as u64)
     }
@@ -2216,6 +2464,14 @@ pub mod testing {
         pub static OPEN_WAIT_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(super::OPEN_WAIT_MS) };
         /// When Some, the backups that this thread makes write the name of each of their steps here, in order.
         pub static BACKUP_STEPS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+        /// When Some, the backups that this thread makes write the name of each file and folder of the copy that they
+        /// flush here, in order (as `UPGRADE_FLUSHED`).
+        pub static BACKUP_FLUSHED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+        /// The next backup that this thread makes calls this once, after it read both `meta.json` of a whole commit
+        /// and before it opens the first file that they name (backup.rs `snapshot`): for a test that changes the
+        /// store in that moment (a purge that removes a pack file of the commit).
+        #[allow(clippy::type_complexity)]
+        pub static BACKUP_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         /// The next backup that this thread makes waits on the `Hold` after it copied this many files (once).
         pub static BACKUP_HOLD: std::cell::RefCell<Option<(usize, std::sync::Arc<Hold>)>> = const { std::cell::RefCell::new(None) };
     }
@@ -2231,6 +2487,21 @@ pub mod testing {
     /// The threads that read the source and the new generation in every upgrade of this process (store/upgrade.rs
     /// `Workers`). 0: what the machine and the options say.
     pub static UPGRADE_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    /// The packs that the upgrades of this process do NOT carry, as if this build did not keep their format
+    /// (store/upgrade.rs `carried_packs`; docs/pack-design.md section 10): bit `i` is the pack with id `i` (ids
+    /// under 64), `u64::MAX` every pack. Their rows are read and written as live spans. 0: every pack is carried.
+    pub static UPGRADE_UNPACK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// With true: the upgrades of this process carry each pack as a copy, as on a volume with no hard links.
+    pub static UPGRADE_NO_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// What the last upgrade of this process did with packs: [packs carried by a hard link, packs carried by a copy,
+    /// packs whose rows became live spans, packed spans carried, previews of them read from a pack, frames of the
+    /// source that it unpacked, readers of packs that it opened].
+    /// What the last relink of this process did with the files of the source: [hard links, copies].
+    pub static UPGRADE_LINKS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+    /// A relink that goes wrong on purpose, so that its check must refuse the generation. 1: a copy (no hard links)
+    /// has one wrong byte. 2: the new `meta.json` of an index with two segments or more names one less. 0: off.
+    pub static UPGRADE_LINK_WRONG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    pub static UPGRADE_PACKS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
     /// The rules of this build refuse a span that an older build took (`upgrade::Step::rules_change`): with this
     /// on, `Span::rules` refuses a span of the kind `RULES_CHANGE_KIND`. For the whole process (the rules are asked
     /// on the thread of the caller and on the writer thread).
@@ -2251,8 +2522,12 @@ pub mod testing {
         pub static UPGRADE_FLUSHED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
         /// A rebuild of this thread changes spans on their way into the new generation, to show that its check
         /// finds it: 1: the first span (one more character in its output). 2: every copy of the span `s1` of the
-        /// trace `t0000` in the same way (two equal copies stay equal: a sum by XOR does not see it). 0: nothing.
+        /// trace `t0000` in the same way (two equal copies stay equal: a sum by XOR does not see it). 3: a carried
+        /// packed span (it names the row after its own). 4: the kept output of a carried span. 0: nothing.
         pub static UPGRADE_CHANGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        /// The walks of the upgrades of this thread give their rows in parts of at most this many (store/upgrade.rs
+        /// `Source::walk`), so that a small store is built in many batches and many commits. 0: as the product.
+        pub static UPGRADE_PART_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// The upgrades of this thread act as a step that changes what a query means (docs/DESIGN-UPGRADE.md B2,
         /// B7; `upgrade::Step::queries_change`): the tail is written again, and no delete of it is run.
         pub static QUERIES_CHANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2442,6 +2717,19 @@ pub mod testing {
     pub static CACHE_HELD: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 }
 
+/// A packed span that an upgrade in place carries (docs/pack-design.md section 10; `Store::prepare_carry`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Carried {
+    /// The id of its pack and its row there: the two numbers of its document.
+    pub pack: u64,
+    pub row: u64,
+    /// The span has an input, an output: what the columns of the source say. The texts are in the pack.
+    pub has: [bool; 2],
+    /// What a summary keeps of its input and of its output (`SpanFact::texts`), when the upgrade knows them. None:
+    /// only the pack has them (a summary that needs one reads the row, once the span is in a commit).
+    pub kept: Option<[Box<str>; 2]>,
+}
+
 /// One span of a write, ready for the writer thread.
 struct Item {
     trace_id: String,
@@ -2546,6 +2834,12 @@ enum Msg {
     Close(mpsc::SyncSender<Result<()>>),
     /// `Store::set_retention`: the retention from now on. The timer looks at once.
     Retention(Option<Duration>),
+    /// A pack job starts (store/pack_job.rs; docs/pack-design.md 5.2, step 1): the writer watches its candidates.
+    PackWatch { ask: publish::Ask, ack: mpsc::SyncSender<Result<publish::Watched>> },
+    /// The swap of a pack (5.4, `Writer::pack_publish`).
+    PackPublish { ready: Box<publish::Ready>, ack: mpsc::SyncSender<Result<publish::Outcome>> },
+    /// Packs that are made again or that leave, in one commit (section 9, `Writer::pack_again`; gate 8).
+    PackAgain { changes: Vec<pack_again::Change>, ack: mpsc::SyncSender<Result<pack_again::Changed>> },
 }
 
 /// Shared by the callers and the writer thread.
@@ -2676,6 +2970,18 @@ struct Writer {
     /// committed: the replay of the log takes them again. It moves only when a text is planned with a table
     /// (change 3b-2, `plan.rs`); at `plan::MAX_PIECE` the numbers ran out and every text is written whole.
     next_piece: u64,
+    /// The packs of the store as its commits name them, the id of the next one, the same packs open as files (the
+    /// snapshot's), and the folder of the span index, where `packs/` is (packs.rs, ANU-157). Empty and 0 in every
+    /// store that never published a pack: only the test format can.
+    packs: Vec<crate::packs::Named>,
+    next_pack: u64,
+    pack_set: Arc<crate::packs::Set>,
+    /// The build store of an upgrade that carries packs (`Store::open_carrying`): a pending span of it can be a
+    /// packed span, whose record has no text. It must never be made again from its record (`rebuild`).
+    carrying: bool,
+    pack_dir: (IndexDir, PathBuf),
+    /// The watch on the candidates of a pack job, and the last write to each trace (store/publish.rs).
+    packer: publish::Packer,
     merge_limit_docs: usize,
     /// The merge rules of the span index and of the traces index (`merge.rs`), as the index writers hold them: a
     /// purge asks them which segments to write again together (`purge_round`). The span rule gets a new cap when
@@ -2930,6 +3236,11 @@ impl Writer {
                 self.applied_spans += items.len() as u64;
                 testing::add_count(36, items.len() as u64);
                 self.number(items.iter().map(|x| x.trace_id.as_str()))?;
+                // The touched rule of a pack job (docs/pack-design.md 5.2): a write to a candidate cancels the job.
+                for x in &items {
+                    let num = self.pending[&x.trace_id].num;
+                    self.pack_touch(num, &x.trace_id, if replace { "a replace of a span of" } else { "a write to" });
+                }
                 let mut places = places.into_iter();
                 // The batch in work: the cut texts of its spans stay in memory until it is done (3.3).
                 self.batch += 1;
@@ -3317,6 +3628,7 @@ impl Writer {
             }
             Prepared::Nothing => {}
             Prepared::DeleteTrace(trace_id) => {
+                self.pack_touch_id(&trace_id);
                 // spans in one index; summary and scores in the other
                 let query = || -> Box<dyn Query> { Box::new(TermQuery::new(Term::from_field_text(self.fields.trace_id, &trace_id), IndexRecordOption::Basic)) };
                 let waiting = self.pending.get(&trace_id);
@@ -3709,7 +4021,7 @@ impl Writer {
     /// that stays points to a piece of it. The columns say no first: the stored span is read only when both say that it
     /// may be so.
     fn stored(&self, trace_id: &str, fact: &SpanFact, doc: &TantivyDocument) -> Result<Stored> {
-        let s = self.view.searcher();
+        let (s, packs) = self.view.spans();
         let found = s.search(&OneSpan::new([self.fields.trace_id, self.fields.span_id], trace_id, &fact.span_id), &DocSetCollector)?;
         let (1, Some(&a)) = (found.len(), found.iter().next()) else { return Ok(Stored::Other) };
         let seg = s.segment_reader(a.segment_ord);
@@ -3721,7 +4033,7 @@ impl Writer {
         if own.concat().is_empty() || !self.pointed(&s, &own.concat(), replaced, &mut stays)? {
             return Ok(Stored::Other);
         }
-        let old = crate::owners::Texts::new(self.fields, crate::owners::Owners::Commit(&s), crate::owners::CALL_CACHE, self.view.owner_counts.clone()).exact(&s, a)?;
+        let old = crate::owners::Texts::new(self.fields, crate::owners::Owners::Commit(&s), crate::owners::CALL_CACHE, self.view.owner_counts.clone(), packs).exact(&s, a)?;
         let new = crate::stored::Parts::of(&self.fields, doc)?.exact_span([None, None])?;
         if same_span(&old, &new) {
             return Ok(Stored::Same);
@@ -3793,6 +4105,11 @@ impl Writer {
     /// facts as in any commit. An error fails the commit before the traces commit, and so the store (D68).
     fn rebuild(&mut self) -> Result<()> {
         let mut todo: Vec<(String, i64)> = self.pending.iter().flat_map(|(id, p)| p.dirty.keys().map(move |hour| (id.clone(), *hour))).collect();
+        // A rebuild makes a pending span again from its record. The record of a carried packed span has no text and
+        // no row: the span would lose both. Only a replace makes an hour dirty, and an upgrade replaces nothing.
+        if self.carrying && !todo.is_empty() {
+            return Err(refuse(format!("the build store of an upgrade that carries packs must write an hour of trace {:?} again, and cannot: a packed span of it would lose its text", todo[0].0)));
+        }
         if todo.is_empty() {
             return Ok(());
         }
@@ -3805,15 +4122,17 @@ impl Writer {
         let fs = self.fields;
         // The last commit: one searcher, held for the whole rebuild. A text with a pointer is put together from its
         // owners, live in that commit (also an owner that this commit replaced, 5.2): one resolver for the rebuild.
-        let searcher = self.view.searcher();
+        let (searcher, packs) = self.view.spans();
         let mut texts = crate::owners::Texts::new(fs, crate::owners::Owners::Commit(&searcher), match testing::REBUILD_CACHE.load(Relaxed) {
             0 => crate::owners::REBUILD_CACHE,
             n => n,
-        }, self.view.owner_counts.clone());
+        }, self.view.owner_counts.clone(), packs);
         for (trace_id, hour) in todo {
             // The hour is the half-open range from `hour * HOUR_MS` to the next hour line (the floor rule, negative
             // times too). Where a line would pass the ends of `i64`, that end of the range is open.
             let (from, to) = (hour.checked_mul(HOUR_MS), hour.checked_add(1).and_then(|h| h.checked_mul(HOUR_MS)));
+            // A rebuild of an hour of a candidate cancels a pack job (docs/pack-design.md 5.2).
+            self.pack_touch(self.pending[&trace_id].num, &trace_id, "a rebuild of an hour of");
             let p = &self.pending[&trace_id];
             let (num, given) = (p.num, p.dirty[&hour]);
             let (mut committed, mut visits): (Vec<(usize, DocId)>, usize) = (Vec::new(), 0);
@@ -3827,10 +4146,13 @@ impl Writer {
                     let inv = seg.inverted_index(fs.trace_id)?;
                     let Some(info) = inv.terms().get(trace_id.as_bytes())? else { continue };
                     let ids = ff.str(f::SPAN_ID)?.expect("the schema has a span id column");
+                    // A packed span of the hour is not written again (docs/pack-design.md 6.2, step 8): its text is
+                    // in its pack, and a copy made here would have none. The delete below leaves it too.
+                    let packed = crate::packs::row_column(&fs, seg)?;
                     let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
                     let mut doc = list.doc();
                     while doc != TERMINATED {
-                        if !seg.is_deleted(doc) {
+                        if !seg.is_deleted(doc) && !packed.as_ref().is_some_and(|rows| rows.first(doc).is_some()) {
                             visits += 1;
                             let inside = time.first(doc).is_some_and(|t| t.div_euclid(HOUR_MS) == hour);
                             if inside && !column_text(&ids, doc)?.is_some_and(|id| p.replaced.contains_key(&id)) {
@@ -3854,7 +4176,10 @@ impl Writer {
 
             let mut gone: Vec<Box<dyn Query>> = vec![Box::new(TermQuery::new(Term::from_field_text(fs.trace_id, &trace_id), IndexRecordOption::Basic))];
             gone.extend(time_range(fs.started_at, from, to));
-            self.bulk.delete_now(&self.index, Box::new(BooleanQuery::intersection(gone)))?;
+            let gone: Box<dyn Query> = Box::new(BooleanQuery::intersection(gone));
+            // With packs in the format: "and the document has no `pk_row`". A build with no packs gives the same query
+            // as before.
+            self.bulk.delete_now(&self.index, if fs.pk.is_some() { Box::new(crate::packs::Unpacked(gone)) } else { gone })?;
             testing::abort_in_rebuild(0);
 
             let mut added = 0;
@@ -3974,6 +4299,8 @@ impl Writer {
         if report.spans_dropped == 0 {
             return Ok(report);
         }
+        // The oldest traces go, and they are the candidates of a pack job (docs/pack-design.md 5.2).
+        self.pack_cancel("a drop of old spans");
         self.retire_before.fetch_max(cutoff, Relaxed);
         // The traces with a span before the cutoff: those whose summary starts before it.
         let old_traces = before(fs.tr_started_at).weight(EnableScoring::disabled_from_schema(ts.schema()))?;
@@ -4054,7 +4381,15 @@ impl Writer {
         for (num, id) in cut {
             self.pending.insert(id, PendingTrace { num, ..Default::default() });
         }
+        // A pack with no live row after this drop leaves the payload at this commit, and its file goes after it
+        // (docs/pack-design.md section 9). The snapshot keeps it until the commit is made.
+        let gone = self.packs_without_rows(&spans, cutoff)?;
+        {
+            self.packs.retain(|n| !gone.contains(n));
+            publish::step(41);
+        }
         self.commit_inner(false, Some(Alone::Drop(&Dropped { cutoff, traces })))?;
+        self.packs_gone(&gone)?;
         Ok(report)
     }
 
@@ -4071,13 +4406,13 @@ impl Writer {
     /// index's commit, so both indexes hold the same commit again.
     fn finish_spans(&mut self, seq: u64) -> Result<()> {
         let committing = testing::Committing::new();
-        let payload = self.payload(seq);
+        let payload = self.span_payload(seq);
         let mut prepared = self.index.prepare_commit()?;
         prepared.set_payload(&payload);
         self.last_opstamp = prepared.commit()?;
         drop(committing);
         self.reader.reload()?;
-        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        self.show();
         (self.applied_seq, self.committed_seq) = (seq, seq);
         let mut wal = self.wal.lock().unwrap();
         wal.used_up_to(seq); // the record of the drop or delete may not be in the log (no log, or lost with the machine)
@@ -4261,7 +4596,9 @@ impl Writer {
                     Want { trace_id: &now[i].0, span_id: &src.span_id, which, of }
                 })
                 .collect();
-            let (texts, read) = stored_texts(&self.reader.searcher(), &self.fields, &self.view.owner_counts, &wanted, KEPT_PREVIEW_CHARS)?;
+            // The last commit, with the packs that it names: an old preview of a packed span comes from its row
+            // (docs/pack-design.md 6.2, step 13).
+            let (texts, read) = stored_texts(&self.reader.searcher(), &self.pack_set, &self.fields, &self.view.owner_counts, &wanted, KEPT_PREVIEW_CHARS)?;
             testing::work(7, read as usize);
             drop(wanted);
             for ((i, which), text) in gaps.into_iter().zip(texts) {
@@ -4326,6 +4663,7 @@ impl Writer {
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
         let payload = self.payload(self.commit_as.unwrap_or(seq));
+        let span_payload = self.span_payload(self.commit_as.unwrap_or(seq));
         testing::add_time(7, part);
         let committing = testing::Committing::new();
         Self::no_thread(&self.shared, 0)?;
@@ -4371,7 +4709,7 @@ impl Writer {
         if let Some(mut prepared) = spans {
             Self::no_thread(&self.shared, 1)?;
             let part = Instant::now();
-            prepared.set_payload(&payload);
+            prepared.set_payload(&span_payload);
             self.last_opstamp = prepared.commit()?;
             testing::add_time(11, part);
         }
@@ -4386,7 +4724,7 @@ impl Writer {
         self.known.committed(&self.treader.searcher());
         testing::add_time(13, part);
         let part = Instant::now();
-        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        self.show();
         self.committed_seq = seq;
         self.dirty = false;
         (self.uncommitted_bytes, self.uncommitted_text, self.uncommitted_held, self.since) = (0, 0, 0, None);
@@ -4520,8 +4858,24 @@ impl Writer {
     /// The payload of a commit that holds every log record up to `seq`. Merges of `join` that still run are lost if the
     /// process dies now, so they are due until they end.
     fn payload(&self, seq: u64) -> String {
+        self.payload_with(seq, false)
+    }
+
+    /// The payload of a commit of the SPAN index: `payload` and the packs of the store (packs.rs). With no pack it has
+    /// the same bytes.
+    fn span_payload(&self, seq: u64) -> String {
+        self.payload_with(seq, true)
+    }
+
+    fn payload_with(&self, seq: u64, packs: bool) -> String {
         let after_load = self.join_due || (self.joining && self.merges_run());
-        serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes: self.text_bytes, spans: self.spans, next_piece: self.next_piece, after_load }).unwrap()
+        let (packs, next_pack) = if packs { (self.packs.clone(), self.next_pack) } else { (Vec::new(), 0) };
+        serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes: self.text_bytes, spans: self.spans, next_piece: self.next_piece, after_load, packs, next_pack }).unwrap()
+    }
+
+    /// The readers of this store see the last commit of both indexes, with the packs that it names.
+    fn show(&self) {
+        *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher(), self.pack_set.clone());
     }
 
     fn merges_run(&self) -> bool {
@@ -4603,10 +4957,15 @@ impl Writer {
             let now: HashSet<SegmentId> = index.index().searchable_segment_ids()?.into_iter().collect();
             if now != reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect() {
                 reader.reload_changed()?;
-                *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+                self.show();
             }
         }
         Ok(running)
+    }
+
+    /// A minute of the writer's own timers (`rest`, `dead_text_look`).
+    fn minute(&self) -> Duration {
+        Duration::from_millis(if self.rest_ms > 0 { self.rest_ms } else { testing::REST_MINUTE_MS.load(Relaxed) })
     }
 
     /// The writer thread: applies writes in order, commits on the timer and on request.
@@ -4623,10 +4982,8 @@ impl Writer {
         // before. And when the readers follow them (`follow_merges`).
         let mut calm: Option<Instant> = None;
         // A store that gets quiet: when it looks if it gives its memory back (`Writer::rest`).
-        let own = self.rest_ms;
-        let minute = || Duration::from_millis(if own > 0 { own } else { testing::REST_MINUTE_MS.load(Relaxed) });
         // (From the start: the replay of the log at the open filled the memory with no `Op` message.)
-        let mut rest = Some(Instant::now() + minute());
+        let mut rest = Some(Instant::now() + self.minute());
         loop {
             shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
             shared.loading.store(self.bulk.on(), Relaxed);
@@ -4637,7 +4994,7 @@ impl Writer {
             // (A commit puts its traces into the cache, also one by hand long after the last write: look again.)
             // Not with a write that is in no commit: `rest` keeps them then, and the store would look every minute for ever.
             if !self.dirty && (!self.cache.traces.is_empty() || !self.rows.is_empty()) {
-                rest.get_or_insert_with(|| Instant::now() + minute());
+                rest.get_or_insert_with(|| Instant::now() + self.minute());
             }
             // Looked at before every message too: under steady load the wait below never times out.
             if next_drop.is_some_and(|t| Instant::now() >= t) {
@@ -4648,7 +5005,12 @@ impl Writer {
                 }
                 next_drop = Some(Instant::now() + Duration::from_millis(testing::RETENTION_PERIOD_MS.load(Relaxed)));
             }
-            let msg = match [deadline, next_drop, calm, rest].into_iter().flatten().min() {
+            if self.packer.look_at.is_some_and(|t| Instant::now() >= t) && shared.failed.lock().unwrap().is_none() {
+                self.dead_text_look();
+                continue; // a rewrite can have started: the top of the loop
+            }
+            let look_at = self.packer.look_at.filter(|_| shared.failed.lock().unwrap().is_none());
+            let msg = match [deadline, next_drop, calm, rest, look_at].into_iter().flatten().min() {
                 Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
                     Ok(m) => Some(m),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -4680,7 +5042,7 @@ impl Writer {
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed);
                     shared.recount(bytes, 0, ahead);
                     self.last_op = Instant::now();
-                    rest = Some(self.last_op + minute());
+                    rest = Some(self.last_op + self.minute());
                     self.since.get_or_insert(self.last_op);
                     deadline = self.deadline(deadline);
                     // Commit now if the timer ran out (under steady load the queue is never empty, so the
@@ -4725,8 +5087,8 @@ impl Writer {
                     }
                 }
                 None if rest.is_some_and(|t| Instant::now() >= t) => {
-                    let quiet = (self.last_op.elapsed().as_millis() / minute().as_millis().max(1)) as u32;
-                    rest = self.rest(quiet).then(|| Instant::now() + minute());
+                    let quiet = (self.last_op.elapsed().as_millis() / self.minute().as_millis().max(1)) as u32;
+                    rest = self.rest(quiet).then(|| Instant::now() + self.minute());
                 }
                 None => {}
                 Some(Msg::Later(_)) => unreachable!("the thread magpie-ahead makes an Op of it"),
@@ -4809,6 +5171,52 @@ impl Writer {
                     self.retire_before.store(keep.map_or(i64::MIN, too_old), Relaxed);
                     next_drop = keep.map(|_| Instant::now());
                 }
+                Some(Msg::PackWatch { ask, ack }) => {
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => Ok(self.pack_watch(ask)),
+                    };
+                    let _ = ack.send(res);
+                }
+                Some(Msg::PackPublish { ready, ack }) => {
+                    // An error before the first change of the index is an answer: the job failed, the store goes
+                    // on. After it, the index writer holds a part of the swap: the writer fails (D68), and the next
+                    // open applies the log again and removes the file of the pack.
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => match self.pack_publish(*ready) {
+                            Ok(done) => Ok(done),
+                            Err((false, e)) => Ok(publish::Outcome::Failed(e.to_string())),
+                            Err((true, e)) => {
+                                fail(&shared, &e);
+                                Err(e)
+                            }
+                        },
+                    };
+                    deadline = None;
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
+                    // And `testing::joining`: a swap can start the rewrite of a segment (`pack_publish`, step 8).
+                    shared.joining.store(self.join_due || self.joining, Relaxed);
+                    let _ = ack.send(res);
+                }
+                Some(Msg::PackAgain { changes, ack }) => {
+                    // As a publish: an error before the index writer changed is an answer, one after it fails the
+                    // writer (D68), and the next open removes the files that no commit names.
+                    let res = match failed(&shared) {
+                        Some(e) => Err(e),
+                        None => match self.pack_again(changes) {
+                            Ok(done) => Ok(done),
+                            Err((false, e)) => Ok(pack_again::Changed::Refused(e.to_string())),
+                            Err((true, e)) => {
+                                fail(&shared, &e);
+                                Err(e)
+                            }
+                        },
+                    };
+                    deadline = None;
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
+                    let _ = ack.send(res);
+                }
                 Some(Msg::Flush(ack)) => {
                     let res = match failed(&shared) {
                         Some(e) => Err(e),
@@ -4860,6 +5268,9 @@ struct CopyColumns {
     flags: [(Field, tantivy::columnar::Column<bool>); 4],
     /// The column of the test format 15 (`f::X_NEXT`), when the schema and the segment have it.
     next: Option<(Field, tantivy::columnar::Column<u64>)>,
+    /// The two columns of a packed span (`f::PK_PACK`, `f::PK_ROW`), when the schema has them: a physical copy of a
+    /// packed document stays packed.
+    pk: Option<[(Field, tantivy::columnar::Column<u64>); 2]>,
 }
 
 /// The fields of a span document that are not stored: `copy_document` takes them from their columns. A new field
@@ -4867,6 +5278,9 @@ struct CopyColumns {
 /// `a_rebuild_copies_every_field_that_is_not_stored` walks the schema and fails until it is.
 const COPIED_NUMBERS: [&str; 4] = [f::DOC_TYPE, f::TRACE_NUM, f::DURATION_MS, f::TOTAL_TOKENS];
 const COPIED_FLAGS: [&str; 4] = [f::IS_ROOT, f::HAS_ERROR, f::HAS_INPUT, f::HAS_OUTPUT];
+/// Columns that only the test format 15 has: copied when the schema has them.
+#[cfg(test)]
+const COPIED_IF_THERE: [&str; 3] = [f::X_NEXT, f::PK_PACK, f::PK_ROW];
 
 impl CopyColumns {
     fn open(seg: &SegmentReader) -> Result<CopyColumns> {
@@ -4881,7 +5295,33 @@ impl CopyColumns {
                 Ok(field) => ff.column_opt::<u64>(f::X_NEXT)?.map(|column| (field, column)),
                 Err(_) => None,
             },
+            pk: match (schema.get_field(f::PK_PACK), schema.get_field(f::PK_ROW)) {
+                (Ok(pack), Ok(row)) => Some([(pack, crate::packs::column(seg, f::PK_PACK)?), (row, crate::packs::column(seg, f::PK_ROW)?)]),
+                _ => None,
+            },
         })
+    }
+}
+
+impl CopyColumns {
+    /// The facts of `doc` that are not stored, from their columns: the numbers, the flags, and the column of the test
+    /// format.
+    fn put_facts(&self, new: &mut TantivyDocument, doc: DocId) {
+        for (field, column) in &self.numbers {
+            if let Some(n) = column.first(doc) {
+                new.add_u64(*field, n);
+            }
+        }
+        for (field, column) in &self.flags {
+            if let Some(b) = column.first(doc) {
+                new.add_bool(*field, b);
+            }
+        }
+        if let Some((field, column)) = &self.next {
+            if let Some(n) = column.first(doc) {
+                new.add_u64(*field, n);
+            }
+        }
     }
 }
 
@@ -4912,22 +5352,28 @@ fn copy_document(fs: &Fields, stored: &TantivyDocument, columns: &CopyColumns, d
             new.add_field_value(field, value);
         }
     }
-    for (field, column) in &columns.numbers {
-        if let Some(n) = column.first(doc) {
-            new.add_u64(*field, n);
-        }
-    }
-    for (field, column) in &columns.flags {
-        if let Some(b) = column.first(doc) {
-            new.add_bool(*field, b);
-        }
-    }
-    if let Some((field, column)) = &columns.next {
+    columns.put_facts(&mut new, doc);
+    for (field, column) in columns.pk.iter().flatten() {
         if let Some(n) = column.first(doc) {
             new.add_u64(*field, n);
         }
     }
     (new, bytes)
+}
+
+/// The FACTS of a committed span document, for the document of a packed span (docs/pack-design.md 5.2, step 4): every
+/// stored value as it is stored and in the stored order, but no text (`input`, `output`), no stored field of pieces
+/// (the end bytes, the stored previews), and of the columns only the facts. The fields of pieces that are not stored
+/// (own numbers, ends, recipes, `r_piece`, W, the stitches) are in no stored document, so they are left out by
+/// themselves. The caller adds `pk_pack` and `pk_row`. Only the publish of the tests calls it (gate 3).
+fn facts_document(fs: &Fields, stored: &TantivyDocument, columns: &CopyColumns, doc: DocId) -> TantivyDocument {
+    let mut new = TantivyDocument::default();
+    let text = [fs.input, fs.output, fs.r_end[0], fs.r_end[1], fs.pv[0], fs.pv[1]];
+    for (field, value) in stored.field_values().filter(|(field, _)| !text.contains(field)) {
+        new.add_field_value(field, value);
+    }
+    columns.put_facts(&mut new, doc);
+    new
 }
 
 /// `Writer::text_bytes`, `Writer::spans`, `Writer::next_piece` and `Writer::join_due` as the last commit of the span
@@ -5074,6 +5520,34 @@ pub(crate) fn commit_seq_as(meta: &[u8], what: &str, number: u32) -> Result<Opti
     }
 }
 
+/// The packs that a commit payload of the span index names, and the id of the next one (packs.rs).
+pub(crate) fn payload_packs(payload: &str, what: &str) -> Result<(Vec<crate::packs::Named>, u64)> {
+    let info: CommitInfo = serde_json::from_str(payload).map_err(|_| refuse(format!("{what}: not a magpie store")))?;
+    Ok((info.packs, info.next_pack))
+}
+
+/// The commit payload `payload` of an older store, with the number of this build: what a relink writes into the
+/// `meta.json` of the new generation (upgrade.rs). Every other value stays.
+fn payload_as_this_build(payload: &str, what: &str) -> Result<String> {
+    let mut info: CommitInfo = serde_json::from_str(payload).map_err(|_| refuse(format!("{what}: not a magpie store")))?;
+    if info.format != "magpie" {
+        return Err(refuse(format!("{what}: format {:?}, not a magpie store", info.format)));
+    }
+    info.schema_version = SCHEMA_VERSION;
+    Ok(serde_json::to_string(&info).map_err(std::io::Error::other)?)
+}
+
+/// The packs that a `meta.json` of the span index names. Read from the same bytes as its segment list
+/// (docs/pack-design.md 7.1): the pinned file of a read-only store.
+fn named_packs(meta: &[u8], what: &str) -> Result<Vec<crate::packs::Named>> {
+    #[derive(Deserialize)]
+    struct Meta {
+        payload: Option<String>,
+    }
+    let m: Meta = serde_json::from_slice(meta).map_err(|e| refuse(format!("{what}: meta.json cannot be read: {e}")))?;
+    Ok(m.payload.map(|p| payload_packs(&p, what)).transpose()?.map_or(Vec::new(), |(packs, _)| packs))
+}
+
 fn check_schema(index: &Index, what: &str) -> Result<()> {
     if serde_json::to_value(index.schema()).ok() != serde_json::to_value(schema()).ok() {
         return Err(refuse(format!("{what}: the schema on disk is not the schema of this build")));
@@ -5192,6 +5666,10 @@ pub struct CommitPoint {
 impl CommitPoint {
     /// The segment files the two `meta.json` name, relative to the store folder (`traces/...` for the second
     /// index). A file never changes once a `meta.json` names it; a new state gets new file names.
+    ///
+    /// After them: each pack file that the payload of the span index names (`packs/<id>-<generation>-<hex>.pack`,
+    /// docs/pack-design.md sections 4 and 10). A pack file never changes either: a pack that is made again is a new
+    /// file with a new name. None in a build with no packs.
     pub fn files(&self) -> Result<Vec<PathBuf>> {
         let mut out = Vec::new();
         for (meta, sub) in [(&self.spans_meta, Path::new("")), (&self.traces_meta, Path::new(TRACES_DIR))] {
@@ -5199,7 +5677,21 @@ impl CommitPoint {
             ram.atomic_write(Path::new("meta.json"), meta)?;
             out.extend(live_files(&Index::open(ram)?.load_metas()?).into_iter().map(|f| sub.join(f)));
         }
+        out.extend(self.packs()?.into_iter().map(|(_, _, file)| Path::new(crate::packs::DIR).join(file)));
         Ok(out)
+    }
+
+    /// The packs that the commit names: (id, generation, the name of the file in `packs/`), by id. A name is checked
+    /// here (`<id>-<generation>-<16 hex digits>.pack`): it comes from a file of the store, and a copy joins it onto
+    /// a folder. Empty in a build with no packs.
+    pub fn packs(&self) -> Result<Vec<(u64, u32, String)>> {
+        let named = match named_packs(&self.spans_meta, "the commit") {
+            Ok(named) => named,
+            // A copy without its packs, and no word of it: never.
+            Err(e) => return Err(e),
+        };
+        named.iter().try_for_each(|n| n.check())?;
+        Ok(named.into_iter().map(|n| (n.id, n.generation, n.file)).collect())
     }
 }
 
@@ -5463,13 +5955,19 @@ impl Follow {
                     if prefetch {
                         prefetch_tails(&Self::new_files(&dirs, &files, &[vec![], vec![]]));
                     }
-                    match readers(&ix[0], &ix[1]) {
+                    // The packs of this commit are opened as files before it is shown (docs/pack-design.md 7.1). A file
+                    // that is not there is tried again with the newest `meta.json`, as a segment file.
+                    let opened = (|| -> Result<([IndexReader; 2], Arc<crate::packs::Set>)> {
+                        let readers = readers(&ix[0], &ix[1])?;
+                        Ok((readers, crate::packs::Set::open(&dirs[0], &named_packs(&metas[0], &what)?, &crate::packs::Set::none())?))
+                    })();
+                    match opened {
                         Ok(_) if !Self::still(&home, &token)? => {
                             Self::forget(&dirs, &home)?;
                             (Self::switching(&what), look.started + Duration::from_millis(testing::OPEN_WAIT_MS.get()))
                         }
-                        Ok(readers) => {
-                            let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher())));
+                        Ok((readers, packs)) => {
+                            let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher(), packs)));
                             return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files, token)), prefetch, what, home, asked: AtomicU64::new(0), born: Instant::now() });
                         }
                         // A merge of the writer may have deleted a file of this commit already: again.
@@ -5585,14 +6083,16 @@ impl Follow {
                     (_, false) => Self::apart(&self.what, read_wait(), Writing::Unknown),
                     (metas, true) if metas == at.0 && token == at.2 => return Ok(()),
                     (metas, true) => {
-                        if token != at.2 {
+                        // The folder was switched since the snapshot that is shown (switch.rs).
+                        let switched = token != at.2;
+                        if switched {
                             Self::forget(&self.dirs, &self.home)?;
                         }
-                        match self.load(&metas, &at.1) {
+                        match self.load(&metas, &at.1, switched) {
                             Ok(_) if !Self::still(&self.home, &token)? => Self::switching(&self.what),
-                            Ok((files, pair)) => {
-                                // Only now: until both reloaded, queries keep the old pair.
-                                *self.snap.lock().unwrap() = pair;
+                            Ok((files, all)) => {
+                                // Only now: until both reloaded, queries keep the old pair and its packs.
+                                *self.snap.lock().unwrap() = all;
                                 *at = (metas, files, token);
                                 return Ok(());
                             }
@@ -5609,7 +6109,12 @@ impl Follow {
     }
 
     /// Opens both indexes at these `meta.json`. Returns the files they name, and the pair for the snapshot.
-    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2]) -> Result<([Vec<PathBuf>; 2], (Searcher, Searcher))> {
+    ///
+    /// `switched`: the files of the folder were replaced since the snapshot before (switch.rs). The other state can be
+    /// of another writer that began at the same commit: a segment then has the same id and the same delete number,
+    /// and other deletes (D62). So nothing of the packs goes on over a switch: not an open file, and not what the
+    /// searches kept of the segments (D-pack-fixw-1).
+    fn load(&self, metas: &[Vec<u8>; 2], had: &[Vec<PathBuf>; 2], switched: bool) -> Result<([Vec<PathBuf>; 2], (Searcher, Searcher, Arc<crate::packs::Set>))> {
         Self::pause(&self.home);
         for (d, m) in self.dirs.iter().zip(metas) {
             d.pin(m);
@@ -5618,10 +6123,14 @@ impl Follow {
         if self.prefetch {
             prefetch_tails(&Self::new_files(&self.dirs, &files, had));
         }
+        // The packs that this `meta.json` names, before its searcher is shown: those that the snapshot before had open
+        // stay open, a new one is opened.
+        let before = if switched { crate::packs::Set::none() } else { self.snap.lock().unwrap().2.clone() };
+        let packs = crate::packs::Set::open(&self.dirs[0], &named_packs(&metas[0], &self.what)?, &before)?;
         for r in &self.readers {
             r.reload()?;
         }
-        Ok((files, (self.readers[0].searcher(), self.readers[1].searcher())))
+        Ok((files, (self.readers[0].searcher(), self.readers[1].searcher(), packs)))
     }
 
     /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest): of a
@@ -5695,6 +6204,9 @@ pub struct Store {
     /// The word limit of a `contains` or `prefix` of several pieces (`contains::MAX_WORDS`). `u32::MAX` only in the
     /// writer's view, for the time of the search of a delete that the log says ran in its first run (ANU-149).
     pub(crate) word_limit: u32,
+    /// The work limit of a search in packs (`Options::pack_scan_bytes`, docs/pack-design.md 8.4). `u64::MAX` only in
+    /// the writer's view, for the same search of a delete that ran in its first run.
+    pub(crate) pack_scan: u64,
 }
 
 /// The scan search of one store (scan.rs, scan_stream.rs): if its test switch is on (`testing::SCAN_SEARCH`), its
@@ -5793,6 +6305,10 @@ struct Front {
     /// The queue of the log sink and its thread (`Options::log_sink`, sink.rs). None: no sink.
     sink: Option<Arc<crate::sink::Queue>>,
     sink_thread: Mutex<Option<JoinHandle<()>>>,
+    /// The pack jobs of the store (store/pack_job.rs), their thread (`Options::pack_after`), and the writer's counts.
+    pack: Arc<pack_job::Ctx>,
+    pack_thread: Mutex<Option<JoinHandle<()>>>,
+    pack_swaps: Arc<[AtomicU64; 5]>,
     /// The last field: freed after everything above (`Store::stop` has joined the writer thread and the thread of
     /// the sink before).
     _lock: WriterLock,
@@ -5866,7 +6382,7 @@ impl Front {
     }
 }
 
-fn refuse(msg: String) -> Error {
+pub(crate) fn refuse(msg: String) -> Error {
     Error::Io(std::io::Error::other(msg))
 }
 
@@ -6066,10 +6582,11 @@ pub(crate) fn merge_threads(opts: &Options) -> (usize, usize) {
 /// with pieces starts for one write (`WORD_THREADS` less one for the words, and one for the cuts). With a log
 /// sink (`Options::log_sink`) one more: the thread that calls the sink. A store with pieces has one more from its first load
 /// on, until it closes: `magpie-ahead` (store/ahead.rs).
+/// With `Options::pack_after` one more: `magpie-pack`, the thread of the pack jobs (none with the option off).
 /// `crates/server/tests/threads.rs` measures it.
 pub(crate) fn store_threads(opts: &Options) -> usize {
     let (merges, trace_merges) = merge_threads(opts);
-    1 + (opts.indexing_threads.max(1) + 1 + merges) + (1 + 1 + trace_merges) + usize::from(opts.log_sink.is_some())
+    1 + (opts.indexing_threads.max(1) + 1 + merges) + (1 + 1 + trace_merges) + usize::from(opts.log_sink.is_some()) + usize::from(opts.pack_after.is_some())
 }
 
 impl Store {
@@ -6107,6 +6624,9 @@ impl Store {
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
         // A log sink needs a log: with `Durability::None` scores, deletes and drops make no record but take a number,
         // and spans make none (or one of the spool), so the copy would have gaps. Refused before anything is made.
+        if opts.pack_after == Some(Duration::ZERO) {
+            return Err(Error::InvalidQuery("the tight pack: the age of the runs to pack (Options::pack_after) must be more than 0; leave it out to make no pack".into()));
+        }
         if opts.log_sink.is_some() && !opts.read_only && opts.durability == Durability::None {
             return Err(Error::InvalidQuery(format!("{}: a log sink (Options::log_sink) needs a write log: Durability::None has none", root.display())));
         }
@@ -6126,7 +6646,7 @@ impl Store {
             }
             let dir = |p: &Path| -> Result<IndexDir> { Ok(IndexDir::open(p).map_err(tantivy::TantivyError::from)?) };
             let folders = [dir(&path)?, dir(&tpath)?];
-            return Store::read_only(Box::new(folders[0].clone()), Box::new(folders[1].clone()), Some((root, path, folders)));
+            return Store::read_only(Box::new(folders[0].clone()), Box::new(folders[1].clone()), Some((root, path, folders)), pack_scan_of(&opts));
         }
         // A generation folder is not a store folder (U10): asked before the lock, which makes a file.
         crate::door::not_a_generation(&root)?;
@@ -6179,7 +6699,7 @@ impl Store {
         if testing::gen_layout() == 1 && path != root {
             lock.decoy = Some(testing::decoy(&root)?);
         }
-        Store::open_live(root, path, lock, mask, opts, apply_log, None)
+        Store::open_live(root, path, lock, mask, opts, apply_log, None, None)
     }
 
     /// The ONE other way to a writer store, for the upgrade in place (upgrade.rs, docs/DESIGN-UPGRADE.md B4): a
@@ -6199,12 +6719,28 @@ impl Store {
         crate::door::look_live(live)?;
         crate::wal::refuse_damaged(live)?;
         crate::wal::empty_spool(live)?;
-        Store::open_live(root.to_path_buf(), live.to_path_buf(), WriterLock::of_the_caller(), mask, opts, true, commit_as)
+        Store::open_live(root.to_path_buf(), live.to_path_buf(), WriterLock::of_the_caller(), mask, opts, true, commit_as, None)
+    }
+
+    /// `open_in` for the build store of an upgrade whose source has packs (store/upgrade.rs; docs/pack-design.md
+    /// section 10): a NEW store that names `carry` (the packs, the id of the next one) from its first commit on.
+    /// Their files are in `live/packs/` already (a hard link or a copy of each), and the open keeps them.
+    pub(crate) fn open_carrying(root: &Path, live: &Path, opts: Options, commit_as: Option<u64>, carry: (Vec<crate::packs::Named>, u64)) -> Result<Store> {
+        crate::json::check_build()?;
+        if opts.read_only {
+            return Err(refuse("open_carrying is for a writer".into()));
+        }
+        let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
+        crate::door::look_live(live)?;
+        crate::wal::refuse_damaged(live)?;
+        crate::wal::empty_spool(live)?;
+        Store::open_live(root.to_path_buf(), live.to_path_buf(), WriterLock::of_the_caller(), mask, opts, true, commit_as, Some(carry))
     }
 
     /// The open of a writer after the door: `root` is the store folder, `path` the folder of its live files, and
     /// `lock` the writer lock of `root` (or the word that the caller holds it).
-    fn open_live(root: PathBuf, path: PathBuf, mut lock: WriterLock, mask: Option<Mask>, opts: Options, apply_log: bool, commit_as: Option<u64>) -> Result<Store> {
+    #[allow(clippy::too_many_arguments)]
+    fn open_live(root: PathBuf, path: PathBuf, mut lock: WriterLock, mask: Option<Mask>, opts: Options, apply_log: bool, commit_as: Option<u64>, carry: Option<(Vec<crate::packs::Named>, u64)>) -> Result<Store> {
         let tpath = path.join(TRACES_DIR);
         let cut = opts.pieces;
         // The hasher of the pieces of this open (D92: its keys are in memory only) and what its texts have in common: for
@@ -6248,7 +6784,21 @@ impl Store {
         }
         let fields = Fields::new(&index.schema())?;
         let [reader, treader] = readers(&index, &tindex)?;
-        let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher())));
+        // The packs that the last commit of the span index names, open as files: a lost one stops the open.
+        let (packs, next_pack) = match index.load_metas()?.payload {
+            Some(p) => payload_packs(&p, &path.display().to_string())?,
+            None => (Vec::new(), 0),
+        };
+        // The build store of an upgrade: the packs that it carries (`open_carrying`). Only a store that names none.
+        let carrying = carry.is_some();
+        let (packs, next_pack) = match carry {
+            Some(carry) if packs.is_empty() && next_pack == 0 && fields.pk.is_some() => carry,
+            Some(_) => return Err(refuse(format!("{}: packs can be carried only into a new store of a format with packs", path.display()))),
+            None => (packs, next_pack),
+        };
+        let pack_dir = IndexDir::open(&path).map_err(tantivy::TantivyError::from)?;
+        let pack_set = crate::packs::Set::open(&pack_dir, &packs, &crate::packs::Set::none())?;
+        let snap: Snapshot = Arc::new(Mutex::new((reader.searcher(), treader.searcher(), pack_set.clone())));
         let executor = search_executor()?;
         testing::hold(1);
         let read_back: Arc<[std::sync::atomic::AtomicU64; 6]> = Arc::default();
@@ -6299,6 +6849,11 @@ impl Store {
             let tx: Queue = Arc::new(Mutex::new(None));
             remove_unfinished(&tindex, &tpath, true)?;
             remove_unfinished(&index, &path, true)?;
+            // The files of `packs/` that the last commit does not name: the pack and the temporary files of a job
+            // that did not publish (docs/pack-design.md 5.5). Only a format with packs has the folder.
+            if fields.pk.is_some() {
+                publish::clean_packs(&path, &packs)?;
+            }
             // Segments of at most 1/8 of all summaries: the trace list and the joins run on 8 threads (F21).
             // Summaries are small, and their segments also hold scores, session rows and saved sums, which have
             // no trace time: the traces index writes a segment with many dead documents again, also after a drop.
@@ -6326,6 +6881,8 @@ impl Store {
                 _ => None,
             };
             let space = Arc::new(crate::space::Space::new(&path, opts.min_free_bytes, testing::FREE_BYTES.get()));
+            // The writer keeps the times of the last writes for the pack jobs only (`publish::Packer::recent`).
+            let write_times = testing::PACK_WRITE_TIMES.get().or(opts.pack_after.map(|_| publish::QUIET));
             let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone(), 35), merge_room(&space, &shared, 1));
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
@@ -6342,7 +6899,9 @@ impl Store {
                 crate::bulk::limits(&opts, cores, pieces).map(|l| testing::BulkLimits { pieces_bytes, slow_ms: testing::BULK_SLOW_MS.get(), ..l })
             });
             let mut w = Writer {
-                bulk: Bulk::new(load_limits, &index, [fields.trace_id, fields.span_id], shared.bulk.clone()),
+                // In a format with packs every delete of the span index knows which segments came after it: a ready
+                // segment of a pack job is one (`Bulk::add_ready`).
+                bulk: Bulk::new(load_limits, &index, [fields.trace_id, fields.span_id], shared.bulk.clone()).wrap_always(fields.pk.is_some()),
                 index: spans,
                 traces,
                 fields,
@@ -6360,6 +6919,12 @@ impl Store {
                 text_bytes,
                 spans: spans_sized,
                 next_piece,
+                packs,
+                next_pack,
+                pack_set,
+                carrying,
+                pack_dir: (pack_dir, path.clone()),
+                packer: publish::Packer::new(write_times),
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
                 span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone(), 34), merge_room(&space, &shared, 0)),
@@ -6414,6 +6979,7 @@ impl Store {
                     term_files: None, // the writer asks for no list
                     span_files: None,
                     word_limit: crate::contains::MAX_WORDS,
+                    pack_scan: pack_scan_of(&opts),
                 },
                 opts: opts.clone(),
                 back,
@@ -6549,10 +7115,14 @@ impl Store {
             w.hold = testing::take_hold(1);
             w.fail_apply = testing::FAIL_APPLY.get();
             w.panic_in_rebuild = testing::PANIC_IN_REBUILD.get();
-            *snap.lock().unwrap() = (reader.searcher(), treader.searcher());
+            w.show();
+            // Old text of packed spans that a stop left: the writer thread looks once, when this open is done. Not in
+            // the build store of an upgrade.
+            w.packer.look_at = (!w.packs.is_empty() && !carrying && apply_log).then(Instant::now);
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
             let for_thread = shared.clone();
+            let pack_swaps = w.packer.swaps.clone();
             let left = testing::NO_THREAD_AT_OPEN.get();
             if left > 0 {
                 testing::NO_THREAD_AT_OPEN.set(left - 1);
@@ -6587,6 +7157,20 @@ impl Store {
                 }
             };
             let (sink, sink_thread) = sink.map_or((None, None), |(q, t)| (Some(q), Some(t)));
+            // The pack jobs (store/pack_job.rs): with `Options::pack_after` a thread makes them. A store with no
+            // log to apply (the build store of an upgrade, a repair) makes none.
+            let (pack, pack_thread) = {
+                let ctx = Arc::new(pack_job::Ctx::new(index.clone(), fields, snap.clone(), tx.clone(), owner_counts.clone(), path.clone(), space.clone(), shared.clone(), write_times.is_some(), opts.on_pack_error.clone()));
+                let thread = match opts.pack_after.filter(|_| apply_log && commit_as.is_none() && fields.pk.is_some()) {
+                    Some(after) => {
+                        let ctx = ctx.clone();
+                        // (No thread: the store runs with no pack job, as with the option off.)
+                        std::thread::Builder::new().name("magpie-pack".into()).spawn(move || pack_job::thread(ctx, after)).ok()
+                    }
+                    None => None,
+                };
+                (ctx, thread)
+            };
             Some(Front {
                 wal,
                 tx,
@@ -6600,6 +7184,9 @@ impl Store {
                 build: commit_as.is_some(),
                 sink,
                 sink_thread: Mutex::new(sink_thread),
+                pack,
+                pack_thread: Mutex::new(pack_thread),
+                pack_swaps,
                 _lock: lock,
             })
         };
@@ -6614,6 +7201,7 @@ impl Store {
             term_files: Some(term_files),
             span_files: Some(span_files),
             word_limit: crate::contains::MAX_WORDS,
+            pack_scan: pack_scan_of(&opts),
             _watches: vec![],
             snap,
             executor,
@@ -6645,11 +7233,13 @@ impl Store {
     // docs/S3.md. Before Tantivy opens the segments of a commit, the end of each of their files is read, all files at
     // once. `Store::open` read-only asks the writer lock of the store folder if a writer runs.
     pub fn open_on(spans: impl Directory, traces: impl Directory) -> Result<Store> {
-        Store::read_only(Box::new(spans), Box::new(traces), None)
+        Store::read_only(Box::new(spans), Box::new(traces), None, PACK_SCAN_BYTES)
     }
 
-    /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
-    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, on: Option<(PathBuf, PathBuf, [IndexDir; 2])>) -> Result<Store> {
+    /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own. `pack_scan`: the work
+    /// limit of a search in packs: `Options::pack_scan_bytes` of `Store::open`, the start value for `open_on`, which
+    /// takes no options.
+    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, on: Option<(PathBuf, PathBuf, [IndexDir; 2])>, pack_scan: u64) -> Result<Store> {
         crate::json::check_build()?;
         let (path, folders) = on.map(|(root, live, folders)| ((root, live), folders)).unzip();
         let what = path.as_ref().map_or("the store".to_string(), |p| p.0.display().to_string());
@@ -6701,6 +7291,7 @@ impl Store {
             term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1], false)),
             span_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[0], true)),
             word_limit: crate::contains::MAX_WORDS,
+            pack_scan,
             fields: Fields::new(&follow.indexes[0].schema())?,
             front: None,
             commits: None,
@@ -6884,6 +7475,19 @@ impl Store {
         match &self.path {
             Some((root, live)) => upgrade::old_copy(root, live),
             None => Ok(None),
+        }
+    }
+
+    /// The packs of the store (`Options::pack_after`; docs/pack-design.md section 11): how many the last commit
+    /// names, their bytes and rows, and what the pack jobs of this process did. A store that never made a pack: all
+    /// 0. A read-only store has no jobs: it gives the packs and their bytes, and 0 for the rest.
+    pub fn pack_status(&self) -> Result<PackStatus> {
+        match &self.front {
+            Some(f) => f.pack.status(),
+            None => {
+                let named = self.spans().1.named();
+                Ok(PackStatus { packs: named.len() as u64, bytes: named.iter().map(|n| n.len).sum(), ..Default::default() })
+            }
         }
     }
 
@@ -7081,6 +7685,38 @@ impl Store {
         Ok(Some(Batch { spans: n, bytes, record, op, masked: None }))
     }
 
+    /// `prepare_replay` for the spans of an upgrade whose source has packs (docs/pack-design.md section 10). A span
+    /// with `Carried` is a PACKED span: its two texts are empty here, and its document gets the facts, the two
+    /// numbers of its row, and what the source said of "has an input" and "has an output". No text of it is read,
+    /// cut or indexed. The file of its pack is in `packs/` of this store (`open_carrying`).
+    pub(crate) fn prepare_carry(&self, spans: Vec<(Span, Option<Carried>)>) -> Result<Option<Batch>> {
+        if spans.iter().all(|s| s.1.is_none()) {
+            return self.prepare_replay(spans.into_iter().map(|s| s.0).collect());
+        }
+        if self.front.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        let Some(pk) = self.fields.pk else {
+            return Err(refuse("the schema of this store has no columns for a packed span".into()));
+        };
+        let n = spans.len();
+        let (spans, carried): (Vec<Span>, Vec<Option<Carried>>) = spans.into_iter().unzip();
+        if let Some(s) = spans.iter().zip(&carried).find(|(s, c)| c.is_some() && !(s.input.is_empty() && s.output.is_empty())) {
+            return Err(refuse(format!("span {:?} of trace {:?} is carried as a packed span and has a text", s.0.span_id, s.0.trace_id)));
+        }
+        let (mut record, marks) = self.record_and_marks(false, &spans)?;
+        let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
+        let (bytes, mut op) = prepare_spans_how(&self.fields, spans, false, marks, places, self.keep, false)?;
+        let Prepared::Spans { items, .. } = &mut op else { unreachable!("prepare_spans_how makes spans") };
+        for (item, c) in items.iter_mut().zip(carried) {
+            let Some(c) = c else { continue };
+            (item.fact.has_input, item.fact.has_output) = (c.has[0], c.has[1]);
+            item.fact.texts = c.kept.map(Box::new);
+            item.doc = self.fields.carried_doc(&item.doc, c.has, pk, [c.pack, c.row]);
+        }
+        Ok(Some(Batch { spans: n, bytes, record, op, masked: None }))
+    }
+
     /// `replay` for scores: no `Score::normalized`, no mask.
     #[cfg(test)]
     pub(crate) fn replay_scores(&self, scores: Vec<Score>) -> Result<usize> {
@@ -7225,11 +7861,16 @@ impl Store {
     /// the answer.
     fn stop(&self) -> Result<()> {
         let Some(f) = &self.front else { return Ok(()) };
+        // The thread of the pack jobs ends first: a job that waits for the writer gets no answer and ends.
+        f.pack.end();
         f.tx.lock().unwrap().take(); // the thread sees the queue close, commits what is left, and ends
         for thread in [&f.ahead, &f.thread] {
             if let Some(t) = thread.lock().unwrap().take() {
                 let _ = t.join();
             }
+        }
+        if let Some(t) = f.pack_thread.lock().unwrap().take() {
+            let _ = t.join();
         }
         let Some(q) = &f.sink else { return Ok(()) };
         q.close();
@@ -7308,7 +7949,7 @@ impl Store {
         self.still_live()?;
         // The live files: not the old files that an upgrade keeps in the store folder until it is finalized.
         let Some((_, path)) = &self.path else {
-            return Ok(self.follow.as_ref().map_or(0, |f| f.bytes()));
+            return Ok(self.follow.as_ref().map_or(0, |f| f.bytes()) + self.pack_bytes());
         };
         let mut n = 0;
         for dir in [path.clone(), path.join(TRACES_DIR)] {
@@ -7321,10 +7962,19 @@ impl Store {
                 }
             }
         }
+        // The packs that the snapshot names (docs/pack-design.md section 10), by the length that the commit says.
+        // Not the other names of `packs/`: the files of a job in work, a new generation that no commit names yet,
+        // an old generation that waits for its removal. 0 in a build with no packs.
+        n += self.pack_bytes();
         if let Some(f) = &self.front {
             n += f.wal.lock().unwrap().bytes();
         }
         Ok(n)
+    }
+
+    /// Bytes of the pack files that the snapshot of the store names.
+    fn pack_bytes(&self) -> u64 {
+        self.spans().1.named().iter().map(|p| p.len).sum()
     }
 
     /// The first thing of every read call: a read-only store whose store folder moved to another generation (an
@@ -7338,7 +7988,20 @@ impl Store {
 
     /// (span index, traces index) at the same commit.
     pub(crate) fn both(&self) -> (Searcher, Searcher) {
+        let snap = self.snap.lock().unwrap();
+        (snap.0.clone(), snap.1.clone())
+    }
+
+    /// Both indexes and the packs, at one commit: for a list of traces or of sessions that reads a text of a span.
+    pub(crate) fn all(&self) -> (Searcher, Searcher, Arc<crate::packs::Set>) {
         self.snap.lock().unwrap().clone()
+    }
+
+    /// The span index and the packs of its commit, taken together (docs/pack-design.md 7.1): for every read of a text
+    /// of a stored span (`owners::Texts`). A pack list taken apart from its searcher could be of another commit.
+    pub(crate) fn spans(&self) -> (Searcher, Arc<crate::packs::Set>) {
+        let snap = self.snap.lock().unwrap();
+        (snap.0.clone(), snap.2.clone())
     }
 
     /// The span index.
@@ -7906,7 +8569,7 @@ mod tests {
             let name = entry.name();
             let is_copied = COPIED_NUMBERS.contains(&name) || COPIED_FLAGS.contains(&name);
             copied += is_copied as usize;
-            assert!(is_copied || name == f::X_NEXT || pieces.contains(&name) || not_of_a_span.iter().any(|p| name.starts_with(p)), "the field {name:?} is not stored, and a rebuild does not copy it from its column");
+            assert!(is_copied || COPIED_IF_THERE.contains(&name) || pieces.contains(&name) || not_of_a_span.iter().any(|p| name.starts_with(p)), "the field {name:?} is not stored, and a rebuild does not copy it from its column");
         }
         assert_eq!(copied, 8, "a name of the copy list is not a field that is not stored");
     }

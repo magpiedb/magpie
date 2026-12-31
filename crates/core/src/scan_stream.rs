@@ -1271,7 +1271,7 @@ pub mod testing {
     /// every scan of the store (`StreamScan`: nothing in front of it), on this workspace.
     pub fn query(store: &Store, filter: &Filter, ws: &Arc<Workspace>) -> Result<Box<dyn Query>> {
         filter.check_depth()?;
-        let built = store.build(filter)?;
+        let built = store.build_live(filter)?;
         let mut list = VecDeque::new();
         parts(filter, &mut list);
         let out = change(&*built, &mut list, ws)?;

@@ -1,0 +1,220 @@
+[
+ {
+  "bug": "the limit of a word is 1,024 bytes",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "the_check_and_the_reader_agree_on_every_case_file",
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ]
+ },
+ {
+  "bug": "a frame may have 4,097 runs",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "bug": "the kind of the longer lists is 2",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_bytes_of_the_trial",
+   "the_check_and_the_reader_agree_on_every_case_file",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "the footer has the runs before the rows",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_full_pack_and_the_limits_of_runs_and_frames",
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "a_trace_over_a_limit_stays_out",
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "popular_blocks_over_their_limits_are_left_out",
+   "the_bytes_of_the_trial",
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_memory_of_a_small_pack_is_bounded",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "ENDS is written one row late",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_full_pack_and_the_limits_of_runs_and_frames",
+   "a_trace_over_a_limit_stays_out",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "popular_blocks_over_their_limits_are_left_out",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_memory_of_a_small_pack_is_bounded"
+  ]
+ },
+ {
+  "bug": "ENDS is read one row late",
+  "file": "format.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_cut_file_is_an_error",
+   "a_full_pack_and_the_limits_of_runs_and_frames",
+   "a_number_inside_its_limit_reserves_no_more_than_the_limit",
+   "a_trace_over_a_limit_stays_out",
+   "an_open_pack_holds_what_it_says",
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "every_row_and_every_list_of_the_normal_packs",
+   "made_up_stores_pass_the_check",
+   "one_changed_bit_is_an_error",
+   "popular_blocks_over_their_limits_are_left_out",
+   "the_bytes_of_the_trial",
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_check_and_the_reader_agree_on_every_case_file",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_example_of_the_page",
+   "the_memory_of_a_small_pack_is_bounded",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "a time is read with the wrong sign",
+  "file": "util.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "an_empty_pack_and_an_empty_row",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "every_row_and_every_list_of_the_normal_packs",
+   "made_up_stores_pass_the_check",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source"
+  ]
+ },
+ {
+  "bug": "the reader gives an output one byte short",
+  "file": "read.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "every_row_and_every_list_of_the_normal_packs",
+   "the_example_of_the_page",
+   "the_texts_of_made_frames"
+  ]
+ },
+ {
+  "bug": "the reader takes a common key in a run where no row can have it",
+  "file": "read.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_wrong_writers_of_gate_2_with_the_reader"
+  ]
+ },
+ {
+  "bug": "the reader takes a key whose two parts do not follow each other",
+  "file": "read.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_wrong_writers_of_gate_2_with_the_reader"
+  ]
+ },
+ {
+  "bug": "the reader takes another pack id or generation",
+  "file": "read.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "each_rule_of_the_format_has_a_file_that_breaks_it",
+   "every_crafted_file_of_the_second_writer",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "the_check_and_the_reader_agree_on_every_case_file"
+  ]
+ },
+ {
+  "bug": "the check takes plain bytes of a part that is no block",
+  "file": "check.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_changed_plain_bytes",
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ]
+ },
+ {
+  "bug": "the check takes a frame that ends before it starts",
+  "file": "check.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ]
+ },
+ {
+  "bug": "the check tests the limit of the lists for an unknown kind",
+  "file": "check.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "the_check_and_the_reader_agree_on_every_made_file"
+  ]
+ },
+ {
+  "bug": "the check takes another pack id or generation",
+  "file": "check.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "the_check_and_the_reader_agree_on_every_case_file",
+   "the_check_and_the_reader_agree_on_every_made_file",
+   "the_check_is_of_this_pack_and_of_this_source"
+  ]
+ },
+ {
+  "bug": "the writer says kind 0 for its longer lists",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "choices_over_a_limit_are_refused",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug",
+   "the_memory_of_a_small_pack_is_bounded"
+  ]
+ },
+ {
+  "bug": "the writer gives the latest time of a frame a ms too early",
+  "file": "write.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_full_pack_and_the_limits_of_runs_and_frames",
+   "a_trace_over_a_limit_stays_out",
+   "every_file_of_the_writer_is_read_by_the_reader",
+   "made_up_stores_pass_the_check",
+   "popular_blocks_over_their_limits_are_left_out",
+   "the_bytes_of_the_trial",
+   "the_check_finds_every_planted_bug",
+   "the_check_is_of_this_pack_and_of_this_source",
+   "the_memory_of_a_small_pack_is_bounded"
+  ]
+ }
+]

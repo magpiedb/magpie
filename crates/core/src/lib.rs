@@ -57,7 +57,9 @@ mod narrow;
 mod one_span;
 mod ordered;
 mod owners;
+mod pack;
 mod packed;
+mod packs;
 mod plan;
 mod percentile;
 mod pfast;
@@ -123,7 +125,7 @@ pub use why::{
     MAX_WHY_MS, MAX_WHY_RUNS,
 };
 pub use trace::KEPT_PREVIEW_CHARS;
-pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, OnRetentionDrop, Options, PurgeReport, SegmentInfo, Store, Upgrade};
+pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, OnPackError, OnRetentionDrop, Options, PackStatus, PurgeReport, SegmentInfo, Store, Upgrade, PACK_SCAN_BYTES};
 #[doc(hidden)]
 pub use store::testing;
 /// Gate 6 step 3: the marks of a load for a test's allocator (`load.rs` `probe`). Not an API.
@@ -135,6 +137,13 @@ pub use load::probe as load_probe;
 /// changes what the store does.
 #[doc(hidden)]
 pub mod internals {
+    /// The tight pack (ANU-157, `src/pack/`): the reader of one file, the writer, the check. Not an API. Public for
+    /// the S3 crate (`format`, `read`: the end of a pack file that an open reads) and for the tests of the format in
+    /// `crates/core/tests/pack_*.rs`, which write, damage and check pack files by hand (each of the six modules has
+    /// such a user).
+    pub mod pack {
+        pub use crate::pack::{check, format, read, search, util, write};
+    }
     /// The cut of a long text into pieces: the one copy of the rules (cut.rs).
     pub use crate::cut::{run_of, words_end, Cutter, Tok, CUT_FROM, MIN_POSITIONS, SLOT_POSITIONS, TARGET};
     /// The identity of a piece and of a cut text (docs/DESIGN-PIECES.md 3.3). No writer uses it yet.
@@ -512,7 +521,7 @@ impl Error {
 impl From<tantivy::TantivyError> for Error {
     /// A text that matches too many words fails while the query runs (contains.rs): an invalid query.
     fn from(e: tantivy::TantivyError) -> Error {
-        contains::limit_error(&e).unwrap_or(Error::Index(e))
+        contains::limit_error(&e).or_else(|| packs::limit_error(&e)).unwrap_or(Error::Index(e))
     }
 }
 

@@ -1,0 +1,65 @@
+
+============================== the store `packed` against `control` ==============================
+
+set          questions  wrong  raw / stored  families  FAIL: stop rule of the design, cells | families     FAIL: rule of the owner, cells | families
+lmcache            936      0       70.45x*        68                            0 of 204 | 0 of 68                            0 of 204 | 0 of 68
+lmcache-up         936      0       62.40x         68                            0 of 204 | 0 of 68                            0 of 204 | 0 of 68
+swe                936      0       70.36x*        68                            3 of 204 | 2 of 68                            0 of 204 | 0 of 68
+swe-up             936      0       78.99x         68                            1 of 204 | 1 of 68                            0 of 204 | 0 of 68
+(* all old: the line is 88x. The other sets have live text and no line.)
+over all sets, stop rule of the design: 4 of 816 cells fail; 2 of 68 families fail in one cell or more
+over all sets, rule of the owner: 0 of 816 cells fail; 0 of 68 families fail in one cell or more
+
+TABLE 1. The stop rule of the design: a median over 50 ms; a worst call over 250 ms (newest 50) or 500 ms (count, trace list);
+over the old median limit (10 ms newest 50, 20 ms the others) and slower than the control by more than 10 ms
+  set        kind        family                                      packs: median / worst call             control   why
+  swe        count       contains 2-5                                           56.8 /   184.4       94.3 /   557.2   median over 50
+  swe        count       contains 2-5 | nearly all rows                         58.7 /   266.5      164.6 /   977.2   median over 50
+  swe        trace list  contains 2-5                                           50.9 /   236.4       58.8 /   423.8   median over 50
+  swe-up     count       contains 2-5 | nearly all rows                         53.3 /   236.1      154.5 /   671.4   median over 50
+
+TABLE 2. The rule of the owner: a median of 100 ms or more, and more than 1.20 times the control
+  none
+
+For the reader, no rule:
+  lmcache     highest median 10.4 ms (control 42.2); worst call 47 ms (control 145); cells where the packed median is over 1.20 times the control, also under 100 ms: 132; single questions that break the rule of the owner: 0 of 2808
+  lmcache-up  highest median 11.5 ms (control 49.4); worst call 47 ms (control 153); cells where the packed median is over 1.20 times the control, also under 100 ms: 136; single questions that break the rule of the owner: 0 of 2808
+  swe         highest median 58.7 ms (control 164.6); worst call 267 ms (control 26201); cells where the packed median is over 1.20 times the control, also under 100 ms: 117; single questions that break the rule of the owner: 11 of 2808
+  swe-up      highest median 53.3 ms (control 161.8); worst call 236 ms (control 11118); cells where the packed median is over 1.20 times the control, also under 100 ms: 110; single questions that break the rule of the owner: 7 of 2808
+
+wrong answers: 0   size: FAIL lmcache, swe
+VERDICT, stop rule of the design (0 wrong, size, times): FAIL
+VERDICT, rule of the owner (0 wrong, times): PASS
+
+============================== the store `purged` against `control` ==============================
+
+set          questions  wrong  raw / stored  families  FAIL: stop rule of the design, cells | families     FAIL: rule of the owner, cells | families
+lmcache            936      0      109.90x*        68                            1 of 204 | 1 of 68                            0 of 204 | 0 of 68
+lmcache-up         936      0       90.48x         68                            0 of 204 | 0 of 68                            0 of 204 | 0 of 68
+swe                936      0       90.82x*        68                            3 of 204 | 2 of 68                            0 of 204 | 0 of 68
+swe-up             936      0       78.39x         68                            1 of 204 | 1 of 68                            0 of 204 | 0 of 68
+(* all old: the line is 88x. The other sets have live text and no line.)
+over all sets, stop rule of the design: 5 of 816 cells fail; 3 of 68 families fail in one cell or more
+over all sets, rule of the owner: 0 of 816 cells fail; 0 of 68 families fail in one cell or more
+
+TABLE 1. The stop rule of the design: a median over 50 ms; a worst call over 250 ms (newest 50) or 500 ms (count, trace list);
+over the old median limit (10 ms newest 50, 20 ms the others) and slower than the control by more than 10 ms
+  set        kind        family                                      packs: median / worst call             control   why
+  lmcache    newest 50   phrase 20-70                                           13.0 /    42.9        0.9 /    23.8   over 10 and slower by over 10
+  swe        count       contains 2-5 | nearly all rows                         81.0 /   353.1      164.6 /   977.2   median over 50
+  swe        newest 50   phrase 6-19 | nearly all rows                          15.5 /    31.5        1.6 /    26.8   over 10 and slower by over 10
+  swe        trace list  contains 2-5 | nearly all rows                         83.8 /   344.1      110.1 /   735.5   median over 50
+  swe-up     count       contains 2-5 | nearly all rows                         54.6 /   242.1      154.5 /   671.4   median over 50
+
+TABLE 2. The rule of the owner: a median of 100 ms or more, and more than 1.20 times the control
+  none
+
+For the reader, no rule:
+  lmcache     highest median 17.9 ms (control 42.2); worst call 89 ms (control 145); cells where the packed median is over 1.20 times the control, also under 100 ms: 140; single questions that break the rule of the owner: 0 of 2808
+  lmcache-up  highest median 11.4 ms (control 49.4); worst call 49 ms (control 153); cells where the packed median is over 1.20 times the control, also under 100 ms: 136; single questions that break the rule of the owner: 0 of 2808
+  swe         highest median 83.8 ms (control 164.6); worst call 353 ms (control 26201); cells where the packed median is over 1.20 times the control, also under 100 ms: 121; single questions that break the rule of the owner: 18 of 2808
+  swe-up      highest median 54.6 ms (control 161.8); worst call 242 ms (control 11118); cells where the packed median is over 1.20 times the control, also under 100 ms: 110; single questions that break the rule of the owner: 10 of 2808
+
+wrong answers: 0   size: pass
+VERDICT, stop rule of the design (0 wrong, size, times): FAIL
+VERDICT, rule of the owner (0 wrong, times): PASS

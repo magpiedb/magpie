@@ -130,6 +130,9 @@ pub(crate) struct Parts<'d> {
     pub ends: [&'d [u8]; 2],
     /// The stored previews (docs/DESIGN-PIECES.md 5.3).
     pub previews: [Option<&'d [u8]>; 2],
+    /// The document has a value of the input or of the output, also an empty one. A packed span must have none (rule
+    /// I4 of docs/pack-design.md; owners.rs `packed_texts`).
+    pub has_text: bool,
 }
 
 const TEXTS: usize = 13;
@@ -157,11 +160,13 @@ impl<'d> Parts<'d> {
             vals: [Vec::new(), Vec::new()],
             ends: [&[]; 2],
             previews: [None; 2],
+            has_text: false,
         };
         let which = |of: &[Field; 2], field: Field| of.iter().position(|f| *f == field);
         d.each(|field, val| match val {
             Val::Text(t) => {
                 if let Some(w) = which(&[fs.input, fs.output], field) {
+                    p.has_text = true;
                     if !t.is_empty() {
                         p.vals[w].push(t);
                     }

@@ -31,9 +31,10 @@ pub fn rebuild_same_with(path: impl AsRef<Path>, opts: &Options, keep_old: bool,
 }
 
 /// The upgrade in place of the store in `path` to the format of this build (docs/DESIGN-UPGRADE.md B4): the steps
-/// of `STEPS` from the number of the store on. Today every step is a rebuild: every live span and score is read
-/// with the schema of the store and written again into the next generation folder, the tail of the write log is
-/// applied, and the record is moved. A store that has this build's format already: nothing is done, and the report
+/// of `STEPS` from the number of the store on. A rebuild: every live span and score is read with the schema of the
+/// store and written again into the next generation folder. A relink (the step from format 14 of release 0.4.0):
+/// the files of the store are linked into that folder as they are, under the schema of this build. Then the tail of
+/// the write log is applied, and the record is moved. A store that has this build's format already: nothing is done, and the report
 /// says so (`kind` "none").
 ///
 /// The store must have no writer (the call holds the writer lock). The old files stay in the store folder as the
@@ -85,12 +86,17 @@ pub fn quoted(word: &str) -> String {
 pub(crate) enum Kind {
     /// Every span and every score is read and written again.
     Rebuild,
+    /// The files of the store are linked into the new generation as they are, under a new `meta.json` with the
+    /// schema and the number of this build (B6). Only for a step that holds C1 to C5 of B6: it adds fields at the
+    /// end of the schema, with no fieldnorms, and every reader takes a segment without their columns.
+    Relink,
 }
 
 impl Kind {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Kind::Rebuild => "rebuild",
+            Kind::Relink => "relink",
         }
     }
 }
@@ -109,11 +115,19 @@ pub(crate) struct Step {
 }
 
 /// Every step from `door::OLDEST_SOURCE` to `SCHEMA_VERSION` of this build, in order. A real change of the format
-/// adds its row here, its fixture of the release before it, and its own test (B16). The one row today is the test
-/// format 15, in a build with the test feature `test-next-format` only.
+/// adds its row here, its fixture of the release before it, and its own test (B16).
+///
+/// 14 to 15 (release 0.5.0, the tight pack, D-pack-fs-1): a RELINK. The step adds the two columns of a packed span at
+/// the end of the schema (no terms, no fieldnorms) and two optional lists in the commit payload. No document of a
+/// store of 14 is packed, so every document means what it meant, no analyzer and no summary changes, and a segment
+/// of 14 is read as it is (`packs::column`). The proof is `tests/upgrade_relink.rs`, on the fixtures of 0.4.0.
+///
+/// 15 to 16: the test format, in a build with the test feature `test-next-format` only. Its column is the FIRST
+/// field, so it is a rebuild.
 pub(crate) const STEPS: &[Step] = &[
+    Step { from: 14, kind: Kind::Relink, queries_change: false, rules_change: false },
     #[cfg(feature = "test-next-format")]
-    Step { from: 14, kind: Kind::Rebuild, queries_change: false, rules_change: false },
+    Step { from: 15, kind: Kind::Rebuild, queries_change: false, rules_change: false },
 ];
 
 /// What the steps from `from` to this build's number need together: the heaviest kind, and a flag is true when it
@@ -129,8 +143,9 @@ pub(crate) struct Plan {
 pub(crate) fn plan(from: u32) -> Plan {
     let steps = STEPS.iter().filter(|s| s.from >= from);
     Plan {
-        // The heaviest kind of the steps. There is one kind today.
-        kind: steps.clone().map(|s| s.kind).next().unwrap_or(Kind::Rebuild),
+        // The heaviest kind of the steps: one rebuild makes the whole way a rebuild. No step (a rebuild to the same
+        // format, `rebuild_same`): a rebuild.
+        kind: if steps.clone().next().is_some() && steps.clone().all(|s| s.kind == Kind::Relink) { Kind::Relink } else { Kind::Rebuild },
         queries_change: steps.clone().any(|s| s.queries_change) || crate::store::testing::QUERIES_CHANGE.get() || crate::store::testing::QUERIES_CHANGE_ALL.load(std::sync::atomic::Ordering::Relaxed),
         rules_change: steps.clone().any(|s| s.rules_change) || crate::store::testing::RULES_CHANGE.load(std::sync::atomic::Ordering::Relaxed),
     }

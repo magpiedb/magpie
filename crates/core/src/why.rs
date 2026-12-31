@@ -541,20 +541,22 @@ impl Store {
         let stop = Stop { until, off: gone.clone() };
         let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
         let threads = if lim.threads > 0 { lim.threads } else { (cpus / 2).clamp(1, 8) };
-        let (spans, ts) = self.both();
+        let (spans, ts, packs) = self.all();
+        let at = crate::packs::At::new(&spans, &packs);
+        let packed = !packs.is_empty();
 
         // The groups.
-        let a = self.why_group(&spans, &ts, &q.a, None, keep, &lim)?;
+        let a = self.why_group(&at, &spans, &ts, &q.a, None, keep, &lim)?;
         let a_nums = Arc::new(a.nums.clone());
         let mostly_failed = a.failed * 5 >= a.count * 4 && a.count > 0;
         let (b, b_what) = match &q.b {
-            Some(g) => (self.why_group(&spans, &ts, g, Some(a_nums.clone()), keep, &lim)?, describe(g)),
+            Some(g) => (self.why_group(&at, &spans, &ts, g, Some(a_nums.clone()), keep, &lim)?, describe(g)),
             None if a.count == 0 => (Group::default(), "every other run".into()),
             None => {
                 let (from, to) = time_range(&q.a.filter);
                 let g = WhyGroup { filter: TraceFilter { from, to, has_error: mostly_failed.then_some(false), ..Default::default() }, ..Default::default() };
                 let what = format!("every other run{}{}", if (from, to) == (None, None) { "" } else { " of the same time range" }, if mostly_failed { " that did not fail" } else { "" });
-                (self.why_group(&spans, &ts, &g, Some(a_nums), keep, &lim)?, what)
+                (self.why_group(&at, &spans, &ts, &g, Some(a_nums), keep, &lim)?, what)
             }
         };
         let [an, bn] = names(q, &a, &b);
@@ -616,7 +618,7 @@ impl Store {
         let mut runs: Vec<Run> = runs.into_iter().map(|r| r.1).collect();
 
         // The spans of those runs, and the moment of the first failed step of each.
-        let mut reader = Reader::new(self.fields, &spans, self.owner_counts.clone());
+        let mut reader = Reader::new(self.fields, &spans, packs, self.owner_counts.clone());
         let by_num: HashMap<u64, u16> = runs.iter().enumerate().map(|(i, r)| (r.num, i as u16)).collect();
         let from = runs.iter().map(|r| r.start).min().unwrap_or(i64::MIN);
         out.work.spans_looked_at = reader.find(&by_num, from, threads)?;
@@ -721,7 +723,7 @@ impl Store {
             out.errors.iter_mut().chain(&mut out.facts).for_each(|f| f.all_runs = true);
         } else {
             let groups = [&a, &b];
-            let mut recount = Recount { st: self, spans: &spans, groups, runs: &runs, cut, cuts: None, stop: &stop };
+            let mut recount = Recount { st: self, spans: &spans, packed, groups, runs: &runs, cut, cuts: None, stop: &stop };
             for (sets, facts, errors) in [(&errors, &mut out.errors, true), (&facts, &mut out.facts, false)] {
                 for (c, fact) in sets.iter().zip(facts) {
                     if let Some([x, y]) = recount.of(fact, &c.bits, errors)? {
@@ -740,25 +742,25 @@ impl Store {
     }
 
     /// The runs of a group, and a sample of at most `keep` of them. `skip`: runs that are not of this group.
-    fn why_group(&self, spans: &Searcher, ts: &Searcher, g: &WhyGroup, skip: Option<Arc<NumSet>>, keep: usize, lim: &WhyLimits) -> Result<Group> {
+    fn why_group(&self, at: &crate::packs::At, spans: &Searcher, ts: &Searcher, g: &WhyGroup, skip: Option<Arc<NumSet>>, keep: usize, lim: &WhyLimits) -> Result<Group> {
         let steps = (!g.steps.is_empty()).then(|| crate::steps::Pattern::new(&g.steps)).transpose()?;
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
         let mut all = Vec::new();
         if let Some(ids) = &g.trace_ids {
             all.push(Plan::Q(self.in_ids(ids.iter().cloned().collect())));
         }
-        self.plan_filter(&g.filter, &mut all)?;
+        self.plan_filter(at, &g.filter, &mut all)?;
         if let Some(root) = &g.root {
-            self.plan_root(root, &mut all)?;
+            self.plan_root(at, root, &mut all)?;
         }
-        self.plan_spans(&g.any_span, &mut all)?;
+        self.plan_spans(at, &g.any_span, &mut all)?;
         self.plan_scores(&g.any_score, &mut all);
         if let Some(p) = &steps {
-            self.plan_steps(p, &mut all)?;
+            self.plan_steps(at, p, &mut all)?;
         }
         let Some(mut q) = self.resolve(spans, ts, Plan::All(all))? else { return Ok(Group::default()) };
         if let Some(p) = &steps {
-            let found = self.check_steps(spans, ts, &*q, p)?;
+            let found = self.check_steps(at, spans, ts, &*q, p)?;
             if found.is_empty() {
                 return Ok(Group::default());
             }
@@ -1930,6 +1932,8 @@ fn say(p: &WhyPart) -> String {
 struct Recount<'t> {
     st: &'t Store,
     spans: &'t Searcher,
+    /// The snapshot has packs (docs/agent-pack-store-search.md, D-pack-6b-5).
+    packed: bool,
     groups: [&'t Group; 2],
     runs: &'t [Run],
     cut: bool,
@@ -1979,6 +1983,12 @@ impl Recount<'_> {
                     "error" => fs.error,
                     _ => return Ok(None),
                 };
+                // A packed span has no word in a list, and the search inside packs says "the input or the output has
+                // it", not which of the two. So with packs the index cannot count a word of one text field: the fact
+                // keeps the counts of the runs that were read, and says so (`all_runs` stays false).
+                if self.packed && field != fs.error {
+                    return Ok(None);
+                }
                 let words = tokenize(&p.text);
                 let mut rows = u64::MAX;
                 for (_, w) in &words {

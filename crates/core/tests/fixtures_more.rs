@@ -4,9 +4,10 @@
 //! that wrote them is the build that users have. Their expected files are what that build answers after a normal
 //! open.
 //!
-//! In a build of format 14 (every build without the test feature `test-next-format`): each fixture opens and
-//! gives its expected answers. In a build with the feature (format 15): each fixture needs the upgrade, and the
-//! tests below run it. The command of that build: docs/agents/commands.md, "Upgrade in place".
+//! Every build of today has a later format than these fixtures, so each fixture needs the upgrade in place, and the
+//! tests below run it: the normal build (format 15) by a RELINK, the step of release 0.5.0; a build with the test
+//! feature `test-next-format` (format 16) by a rebuild. The command of that build: docs/agents/commands.md,
+//! "Upgrade in place".
 
 use std::path::{Path, PathBuf};
 
@@ -17,8 +18,12 @@ mod more_maker;
 use folder::{changes, copy_dir, files};
 use more_maker::{answers, CASES};
 
-/// This build has the test format 15: a fixture of format 14 needs the upgrade.
+/// This build has the test format 16: the upgrade of a fixture is a rebuild, and the new store has the column of the
+/// test format.
 const NEXT: bool = testing::NEXT_FORMAT;
+/// The format of this build, and the kind of its upgrade of a store of format 14.
+const TO: u32 = if NEXT { 16 } else { 15 };
+const KIND: &str = if NEXT { "rebuild" } else { "relink" };
 
 fn fixture(case: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores").join(format!("v14-{case}"))
@@ -72,7 +77,7 @@ fn make_more_fixtures() -> Result<()> {
 fn a_later_build_keeps_the_more_fixtures() -> Result<()> {
     for case in CASES {
         let copy = copy_of(case, "keep");
-        let st = Store::open(&copy, Options { upgrade: if NEXT { Upgrade::Auto } else { Upgrade::Never }, ..opts(case) }).unwrap_or_else(|e| panic!("{case}: the fixture does not open: {e}"));
+        let st = Store::open(&copy, Options { upgrade: Upgrade::Auto, ..opts(case) }).unwrap_or_else(|e| panic!("{case}: the fixture does not open: {e}"));
         let got = answers(&st)?;
         assert!(got == want(case), "{case}: the answers are not the expected ones:\n{}\n{}", got.0, got.1);
         if NEXT {
@@ -80,7 +85,7 @@ fn a_later_build_keeps_the_more_fixtures() -> Result<()> {
             assert!(seed_next(case) > 0, "{case}: the fixture has no span with the test attribute");
         }
         st.close()?;
-        if NEXT {
+        {
             // `Auto` keeps no old copy: the store folder holds the record, the lock and the generation.
             let left: Vec<String> = std::fs::read_dir(&copy)?.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| ![".magpie-writer.lock", "store.json", "gen-0000000002", "expected.jsonl", "expected-traces.jsonl", "seed.json"].contains(&n.as_str())).collect();
             assert!(left.is_empty(), "{case}: old files after an upgrade at the open: {left:?}");
@@ -96,9 +101,6 @@ fn a_later_build_keeps_the_more_fixtures() -> Result<()> {
 /// nothing. A planted bug showed it.)
 #[test]
 fn an_upgrade_with_no_old_copy_leaves_no_old_file() -> Result<()> {
-    if !NEXT {
-        return Ok(());
-    }
     for case in CASES {
         let copy = copy_of(case, "no-old");
         let report = magpiedb::upgrade::run_with(&copy, &opts(case), false, &magpiedb::upgrade::UpgradeProgress::new())?;
@@ -115,9 +117,6 @@ fn an_upgrade_with_no_old_copy_leaves_no_old_file() -> Result<()> {
 /// changes. A read-only open with `Auto` too: a read-only open never upgrades.
 #[test]
 fn with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes() -> Result<()> {
-    if !NEXT {
-        return Ok(());
-    }
     for case in all_cases() {
         let copy = copy_of(case, "never");
         let before = files(&copy);
@@ -128,14 +127,14 @@ fn with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes() -> Result
         ];
         for (how, o) in ways {
             match Store::open(&copy, o) {
-                Err(Error::NeedsUpgrade { from: 14, to: 15, kind: "rebuild", .. }) => {}
+                Err(Error::NeedsUpgrade { from: 14, to: TO, kind: KIND, .. }) => {}
                 Err(e) => panic!("{case}, {how}: another error: {e}"),
                 Ok(_) => panic!("{case}, {how}: the store of format 14 opened"),
             }
             assert_eq!(changes(&before, &files(&copy)), Vec::<String>::new(), "{case}, {how}: the refused open changed the folder");
         }
         let words = Store::open(&copy, opts(case)).err().unwrap().to_string();
-        assert!(words.contains("format version 14") && words.contains("format version 15") && words.contains("magpie-server upgrade") && words.contains("Nothing was changed"), "{words}");
+        assert!(words.contains("format version 14") && words.contains(&format!("format version {TO}")) && words.contains("magpie-server upgrade") && words.contains("Nothing was changed"), "{words}");
         std::fs::remove_dir_all(&copy)?;
     }
     Ok(())
@@ -146,9 +145,6 @@ fn with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes() -> Result
 /// back byte for byte, and after a second upgrade and a finalize the answers are the same.
 #[test]
 fn each_release_fixture_is_upgraded_in_place() -> Result<()> {
-    if !NEXT {
-        return Ok(());
-    }
     let read = |dir: &Path, case: &str| -> Result<((String, String), u64)> {
         let st = Store::open(dir, Options { read_only: true, ..opts(case) })?;
         Ok((answers(&st)?, testing::x_next_count(&st)?))
@@ -157,7 +153,7 @@ fn each_release_fixture_is_upgraded_in_place() -> Result<()> {
         let copy = copy_of(case, "run");
         let before = files(&copy);
         let report = magpiedb::upgrade::run(&copy, &opts(case))?;
-        assert!((report.from, report.to, report.kind.as_str(), report.generation) == (14, 15, "rebuild", 2) && report.old_copy_bytes > 0, "{case}: {report:?}");
+        assert!((report.from, report.to, report.kind.as_str(), report.generation) == (14, TO, KIND, 2) && report.old_copy_bytes > 0, "{case}: {report:?}");
         let apart = match case {
             "apart-drop" => Some("drop"),
             "apart-delete" => Some("delete"),
@@ -170,20 +166,20 @@ fn each_release_fixture_is_upgraded_in_place() -> Result<()> {
         }
         let (got, next) = read(&copy, case)?;
         assert!(got == want(case), "{case}: the answers after the upgrade are not the expected ones:\n{}\n{}", got.0, got.1);
-        assert_eq!(next, seed_next(case), "{case}: spans with the column of the new format");
+        assert_eq!(next, if NEXT { seed_next(case) } else { 0 }, "{case}: spans with the column of the test format");
         // The old files: every file of the fixture but the record is there, with its bytes.
         let after = files(&copy);
         let old: Vec<String> = changes(&before, &after).into_iter().filter(|c| !c.contains("gen-0000000002") && !c.contains("store.json")).collect();
         assert_eq!(old, Vec::<String>::new(), "{case}: the upgrade changed old files");
         // An undo: the fixture again, byte for byte.
         let back = magpiedb::upgrade::undo(&copy, false)?;
-        assert!((back.from, back.to, back.writes_lost) == (15, 14, 0), "{case}: {back:?}");
+        assert!((back.from, back.to, back.writes_lost) == (TO, 14, 0), "{case}: {back:?}");
         assert_eq!(changes(&before, &files(&copy)), Vec::<String>::new(), "{case}: after the undo the folder is not the fixture");
         // Again, and the finalize.
         magpiedb::upgrade::run(&copy, &opts(case))?;
         magpiedb::upgrade::finalize(&copy)?;
         let (got, next) = read(&copy, case)?;
-        assert!(got == want(case) && next == seed_next(case), "{case}: the answers after the second upgrade and the finalize");
+        assert!(got == want(case) && next == if NEXT { seed_next(case) } else { 0 }, "{case}: the answers after the second upgrade and the finalize");
         // A writer of the upgraded store.
         let st = Store::open(&copy, opts(case))?;
         assert!(answers(&st)? == want(case), "{case}: a writer of the upgraded store");
@@ -198,9 +194,6 @@ fn each_release_fixture_is_upgraded_in_place() -> Result<()> {
 /// the new generation has no word of the filter. (Without the change the delete runs: the expected file, above.)
 #[test]
 fn a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change() -> Result<()> {
-    if !NEXT {
-        return Ok(());
-    }
     let copy = copy_of("tail-filter", "queries");
     let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let (log2, gen) = (log.clone(), copy.join("gen-0000000002"));
@@ -236,9 +229,6 @@ fn a_delete_by_filter_in_the_tail_of_a_fixture_is_not_run_when_queries_change() 
 /// upgrade: it is refused before the first byte, and nothing changes.
 #[test]
 fn a_store_of_two_numbers_is_not_upgraded() -> Result<()> {
-    if !NEXT {
-        return Ok(());
-    }
     let copy = copy_of("clean", "two-numbers");
     let meta = copy.join("traces").join("meta.json");
     let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&meta)?).unwrap();
@@ -258,14 +248,11 @@ fn a_store_of_two_numbers_is_not_upgraded() -> Result<()> {
 /// lock: the lock file of the fixture is not touched either).
 #[test]
 fn check_of_a_release_fixture_only_reads() -> Result<()> {
-    if !NEXT {
-        return Ok(());
-    }
     for case in all_cases() {
         let copy = copy_of(case, "check");
         let before = files(&copy);
         let c = magpiedb::upgrade::check(&copy, &opts(case))?;
-        assert_eq!((c.from, c.to, c.needed, c.kind.as_str(), c.generation, c.old_copy_bytes), (14, 15, true, "rebuild", 1, 0), "{case}");
+        assert_eq!((c.from, c.to, c.needed, c.kind.as_str(), c.generation, c.old_copy_bytes), (14, TO, true, KIND, 1, 0), "{case}");
         assert!(c.source_bytes > 0 && c.need_bytes.is_some_and(|n| n > c.source_bytes) && c.enough_room && c.leftovers.is_empty(), "{case}: {c:?}");
         assert_eq!(changes(&before, &files(&copy)), Vec::<String>::new(), "{case}: check changed the folder");
         // With no room, the check says so and the upgrade is refused before a byte.
@@ -299,9 +286,6 @@ impl magpiedb::LogSink for Last {
 /// new backup and a new, empty copy) and says that a restore from the copy is wrong. A new copy is taken.
 #[test]
 fn after_an_undo_to_another_format_a_restore_from_the_copy_is_refused() -> Result<()> {
-    if !NEXT {
-        return Ok(());
-    }
     let copy = copy_of("tail-filter", "undo-format");
     let sink = std::sync::Arc::new(Last::default());
     let with_sink = || Options { log_sink: Some(sink.clone() as std::sync::Arc<dyn magpiedb::LogSink>), ..opts("tail-filter") };
@@ -315,7 +299,7 @@ fn after_an_undo_to_another_format_a_restore_from_the_copy_is_refused() -> Resul
     assert_eq!(changes(&before, &marked), vec![".magpie-undo.json is new".to_string()]);
     for (what, o) in [("the sink that holds the lost record", with_sink()), ("a restore from a copy (strict_log)", Options { strict_log: true, ..opts("tail-filter") })] {
         let e = magpiedb::upgrade::run(&copy, &o).err().unwrap_or_else(|| panic!("{what}: the upgrade ran")).to_string();
-        assert!(e.contains("One way out") && e.contains("a new, empty copy") && e.contains("Do NOT restore the store from the copy") && e.contains("format version 15") && e.contains("format version 14"), "{what}: {e}");
+        assert!(e.contains("One way out") && e.contains("a new, empty copy") && e.contains("Do NOT restore the store from the copy") && e.contains(&format!("format version {TO}")) && e.contains("format version 14"), "{what}: {e}");
         assert_eq!(changes(&marked, &files(&copy)), Vec::<String>::new(), "{what}: the refused upgrade changed the folder");
     }
     // With no sink and no strict_log the upgrade runs, and the mark stays for the next open with a sink.

@@ -424,13 +424,13 @@ impl Store {
         let fs = &self.fields;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SESSIONS, q.sort)).transpose()?;
         let _after = After(self.terms());
-        let (spans, ts) = self.both(); // rows and previews at one commit
+        let (spans, ts, packs) = self.all(); // rows and previews at one commit
         let mut must = vec![self.of_type(DOC_SESSION)];
         must.extend(q.filter.user_id.as_deref().map(|u| term(fs.ss_user, u)));
         must.extend(time_range(fs.ss_started_at, q.filter.from, q.filter.to));
         let (count, top, next_cursor) =
-            self.count_and_page(&ts, &BooleanQuery::intersection(must), f::SS_STARTED_AT, f::SS_ID, LIST_SESSIONS, q.sort, q.limit, after)?;
-        let sessions = self.session_refs(&spans, &ts, top.into_iter().map(|h| (h.id, h.addr)).collect())?;
+            self.count_and_page(&ts, &BooleanQuery::intersection(must), f::SS_STARTED_AT, f::SS_ID, LIST_SESSIONS, q.sort, q.limit, after, &crate::packs::Set::none())?;
+        let sessions = self.session_refs(&spans, &packs, &ts, top.into_iter().map(|h| (h.id, h.addr)).collect())?;
         Ok(SessionList { count, sessions, next_cursor })
     }
 
@@ -441,11 +441,11 @@ impl Store {
         let fs = &self.fields;
         let terms = self.terms();
         let _after = After(terms.clone());
-        let (spans, ts) = self.both();
+        let (spans, ts, packs) = self.all();
         let q = BooleanQuery::intersection(vec![self.of_type(DOC_SESSION), term(fs.ss_id, session_id)]);
         let Some(addr) = ts.search(&q, &DocSetCollector)?.into_iter().min() else { return Ok(None) };
-        let session = self.session_refs(&spans, &ts, vec![(session_id.to_string(), addr)])?.pop().expect("one row asked for");
-        let (_, hits, _) = self.count_and_page(&ts, &*term(fs.tr_session, session_id), f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, Sort::Oldest, usize::MAX, None)?;
+        let session = self.session_refs(&spans, &packs, &ts, vec![(session_id.to_string(), addr)])?.pop().expect("one row asked for");
+        let (_, hits, _) = self.count_and_page(&ts, &*term(fs.tr_session, session_id), f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, Sort::Oldest, usize::MAX, None, &crate::packs::Set::none())?;
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new();
         let traces = hits
             .into_iter()
@@ -461,7 +461,7 @@ impl Store {
     }
 
     /// Session rows (id, address in `ts`) -> `SessionRef`s with previews from `spans`, in the same order.
-    fn session_refs(&self, spans: &Searcher, ts: &Searcher, rows: Vec<(String, DocAddress)>) -> Result<Vec<SessionRef>> {
+    fn session_refs(&self, spans: &Searcher, packs: &std::sync::Arc<crate::packs::Set>, ts: &Searcher, rows: Vec<(String, DocAddress)>) -> Result<Vec<SessionRef>> {
         let mut cols: HashMap<SegmentOrdinal, RowColumns> = HashMap::new();
         let mut out = Vec::with_capacity(rows.len());
         for (session_id, addr) in rows {
@@ -498,7 +498,7 @@ impl Store {
         let ids: Vec<&str> = out.iter().flat_map(|r| [r.first_trace_id.as_str(), r.last_trace_id.as_str()]).collect();
         let addrs = self.summary_addrs(ts, &ids)?;
         let rows: Vec<(&str, DocAddress)> = addrs.iter().map(|(id, addr)| (id.as_str(), *addr)).collect();
-        let texts: HashMap<&str, (String, String)> = rows.iter().map(|r| r.0).zip(self.trace_texts(spans, ts, &rows, SESSION_PREVIEW_CHARS)?).collect();
+        let texts: HashMap<&str, (String, String)> = rows.iter().map(|r| r.0).zip(self.trace_texts(spans, packs, ts, &rows, SESSION_PREVIEW_CHARS)?).collect();
         for r in &mut out {
             r.first_input = texts.get(r.first_trace_id.as_str()).map_or_else(String::new, |t| t.0.clone());
             r.last_output = texts.get(r.last_trace_id.as_str()).map_or_else(String::new, |t| t.1.clone());

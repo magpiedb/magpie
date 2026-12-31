@@ -425,13 +425,13 @@ fn the_stores_of_before() {
     for e in std::fs::read_dir(root).unwrap() {
         let e = e.unwrap();
         let name = e.file_name().into_string().unwrap();
-        if !e.file_type().unwrap().is_dir() || name == "v14-newer" {
+        if !e.file_type().unwrap().is_dir() || name.ends_with("-newer") {
             continue; // of a later format: every open refuses it
         }
         stores += 1;
         let d = dir(&format!("old-{name}"));
         folder::copy_dir(&e.path(), &d);
-        let upgrade = if testing::NEXT_FORMAT { Upgrade::Auto } else { Upgrade::Never };
+        let upgrade = Upgrade::Auto; // a fixture of an older format is upgraded at its open
         let open = |pieces| Store::open(&d, Options { upgrade, ..opts(pieces) }).unwrap();
         let ask = |st: &Store, rng: &mut Rng| {
             let spans: Vec<Span> = st.search(&Filter::default(), Sort::Newest, 10_000).unwrap().into_iter().map(|s| st.get_span(&s.trace_id, &s.span_id).unwrap().unwrap()).collect();

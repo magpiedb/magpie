@@ -25,6 +25,7 @@ use crate::stored::{Parts, Stored};
 use crate::termfile::{After, Terms};
 use crate::export::{least_copy, order_copies};
 use crate::owners::{read_trace, Counts, Owners, Texts, CALL_CACHE};
+use crate::packs::{At, Frames, Set, CALL_FRAMES};
 use crate::trace::{fact, fact_cmp, kept_texts, preview, SpanFact, Tie, KEPT_PREVIEW_CHARS};
 use crate::{Error, Result, Score, Span, Store};
 
@@ -306,6 +307,14 @@ pub struct SpanList {
     pub spans: Vec<SpanRef>,
     /// Give it back as `cursor` for the next page. None: no row after this page (at the time of the query).
     pub next_cursor: Option<String>,
+}
+
+/// The query of a filter (`Store::build_parts`).
+pub(crate) enum Built {
+    /// One query answers for every document: no pack, or no text.
+    Plain(Box<dyn Query>),
+    /// Two answers that add up (docs/pack-design.md 8.1): the documents that are not packed, and the packed ones.
+    Packs(crate::packs::Joined),
 }
 
 /// A range of one total of a trace: `min <= value <= max`.
@@ -905,10 +914,39 @@ impl Store {
         self.still_live()?;
         q.filter.check_depth()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
-        let s = self.searcher();
-        let query = self.build(&q.filter)?;
+        let (s, packs) = self.spans();
+        let built = self.build_parts(&At::new(&s, &packs), &q.filter)?;
         let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after, None);
-        let hits = c.finish(&s, &self.fields, &self.owner_counts, self.top_by_time(&s, &*query, &c, false)?.1)?;
+        let mut frames = Frames::new(CALL_FRAMES); // kept from the copies of the list to the previews
+        let cands = match built {
+            Built::Plain(query) => self.top_by_time(&s, &*query, &c, false)?.1,
+            // A store with packs and a text (docs/pack-design.md 8.3, 8.7; docs/agent-pack-lists.md): the packs give
+            // the rows that can be on this page, from the best time on, and stop early. They are asked on a thread
+            // of their own while this thread makes the list of the live part (change b). Each side is a list of its
+            // own documents; the page is cut from both.
+            Built::Packs(joined) => {
+                let rows = joined.rows.top(c.newest, c.limit, c.after.as_ref().map(|p| p.time));
+                let packed = || -> Result<Vec<Cand>> {
+                    rows.ready()?;
+                    Ok(self.top_by_time(&s, &rows, &c, false)?.1)
+                };
+                let (live, packed) = std::thread::scope(|scope| {
+                    let side = std::thread::Builder::new().name("magpie-pack-ask".into()).spawn_scoped(scope, packed);
+                    let live = self.top_by_time(&s, &joined.live, &c, false);
+                    let packed = match side {
+                        Ok(side) => side.join().unwrap_or_else(|_| Err(Error::Io(std::io::Error::other("the search of the packs stopped (a panic)")))),
+                        // No thread to have: this thread asks the packs, after the live part.
+                        Err(_) => packed(),
+                    };
+                    (live, packed)
+                });
+                // The refusal of the live part first, as a store with no pack gives it.
+                let (mut cands, packed) = (live?.1, packed?);
+                cands.extend(packed);
+                cands
+            }
+        };
+        let hits = c.finish(&s, &packs, &self.fields, &self.owner_counts, cands, &mut frames)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
         c.work.tell();
         // The stored spans of the page are read in the order of the doc store, not of the page: the rows of one
@@ -921,16 +959,29 @@ impl Store {
         if let Some(n) = q.preview_chars {
             // Up to 200 characters: one stored document for each row, as before (a text with a pointer inside them
             // has its stored preview, 5.3). More: the owners of the pieces that hold them (owners.rs).
-            let mut texts = Texts::new(self.fields, Owners::Commit(&s), CALL_CACHE, self.owner_counts.clone());
+            //
+            // A packed span gives both from its row (docs/agent-pack-pages.md): its stored document has no text and is not
+            // read. Its row is read after the live ones, in the order of the packs: each frame is unpacked once.
+            let mut texts = Texts::new(self.fields, Owners::Commit(&s), CALL_CACHE, self.owner_counts.clone(), packs).with_frames(frames);
+            let mut packed: Vec<((u64, u64), usize)> = Vec::new();
             for (addr, i) in by_addr {
+                let seg = s.segment_reader(addr.segment_ord);
+                if let Some(at) = texts.packed(seg, addr.doc_id)? {
+                    packed.push((at, i));
+                    continue;
+                }
                 let store = s.store_reader(addr.segment_ord);
                 let stored = Stored::read(store, addr.doc_id)?;
                 let d = Parts::of(&self.fields, &stored)?;
                 testing::preview_read(0, 1);
                 testing::doc_read(addr.segment_ord, addr.doc_id);
-                let seg = s.segment_reader(addr.segment_ord);
                 spans[i].input_preview = Some(texts.start(seg, addr.doc_id, &d, 0, n)?);
                 spans[i].output_preview = Some(texts.start(seg, addr.doc_id, &d, 1, n)?);
+            }
+            packed.sort_unstable();
+            for (at, i) in packed {
+                let [input, output] = texts.row_texts(at, Some(n), &spans[i].trace_id, &spans[i].span_id)?;
+                (spans[i].input_preview, spans[i].output_preview) = (Some(input), Some(output));
             }
         }
         Ok(SpanList { spans, next_cursor })
@@ -939,22 +990,23 @@ impl Store {
     pub fn count(&self, filter: &Filter) -> Result<u64> {
         self.still_live()?;
         filter.check_depth()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let (_scope, ask) = crate::fast::ask_scope(&self.scan.reader);
         let only_text = filter.text.is_some() && *filter == Filter { text: filter.text.clone(), ..Default::default() };
         ask.every_text.store(only_text, std::sync::atomic::Ordering::Relaxed);
-        Ok(s.search(&*self.build(filter)?, &Count)? as u64)
+        Ok(s.search(&*self.build(&At::new(&s, &packs), filter)?, &Count)? as u64)
     }
 
     /// Every span of one trace with all fields, ordered by started_at, then span_id. Copies of one span id with one
     /// start (`write` twice) by the copy order (D140: the fact part, the kept texts, the line of `export`).
     pub fn get_trace(&self, trace_id: &str) -> Result<Vec<Span>> {
         self.still_live()?;
-        let s = self.searcher();
+        let (s, packs) = self.spans();
         let q = term(self.fields.trace_id, trace_id);
         let mut addrs: Vec<DocAddress> = s.search(&*q, &DocSetCollector)?.into_iter().collect();
         addrs.sort(); // doc store order: neighbours share a compressed block
-        let spans = read_trace(&s, &self.fields, &self.owner_counts, &addrs)?;
+        // A packed span (docs/pack-design.md 7.2) gets its texts from its pack, after the live ones (`read_trace`).
+        let spans = read_trace(&s, &self.fields, &self.owner_counts, &addrs, &packs)?;
         let mut spans: Vec<(Span, DocAddress)> = spans.into_iter().zip(addrs).collect();
         // Copies are seen by the sort itself: a store with no copies does no other compare.
         let copies = std::cell::Cell::new(false);
@@ -1052,7 +1104,7 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         if let Some(n) = tq.preview_chars {
             let rows: Vec<(&str, DocAddress)> = traces.iter().map(|t| t.trace_id.as_str()).zip(addrs.iter().copied()).collect();
-            let texts = self.trace_texts(&p.spans, &p.s, &rows, n)?;
+            let texts = self.trace_texts(&p.spans, &p.packs, &p.s, &rows, n)?;
             for (t, (input, output)) in traces.iter_mut().zip(texts) {
                 (t.input_preview, t.output_preview) = (Some(input), Some(output));
             }
@@ -1103,17 +1155,17 @@ impl Store {
     fn trace_page(&self, tq: &TraceQuery) -> Result<Option<TracePage>> {
         self.still_live()?;
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
-        let (spans, s) = self.both();
-        let Some((q, found, after)) = self.trace_match(tq, &spans, &s)? else { return Ok(None) };
-        let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
-        Ok(Some(TracePage { spans, s, count, hits, next_cursor, found }))
+        let (spans, s, packs) = self.all();
+        let Some((q, found, after)) = self.trace_match(tq, &At::new(&spans, &packs), &spans, &s)? else { return Ok(None) };
+        let (count, hits, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after, &Set::none())?;
+        Ok(Some(TracePage { spans, packs, s, count, hits, next_cursor, found }))
     }
 
     /// The checks of a trace query, and the one query on the summaries that its conditions and joins come to, with the
     /// spans of its steps and its cursor. None: no trace matches. For `trace_page` and `TraceReader` (trace_numbers.rs),
     /// which hold the `ask_scope`.
     #[allow(clippy::type_complexity)]
-    fn trace_match(&self, tq: &TraceQuery, spans: &Searcher, s: &Searcher) -> Result<Option<(Box<dyn Query>, Option<crate::steps::Found>, Option<Pos>)>> {
+    fn trace_match(&self, tq: &TraceQuery, at: &At, spans: &Searcher, s: &Searcher) -> Result<Option<(Box<dyn Query>, Option<crate::steps::Found>, Option<Pos>)>> {
         // The depth rule: the filter, and the span conditions of the query itself (each is one level).
         let branch_steps = tq.any_of.iter().flatten().flatten();
         let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps)).chain(branch_steps.map(|s| &s.span));
@@ -1126,23 +1178,23 @@ impl Store {
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
         // Build every query before running any: an invalid filter is an error even when another matches nothing.
         let mut all = Vec::new();
-        self.plan_filter(&tq.filter, &mut all)?;
+        self.plan_filter(at, &tq.filter, &mut all)?;
         if let Some(root) = &tq.root {
-            self.plan_root(root, &mut all)?;
+            self.plan_root(at, root, &mut all)?;
         }
-        self.plan_spans(&tq.any_span, &mut all)?;
+        self.plan_spans(at, &tq.any_span, &mut all)?;
         self.plan_scores(&tq.any_score, &mut all);
         if let Some(p) = &steps {
-            self.plan_steps(p, &mut all)?;
+            self.plan_steps(at, p, &mut all)?;
         }
         if let Some(ps) = &branches {
-            self.plan_branches(ps, &mut all)?;
+            self.plan_branches(at, ps, &mut all)?;
         }
         let Some(mut q) = self.resolve(spans, s, Plan::All(all))? else { return Ok(None) };
         // Steps: the traces that are left are checked one by one (steps.rs).
         let found = match (&steps, &branches) {
-            (Some(p), _) => Some(self.check_steps(spans, s, &*q, p)?),
-            (None, Some(ps)) => Some(self.check_branches(spans, s, &*q, ps)?),
+            (Some(p), _) => Some(self.check_steps(at, spans, s, &*q, p)?),
+            (None, Some(ps)) => Some(self.check_branches(at, spans, s, &*q, ps)?),
             (None, None) => None,
         };
         if let Some(found) = &found {
@@ -1156,7 +1208,7 @@ impl Store {
 
     /// The conditions of one trace filter and of its `and` filters: all of them must hold. Builds every query and
     /// runs none.
-    pub(crate) fn plan_filter(&self, tf: &TraceFilter, out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_filter(&self, at: &At, tf: &TraceFilter, out: &mut Vec<Plan>) -> Result<()> {
         let fs = &self.fields;
         let fact_term = |v: String| Plan::Q(term(fs.tr_facts, &v));
         for (field, v) in [(fs.tr_id, &tf.trace_id), (fs.tr_user, &tf.user_id), (fs.tr_session, &tf.session_id), (fs.tr_name, &tf.name)] {
@@ -1181,16 +1233,16 @@ impl Store {
             out.extend(range.map(|r| Plan::Q(total_range(field, r))));
         }
         if let Some(root) = &tf.root {
-            self.plan_root(root, out)?;
+            self.plan_root(at, root, out)?;
         }
-        self.plan_spans(&tf.any_span, out)?;
+        self.plan_spans(at, &tf.any_span, out)?;
         self.plan_scores(&tf.any_score, out);
         for c in &tf.and {
-            self.plan_filter(c, out)?;
+            self.plan_filter(at, c, out)?;
         }
         let node = |c: &TraceFilter| -> Result<Plan> {
             let mut all = Vec::new();
-            self.plan_filter(c, &mut all)?;
+            self.plan_filter(at, c, &mut all)?;
             Ok(Plan::All(all))
         };
         if let Some(any) = &tf.or {
@@ -1207,11 +1259,11 @@ impl Store {
     }
 
     /// "The trace has a span that meets `cond`", for each condition: from the summary when it can say, else a join.
-    pub(crate) fn plan_spans(&self, conds: &[Filter], out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_spans(&self, at: &At, conds: &[Filter], out: &mut Vec<Plan>) -> Result<()> {
         for cond in conds {
             match summary_fact(cond) {
                 Some(p) => out.extend(self.fact_query(p).map(Plan::Q)),
-                None => out.push(Plan::Spans(self.build(cond)?)),
+                None => out.push(Plan::Spans(self.build(at, cond)?)),
             }
         }
         Ok(())
@@ -1234,12 +1286,12 @@ impl Store {
     }
 
     /// "The root span of the trace meets `root`". The summary has the root's name; anything else is a join.
-    pub(crate) fn plan_root(&self, root: &Filter, out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_root(&self, at: &At, root: &Filter, out: &mut Vec<Plan>) -> Result<()> {
         let rest = Filter { name: None, ..root.clone() };
         if matches!(summary_fact(&rest), Some(Planned::Always)) {
             out.extend(root.name.as_deref().map(|n| Plan::Q(term(self.fields.tr_name, n))));
         } else {
-            out.push(Plan::Root(self.build(root)?));
+            out.push(Plan::Root(self.build(at, root)?));
         }
         Ok(())
     }
@@ -1491,7 +1543,7 @@ impl Store {
     /// comes from. So this reads one summary per trace, from the traces index (small blocks, `TRACES_DOC_STORE`).
     /// It reads a stored span (`spans` is the span index) only for a text that is longer than the kept part, when
     /// more than `KEPT_PREVIEW_CHARS` characters are asked for.
-    pub(crate) fn trace_texts(&self, spans: &Searcher, ts: &Searcher, rows: &[(&str, DocAddress)], n: usize) -> Result<Vec<(String, String)>> {
+    pub(crate) fn trace_texts(&self, spans: &Searcher, packs: &Arc<Set>, ts: &Searcher, rows: &[(&str, DocAddress)], n: usize) -> Result<Vec<(String, String)>> {
         let fs = &self.fields;
         let mut out: Vec<[String; 2]> = Vec::with_capacity(rows.len());
         // Texts to read from stored spans: (place in `rows`, 0 input or 1 output, span id). Until then `out` holds
@@ -1524,7 +1576,7 @@ impl Store {
         if !long.is_empty() {
             let wanted: Vec<Want> =
                 long.iter().map(|(i, which, from)| Want { trace_id: rows[*i].0, span_id: from, which: *which, of: Of::Starts(&out[*i][*which]) }).collect();
-            let (texts, read) = stored_texts(spans, fs, &self.owner_counts, &wanted, n)?;
+            let (texts, read) = stored_texts(spans, packs, fs, &self.owner_counts, &wanted, n)?;
             testing::preview_read(0, read);
             drop(wanted);
             for ((i, which, _), text) in long.iter().zip(texts) {
@@ -1587,8 +1639,54 @@ impl Store {
         crate::group::aggregate(self, q) // group.rs (ANU-53)
     }
 
-    /// Filter -> index query.
-    pub(crate) fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
+    /// Filter -> index query, for the snapshot `at`: its span index, and the packs of the same commit.
+    ///
+    /// With no pack, or with no condition on `text` in the filter: today's query (`build_live`). A packed document has
+    /// every fact of its span, so a filter of facts alone finds it as before.
+    ///
+    /// With packs and a text (docs/pack-design.md 8.1, gate 6b): two answers that add up. Today's query answers for
+    /// the documents that are not packed. The search inside packs (`pack/search.rs`) answers for the packed ones,
+    /// for the WHOLE filter: its `and`, `or`, `not`, its time ranges and its facts. No document is in both.
+    pub(crate) fn build(&self, at: &At, fl: &Filter) -> Result<Box<dyn Query>> {
+        Ok(match self.build_parts(at, fl)? {
+            Built::Plain(q) => q,
+            Built::Packs(joined) => Box::new(joined),
+        })
+    }
+
+    /// The same, with the two answers apart when the store has packs and the filter a text: a list by time asks
+    /// each in its own way (`search_query`).
+    pub(crate) fn build_parts(&self, at: &At, fl: &Filter) -> Result<Built> {
+        // One call: one search budget for all of its parts (`fast::ask_scope`).
+        let (_scope, _ask) = crate::fast::ask_scope(&self.scan.reader);
+        let live = self.build_live(fl)?;
+        if !at.has_packs() || !has_text(fl) {
+            return Ok(Built::Plain(live));
+        }
+        let mut facts = HashMap::new();
+        self.pack_facts(fl, &mut facts)?;
+        Ok(Built::Packs(crate::packs::joined(live, crate::packs::PackRows::new(at, self.fields, fl, facts, self.pack_scan)?)))
+    }
+
+    /// The query of each condition on facts of a filter, for the search inside packs (`search::Rows::fact`). A
+    /// condition on facts is one level with no `text`, no time range and no `and`, `or`, `not`, its `errorText` apart:
+    /// the cut of the search itself (`facts_of_level`).
+    fn pack_facts(&self, fl: &Filter, out: &mut HashMap<String, Box<dyn Query>>) -> Result<()> {
+        for facts in crate::pack::search::facts_of_level(fl).into_iter().flatten() {
+            out.insert(crate::packs::fact_key(&facts)?, self.build_live(&facts)?);
+        }
+        for c in fl.and.iter().chain(fl.or.iter().flatten()).chain(fl.not.as_deref()) {
+            self.pack_facts(c, out)?;
+        }
+        Ok(())
+    }
+
+    /// Today's query of a filter: right for every document that is not packed. A packed document has no text and no
+    /// word in a list (rule I4), so a text condition here never finds one.
+    ///
+    /// Called alone only where no pack can be: the conditions of the saved sums, the reference lists of the tests,
+    /// and the test doors that walk the query (`testing::query`, `scan_stream::testing`).
+    pub(crate) fn build_live(&self, fl: &Filter) -> Result<Box<dyn Query>> {
         let fs = &self.fields;
         let scan = self.scan.on.load(std::sync::atomic::Ordering::Relaxed);
         // The call that builds this query (gate 4b, D191): one search budget, direct budget and fuel for all of it.
@@ -1725,13 +1823,13 @@ impl Store {
             None => must.extend(terms_and_range(fs, &keys, range)),
         }
         for c in &fl.and {
-            must.push(self.build(c)?);
+            must.push(self.build_live(c)?);
         }
         if let Some(any) = &fl.or {
-            must.push(any_of(any.iter().map(|c| self.build(c)).collect::<Result<_>>()?));
+            must.push(any_of(any.iter().map(|c| self.build_live(c)).collect::<Result<_>>()?));
         }
         must.extend(texts);
-        let not = fl.not.as_deref().map(|n| self.build(n)).transpose()?;
+        let not = fl.not.as_deref().map(|n| self.build_live(n)).transpose()?;
         // The span index holds spans only: "not" takes from all of its documents.
         let whole = all_of(must, not.into_iter().collect(), Box::new(AllQuery));
         // Gate 4b (D188): a FLAT level with a text of one word or a phrase and a key is narrowed; every other shape,
@@ -1753,7 +1851,8 @@ impl Store {
         must.extend(fl.kind.as_deref().map(|k| term(fs.kind, k)));
         must.extend(fl.model.as_deref().map(|m| term(fs.model, m)));
         if !fl.and.is_empty() || fl.or.is_some() || fl.not.is_some() {
-            must.push(self.build(&Filter { and: fl.and.clone(), or: fl.or.clone(), not: fl.not.clone(), ..Default::default() })?);
+            // Conditions on `kind` and `model` only (`sums_answer`): no text, so no pack is asked.
+            must.push(self.build_live(&Filter { and: fl.and.clone(), or: fl.or.clone(), not: fl.not.clone(), ..Default::default() })?);
         }
         must.push(Box::new(RangeQuery::new(
             Bound::Included(Term::from_field_i64(fs.ru_hour, lo)),
@@ -1766,6 +1865,11 @@ impl Store {
         Box::new(TermQuery::new(Term::from_field_u64(self.fields.doc_type, doc_type), IndexRecordOption::Basic))
     }
 
+}
+
+/// Has the filter a condition on the text of a span (`text`; `errorText` is a fact of the document), at any level?
+pub(crate) fn has_text(fl: &Filter) -> bool {
+    fl.text.is_some() || fl.and.iter().chain(fl.or.iter().flatten()).chain(fl.not.as_deref()).any(has_text)
 }
 
 /// A text query may hold fewer positions than this in one phrase (each part between spaces of `Text::Words` is a
@@ -1971,6 +2075,8 @@ pub(crate) fn rollup_plan(fl: &Filter, time: Option<i64>, by: &GroupBy) -> Optio
 /// The page of a trace query (`Store::trace_page`), and the searchers that it was read from.
 struct TracePage {
     spans: Searcher,
+    /// The packs of the commit of `spans` (packs.rs).
+    packs: Arc<Set>,
     s: Searcher,
     count: u64,
     hits: Vec<Hit>,
@@ -2436,19 +2542,22 @@ fn find_copies(s: &Searcher, fs: &Fields, wanted: &[Want], look: &[bool], every:
 // ponytail: two dictionary lookups per text per segment, until the span is found. Fine for a page of a list; a
 // commit that needs very many of them (`repair` after a crash between the two commits of a big commit, a drop that
 // cuts very many traces) pays one stored-span read per trace.
-pub(crate) fn stored_texts(s: &Searcher, fs: &Fields, counts: &Counts, wanted: &[Want], n: usize) -> Result<(Vec<String>, u64)> {
+pub(crate) fn stored_texts(s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: &Counts, wanted: &[Want], n: usize) -> Result<(Vec<String>, u64)> {
     // A text with a pointer: up to 200 characters from the stored preview or the own values, more from the owners;
     // the copy order sees the whole texts (owners.rs).
-    let mut owners = Texts::new(*fs, Owners::Commit(s), CALL_CACHE, counts.clone());
+    // A text of a packed span comes from its row in a pack of the same commit (packs.rs).
+    let mut owners = Texts::new(*fs, Owners::Commit(s), CALL_CACHE, counts.clone(), packs.clone());
     let tied: Vec<bool> = wanted.iter().map(|w| matches!(w.of, Of::Tied { .. })).collect();
     let first = find_copies(s, fs, wanted, &tied.iter().map(|t| !t).collect::<Vec<_>>(), false)?;
     // The first characters of texts, in the order of the doc store: a stored span that gives both texts is read once.
     // No document is kept: it keeps its block.
     let (mut read, mut tied_read) = (HashSet::<DocAddress>::new(), HashSet::<DocAddress>::new());
-    let mut starts = |owners: &mut Texts<'_>, mut of: Vec<(DocAddress, usize)>, see: &mut dyn FnMut(DocAddress, usize, String)| -> Result<()> {
+    // The live spans go first, then the packed ones by pack and row (`Texts::place`): each frame is unpacked once too.
+    let mut starts = |owners: &mut Texts<'_>, of: Vec<(DocAddress, usize)>, see: &mut dyn FnMut(DocAddress, usize, String)| -> Result<()> {
+        let mut of = of.into_iter().map(|(a, i)| Ok((owners.place(s.segment_reader(a.segment_ord), a.doc_id, a)?, i))).collect::<Result<Vec<_>>>()?;
         of.sort_unstable();
         for of in of.chunk_by(|a, b| a.0 == b.0) {
-            let a = of[0].0;
+            let a = of[0].0 .1;
             let store = s.store_reader(a.segment_ord);
             let stored = Stored::read(store, a.doc_id)?;
             let d = Parts::of(fs, &stored)?;
@@ -2602,10 +2711,11 @@ impl Store {
         sort: Sort,
         limit: usize,
         after: Option<Pos>,
+        packs: &Arc<Set>,
     ) -> Result<(u64, Vec<Hit>, Option<String>)> {
         let c = TopByTime::new(s, time_field, id_field, None, sort, limit, after, self.terms());
         let (count, top) = self.top_by_time(s, q, &c, true)?;
-        let (top, next) = c.page(c.finish(s, &self.fields, &self.owner_counts, top)?, list, limit);
+        let (top, next) = c.page(c.finish(s, packs, &self.fields, &self.owner_counts, top, &mut Frames::new(CALL_FRAMES))?, list, limit);
         c.work.tell();
         Ok((count, top, next))
     }
@@ -2973,7 +3083,9 @@ impl TopByTime {
     /// (`write` twice): of a list of spans, they come by the copy order of their stored values (export.rs
     /// `order_copies`, D143), so that the `n` of a cursor skips the same copies on every page of one commit, also
     /// when a merge moved the documents between two pages. A key with one row does no such work.
-    fn finish(&self, s: &Searcher, fs: &Fields, counts: &Counts, mut cands: Vec<Cand>) -> Result<Vec<Hit>> {
+    /// `packs`: of the commit of `s`, for a list of spans (`Store::spans`); `Set::none()` for a list of summaries or
+    /// of session rows, which reads no text of a span. `frames`: those that the caller keeps for its next reads.
+    fn finish(&self, s: &Searcher, packs: &Arc<Set>, fs: &Fields, counts: &Counts, mut cands: Vec<Cand>, frames: &mut Frames) -> Result<Vec<Hit>> {
         // Everything strictly better than the time at the cut is in. Ties at the cut are decided by the ids.
         cands.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         if cands.len() > self.limit {
@@ -3007,8 +3119,9 @@ impl TopByTime {
             for run in hits.chunk_by_mut(|a, b| (a.time, &a.id, &a.id2) == (b.time, &b.id, &b.id2)).filter(|r| r.len() > 1) {
                 if self.time_field == f::STARTED_AT {
                     // The copy order sees the whole texts of the copies (owners.rs).
-                    let mut texts = Texts::new(*fs, Owners::Commit(s), CALL_CACHE, counts.clone());
+                    let mut texts = Texts::new(*fs, Owners::Commit(s), CALL_CACHE, counts.clone(), packs.clone()).with_frames(std::mem::replace(frames, Frames::new(0)));
                     let exact = run.iter().map(|h| texts.exact(s, h.addr)).collect::<Result<Vec<_>>>()?;
+                    *frames = texts.into_frames();
                     let was: Vec<Hit> = run.to_vec();
                     for (slot, i) in run.iter_mut().zip(order_copies(&exact)?) {
                         *slot = was[i].clone();

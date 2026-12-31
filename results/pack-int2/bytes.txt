@@ -1,0 +1,4 @@
+results/pack-gate3/bytes.sh <scratch folder> origin/main, on commit 8744bceb of claude/pack-int2
+same: pieces on: 27 segment files of the span index byte for byte as the base, both payloads, the names of all 58 files, and 2137398 bytes of answers (every trace, session and span)
+same: pieces off: 27 segment files of the span index byte for byte as the base, both payloads, the names of all 58 files, and 2137398 bytes of answers (every trace, session and span)
+OK: a store written with packs off has the files of the base (b33b601a)

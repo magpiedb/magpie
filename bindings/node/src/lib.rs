@@ -74,7 +74,7 @@ fn upgrade_json(op: &str, path: &str, opts: mc::Options, lose_writes: bool) -> R
             serde_json::json!({
                 "from": c.from, "to": c.to, "needed": c.needed, "kind": c.kind, "generation": c.generation, "sourceBytes": c.source_bytes,
                 "tailBytes": c.tail_bytes, "tailRecords": c.tail_records, "deletesByFilter": c.deletes_by_filter, "queriesChange": c.queries_change,
-                "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room, "oldCopyBytes": c.old_copy_bytes,
+                "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room, "needBytesWithCopies": c.need_bytes_with_copies, "oldCopyBytes": c.old_copy_bytes,
                 "oldCopySinceMs": c.old_copy_since_ms, "leftovers": c.leftovers.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
             })
         }
@@ -334,6 +334,8 @@ struct OptionsJs {
     read_only: Option<bool>,
     /// Milliseconds. Absent or `null`: keep everything.
     retention_ms: Option<u64>,
+    /// The tight pack (magpiedb `Options::pack_after`), in milliseconds. Absent or `null`: no pack is made.
+    pack_after_ms: Option<u64>,
     /// A price table, in the JSON shape of the core's `Prices`. Absent or `null`: no cost is computed.
     prices: Option<mc::Prices>,
     /// A mask policy, in the JSON shape of the core's `MaskPolicy`. Absent or null: nothing is masked.
@@ -387,6 +389,7 @@ impl OptionsJs {
             retention: self.retention_ms.map(Duration::from_millis),
             // A callback from the writer thread: for the Rust library (and the log of the server) only.
             on_retention_drop: None,
+            on_pack_error: None,
             prices: self.prices,
             mask: self.mask,
             pieces: self.pieces.unwrap_or(d.pieces),
@@ -404,6 +407,9 @@ impl OptionsJs {
                 Some(UpgradeJs::Never) => mc::Upgrade::Never,
                 Some(UpgradeJs::Auto) => mc::Upgrade::Auto,
             },
+            pack_after: self.pack_after_ms.map(Duration::from_millis),
+            // The work limit of a search in packs (magpiedb `Options::pack_scan_bytes`): the default of the engine.
+            pack_scan_bytes: d.pack_scan_bytes,
         })
     }
 }

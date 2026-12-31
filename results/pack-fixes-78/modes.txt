@@ -1,0 +1,8 @@
+The whole runs of claude/pack-fixes-78: one cloud machine, 4 CPUs, Linux, as root. Counts, no times.
+plain: passed 1160 failed 2 ignored 63; 129 test binaries; failed tests: ['a_cleanup_that_fails_does_not_hide_the_cause', 'check_only_reads_and_every_command_removes_a_leftover']; ['rc=101']
+off: passed 1160 failed 2 ignored 63; 129 test binaries; failed tests: ['a_cleanup_that_fails_does_not_hide_the_cause', 'check_only_reads_and_every_command_removes_a_leftover']; ['rc=101']
+next: passed 1333 failed 2 ignored 63; 129 test binaries; failed tests: ['a_cleanup_that_fails_does_not_hide_the_cause', 'check_only_reads_and_every_command_removes_a_leftover']; ['rc=101']
+both: passed 1333 failed 2 ignored 63; 129 test binaries; failed tests: ['a_cleanup_that_fails_does_not_hide_the_cause', 'check_only_reads_and_every_command_removes_a_leftover']; ['rc=101']
+server: passed 540 failed 0 ignored 3; 59 test binaries; failed tests: []; ['rc=0']
+server-next: passed 540 failed 0 ignored 3; 59 test binaries; failed tests: []; ['rc=0']
+next-two: passed 17 failed 0 ignored 0; 2 test binaries; failed tests: []; ['rc=0']

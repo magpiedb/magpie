@@ -1,0 +1,13 @@
+[
+ {
+  "bug": 7,
+  "what": "the check of a relink does not compare the segments",
+  "file": "crates/core/src/store/upgrade.rs",
+  "caught": true,
+  "tests": [
+   "a_generation_that_is_not_its_source_stops_the_upgrade",
+   "on_packs_the_old_runs_and_off_again_keeps_them_readable"
+  ],
+  "build": "ok"
+ }
+]

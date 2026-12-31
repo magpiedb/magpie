@@ -1,0 +1,239 @@
+{
+ "commit": "7a1070e6b00f3312c7ed38053819d583ee4f8e56",
+ "bugs": [
+  {
+   "bug": "B1 the folder packs/ is not flushed after the pack file",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "b1_the_folder_of_the_packs_is_flushed_before_the_publish"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "B4 a trace after the close of the pack stays watched",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "b4_a_touch_of_a_trace_after_the_close_of_the_pack_cancels_nothing"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "B5 a trace with a span exactly at the cutoff is a candidate",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_short_list_of_candidates_packs_everything_in_the_same_order",
+    "b5_a_trace_with_a_span_exactly_at_the_cutoff_is_no_candidate"
+   ],
+   "passed": 17
+  },
+  {
+   "bug": "B6 a trace that was over a limit is never a candidate again",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "b6_a_trace_over_a_limit_is_a_candidate_again_after_a_change"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "B7 the publish does not settle the groups of a load",
+   "file": "crates/core/src/store/publish.rs",
+   "caught": true,
+   "failed": [
+    "b7_each_publish_settles_the_groups_of_a_load"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "B8 the watch does not ask the reader of the writer for a later snapshot",
+   "file": "crates/core/src/store/publish.rs",
+   "caught": true,
+   "failed": [
+    "b8_a_snapshot_that_is_not_the_last_of_the_writer_is_refused"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "B10 the thread packs every trace, whatever pack_after says",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "b10_the_thread_packs_only_what_is_older_than_pack_after"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "R3 a reader with no frames of its own has no limit",
+   "file": "crates/core/src/owners.rs",
+   "caught": true,
+   "failed": [
+    "the_reads_of_a_call_keep_4_mib_of_frames"
+   ],
+   "passed": 1
+  },
+  {
+   "bug": "R9 a preview of a packed span of a page has at most 1,000 characters",
+   "file": "crates/core/src/query.rs",
+   "caught": true,
+   "failed": [
+    "pages_over_packed_and_live_spans_are_those_of_the_control"
+   ],
+   "passed": 1
+  },
+  {
+   "bug": "the size of a trace is known by its number alone, not by its documents",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_replaced_span_counts_with_its_new_text"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "a job with too little text keeps no size",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_job_does_not_read_again_what_was_too_little",
+    "review_spans_with_little_text_are_read_and_never_packed"
+   ],
+   "passed": 17
+  },
+  {
+   "bug": "a pack that is full of rows waits for the least size",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_pack_is_closed_when_its_facts_take_too_much_memory",
+    "review_spans_with_little_text_are_read_and_never_packed"
+   ],
+   "passed": 17
+  },
+  {
+   "bug": "a full list of small traces waits for the least size",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_full_list_of_small_traces_is_packed"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "the segment of a job that does not publish stays",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_job_stops_when_the_volume_gets_full_under_it",
+    "a_job_that_does_not_publish_leaves_no_file_in_the_index_folder",
+    "a_job_whose_check_fails_publishes_nothing"
+   ],
+   "passed": 17
+  },
+  {
+   "bug": "a store with no pack_after keeps the times of writes",
+   "file": "crates/core/src/store/publish.rs",
+   "caught": true,
+   "failed": [
+    "a_store_with_no_pack_after_keeps_no_times_of_writes"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "the times of writes go only when a job asks",
+   "file": "crates/core/src/store/publish.rs",
+   "caught": true,
+   "failed": [
+    "the_times_of_writes_go_when_they_are_old"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "the numbers of the oldest traces have no bound",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "the_list_of_candidates_does_not_grow_with_the_store"
+   ],
+   "passed": 0
+  },
+  {
+   "bug": "the documents of the candidates have no bound",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "the_list_of_candidates_does_not_grow_with_the_store"
+   ],
+   "passed": 0
+  },
+  {
+   "bug": "a short list has the traces that are no candidates too",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_short_list_of_candidates_packs_everything_in_the_same_order",
+    "b10_the_thread_packs_only_what_is_older_than_pack_after",
+    "b5_a_trace_with_a_span_exactly_at_the_cutoff_is_no_candidate",
+    "b6_a_trace_over_a_limit_is_a_candidate_again_after_a_change"
+   ],
+   "passed": 15
+  },
+  {
+   "bug": "the later half stays when the list is full",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_full_list_of_small_traces_is_packed",
+    "a_short_list_of_candidates_packs_everything_in_the_same_order"
+   ],
+   "passed": 17
+  },
+  {
+   "bug": "a pack is not closed by the memory of its facts",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_pack_is_closed_when_its_facts_take_too_much_memory"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "the job does not ask for room when it begins to read",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_job_stops_when_the_volume_gets_full_under_it"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "the job does not ask for room while it reads",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_job_asks_for_room_while_it_reads"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "the job does not ask for room after its file",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_job_stops_when_the_volume_gets_full_under_it"
+   ],
+   "passed": 18
+  },
+  {
+   "bug": "the next job does not know what the last one needed",
+   "file": "crates/core/src/store/pack_job.rs",
+   "caught": true,
+   "failed": [
+    "a_job_stops_when_the_volume_gets_full_under_it"
+   ],
+   "passed": 18
+  }
+ ]
+}

@@ -15,6 +15,11 @@
 //! segment of the reader first and another one only while a piece is not found (on S3 each is a request, F205); the
 //! requests of a document are grouped by owner: an owner is read once for it, also when the cache is smaller than one
 //! piece. A piece with no live owner is an ERROR in both, never a shorter text (the store is damaged).
+//!
+//! A PACKED span (ANU-157, docs/pack-design.md 7.2; the test format only) has no text in its document: its two
+//! numbers (`pk_pack`, `pk_row`) name a row of a pack of the snapshot, and `whole`, `texts_of`, `start`, `text` and
+//! `read_trace` take both texts from there (packs.rs). A resolver gets the packs of the snapshot that it reads when it
+//! is made: a packed span with no such pack is an error, never an empty text.
 
 use std::borrow::Cow;
 use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap};
@@ -27,6 +32,7 @@ use tantivy::store::{SharedBlocks, StoreReader};
 use tantivy::index::SegmentId;
 use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentReader, TantivyDocument, TERMINATED};
 
+use crate::packs::{Frames, Set, CALL_FRAMES};
 use crate::rollup::HOUR_MS;
 use crate::span::{f, Fields};
 use crate::store::testing;
@@ -222,12 +228,82 @@ pub(crate) struct Texts<'a> {
     used: BTreeMap<u64, u64>,
     cache_bytes: usize,
     tick: u64,
+    /// The packs of the snapshot that this resolver reads (packs.rs), the two columns of each segment that has a packed
+    /// document, and the frames that are kept between the rows.
+    packs: Arc<Set>,
+    pk: HashMap<SegmentId, Option<[Column<u64>; 2]>>,
+    frames: Frames,
 }
 
 impl<'a> Texts<'a> {
-    pub(crate) fn new(fs: Fields, owners: Owners<'a>, limit: usize, counts: Counts) -> Texts<'a> {
+    /// `packs`: the packs of the snapshot whose segments are read, taken together with its searcher
+    /// (`Store::spans`). `Set::none()` only where no snapshot of a store is read.
+    pub(crate) fn new(fs: Fields, owners: Owners<'a>, limit: usize, counts: Counts, packs: Arc<Set>) -> Texts<'a> {
         let limit = testing::OWNER_CACHE.get().unwrap_or(limit);
-        Texts { fs, owners, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0 }
+        Texts { fs, owners, limit, counts, recipes: HashMap::new(), stores: HashMap::new(), maps: HashMap::new(), map_bytes: 0, cache: HashMap::new(), used: BTreeMap::new(), cache_bytes: 0, tick: 0, packs, pk: HashMap::new(), frames: Frames::new(CALL_FRAMES) }
+    }
+
+    /// With these kept frames: another limit, or those that another resolver of the same call and snapshot kept
+    /// (`into_frames`).
+    pub(crate) fn with_frames(mut self, frames: Frames) -> Texts<'a> {
+        self.frames = frames;
+        self
+    }
+
+    pub(crate) fn into_frames(self) -> Frames {
+        self.frames
+    }
+
+    /// The order in which a reader of many spans asks for them, so that it opens each block and each frame as few times
+    /// as it can (gate 4): the live ones first, in the order of the doc store (`at`: the place there); then the
+    /// packed ones, by pack and row, because the rows of a frame follow each other.
+    pub(crate) fn place<P>(&mut self, seg: &SegmentReader, doc: DocId, at: P) -> Result<(Option<(u64, u64)>, P)> {
+        Ok((self.packed(seg, doc)?, at))
+    }
+
+    /// The pack and the row of a packed document (docs/pack-design.md section 4). None: its texts are in the index.
+    /// A schema with no packs asks nothing; a segment with no packed document is asked once.
+    pub(crate) fn packed(&mut self, seg: &SegmentReader, doc: DocId) -> Result<Option<(u64, u64)>> {
+        if self.fs.pk.is_none() {
+            return Ok(None);
+        }
+        let id = seg.segment_id();
+        if !self.pk.contains_key(&id) {
+            let columns = [crate::packs::column(seg, f::PK_PACK)?, crate::packs::column(seg, f::PK_ROW)?];
+            self.pk.insert(id, columns.iter().any(|c| c.values.num_vals() > 0).then_some(columns));
+        }
+        let Some([pack, row]) = &self.pk[&id] else { return Ok(None) };
+        match (pack.first(doc), row.first(doc)) {
+            (None, None) => Ok(None),
+            (Some(pack), Some(row)) => Ok(Some((pack, row))),
+            _ => Err(damaged(format!("document {doc} of segment {} has one of the two numbers of a packed span and not the other", id.short_uuid_string()))),
+        }
+    }
+
+    /// A text of the document is not all in the document: it has a pointer, or the span is packed. Such a document
+    /// is read with `whole`.
+    pub(crate) fn apart(&mut self, seg: &SegmentReader, doc: DocId) -> Result<bool> {
+        Ok(self.packed(seg, doc)?.is_some() || self.pointed(seg, doc)?.contains(&true))
+    }
+
+    /// The two texts of a packed document, from its row. `d`: the stored document, which must have no text of its own
+    /// (rule I4): a document with both would have two texts, and only one can be the answer.
+    /// `chars`: only the first so many characters of each.
+    fn packed_texts(&mut self, d: &Parts<'_>, (pack, row): (u64, u64), chars: Option<usize>) -> Result<[String; 2]> {
+        let (trace, span) = (d.trace_id(), d.span_id());
+        if d.has_text {
+            return Err(damaged(format!("span {span:?} of trace {trace:?} is packed (pack {pack}, row {row}) and its document has a text too")));
+        }
+        self.row_texts((pack, row), chars, &trace, &span)
+    }
+
+    /// The two texts of a row of a pack, whole or the first `chars` characters of each. No document is read: the
+    /// caller has the numbers from `packed`, and names the span for an error.
+    pub(crate) fn row_texts(&mut self, (pack, row): (u64, u64), chars: Option<usize>, trace: &str, span: &str) -> Result<[String; 2]> {
+        self.packs.texts(pack, row, chars, &mut self.frames).map_err(|e| match e {
+            Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), format!("{e} (asked for span {span:?} of trace {trace:?})"))),
+            other => other,
+        })
     }
 
     /// The export has passed every hour of this segment: it is no owner any more.
@@ -260,6 +336,10 @@ impl<'a> Texts<'a> {
     /// pointer; else a document with every stored value of `d` in its order but for the fields of pieces, and each
     /// text as one value in the place of its first value (`with_texts`). An owner is read once for the document.
     pub(crate) fn whole(&mut self, seg: &SegmentReader, doc: DocId, d: TantivyDocument) -> Result<TantivyDocument> {
+        if let Some(at) = self.packed(seg, doc)? {
+            let texts = self.packed_texts(&Parts::of(&self.fs, &d)?, at, None)?;
+            return Ok(with_texts(&self.fs, &d, texts.each_ref().map(String::as_str)));
+        }
         if self.pointed(seg, doc)? == [false; 2] {
             return Ok(d);
         }
@@ -271,7 +351,12 @@ impl<'a> Texts<'a> {
 
     /// The input and the output of the stored document `doc` of `seg`, whole, each for a text with a pointer; None: the
     /// document alone gives the text (`Parts::text`).
+    ///
+    /// A packed span: both, from its row.
     pub(crate) fn texts_of(&mut self, seg: &SegmentReader, doc: DocId, d: &Parts<'_>) -> Result<[Option<String>; 2]> {
+        if let Some(at) = self.packed(seg, doc)? {
+            return Ok(self.packed_texts(d, at, None)?.map(Some));
+        }
         let pointed = self.pointed(seg, doc)?;
         let which: Vec<usize> = (0..2).filter(|w| pointed[*w]).collect();
         if which.is_empty() {
@@ -294,6 +379,10 @@ impl<'a> Texts<'a> {
     /// tests only (scan_reference.rs). The scan of the product reads a text as a stream (owner_stream.rs).
     #[cfg(any(test, feature = "test-pieces-by-hand"))]
     pub(crate) fn text<'d>(&mut self, seg: &SegmentReader, doc: DocId, d: &'d TantivyDocument, which: usize) -> Result<Cow<'d, str>> {
+        if let Some(at) = self.packed(seg, doc)? {
+            let [input, output] = self.packed_texts(&Parts::of(&self.fs, d)?, at, None)?;
+            return Ok(Cow::Owned(if which == 0 { input } else { output }));
+        }
         match self.pointed(seg, doc)?[which] {
             false => Ok(self.fs.text(d, which)),
             true => Ok(self.build(seg, doc, &Parts::of(&self.fs, d)?, &[which], None)?.remove(0).into()),
@@ -304,6 +393,11 @@ impl<'a> Texts<'a> {
     /// preview when there is one (a pointer starts inside the first 200 characters), else from the values of the
     /// document (no pointer starts inside them), with no owner read. More: the owners of the pieces that hold them.
     pub(crate) fn start(&mut self, seg: &SegmentReader, doc: DocId, d: &Parts<'_>, which: usize, n: usize) -> Result<String> {
+        // A packed span has no preview in its document and none in its pack (docs/pack-design.md 7.3): its row is read.
+        if let Some(at) = self.packed(seg, doc)? {
+            let [input, output] = self.packed_texts(d, at, Some(n))?;
+            return Ok(if which == 0 { input } else { output });
+        }
         if n <= KEPT_PREVIEW_CHARS {
             if let Some(pv) = d.previews[which] {
                 return Ok(first(pv, n)?.to_owned());
@@ -684,7 +778,38 @@ impl Answer<'_> {
 ///
 /// A span whose owners all came before it is made at once. One that waits for an owner has only its own pieces in the
 /// answer until every document was read.
-pub(crate) fn read_trace(s: &Searcher, fs: &Fields, counts: &Counts, addrs: &[DocAddress]) -> Result<Vec<Span>> {
+///
+/// A packed span (docs/pack-design.md 7.2) owns no piece and needs none: its texts come from its row. The live spans
+/// of the trace are read first, as above, then the packed ones by pack and row: each frame of the trace is unpacked
+/// once, whatever the order of the documents.
+pub(crate) fn read_trace(s: &Searcher, fs: &Fields, counts: &Counts, addrs: &[DocAddress], packs: &Arc<Set>) -> Result<Vec<Span>> {
+    let mut texts = Texts::new(*fs, Owners::Commit(s), 0, counts.clone(), packs.clone());
+    let mut packed: Vec<((u64, u64), usize)> = Vec::new();
+    for (i, a) in addrs.iter().enumerate() {
+        if let Some(at) = texts.packed(s.segment_reader(a.segment_ord), a.doc_id)? {
+            packed.push((at, i));
+        }
+    }
+    if packed.is_empty() {
+        return read_live_trace(s, fs, counts, addrs);
+    }
+    let mut of_pack = vec![false; addrs.len()];
+    packed.iter().for_each(|(_, i)| of_pack[*i] = true);
+    let live: Vec<DocAddress> = addrs.iter().zip(&of_pack).filter(|(_, p)| !**p).map(|(a, _)| *a).collect();
+    let mut live = read_live_trace(s, fs, counts, &live)?.into_iter();
+    let mut spans: Vec<Option<Span>> = of_pack.iter().map(|p| if *p { None } else { live.next() }).collect();
+    packed.sort_unstable();
+    for (at, i) in packed {
+        let a = &addrs[i];
+        let stored = Stored::read(s.store_reader(a.segment_ord), a.doc_id)?;
+        let d = Parts::of(fs, &stored)?;
+        spans[i] = Some(d.span(texts.packed_texts(&d, at, None)?.map(Some))?);
+    }
+    Ok(spans.into_iter().map(|span| span.expect("a span for each place")).collect())
+}
+
+/// `read_trace` of documents that are not packed.
+fn read_live_trace(s: &Searcher, fs: &Fields, counts: &Counts, addrs: &[DocAddress]) -> Result<Vec<Span>> {
     let read = |a: &DocAddress| Stored::read(s.store_reader(a.segment_ord), a.doc_id);
     let mut segs: Vec<(u32, Option<Recipes>)> = Vec::new();
     for a in addrs {

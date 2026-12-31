@@ -1,0 +1,421 @@
+[
+ {
+  "bug": "whole() does not look for a pack: a packed span has no text",
+  "file": "owners.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_trace_over_a_limit_stays_live",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "a preview of a packed span is its output for its input",
+  "file": "owners.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "a preview of a packed span is not cut to its length",
+  "file": "owners.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "get_trace does not read a packed span in its second step",
+  "file": "owners.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_trace_over_a_limit_stays_live",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "apart() does not know a packed span",
+  "file": "owners.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_trace_over_a_limit_stays_live",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the row of a document is read one too high",
+  "file": "owners.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_trace_over_a_limit_stays_live",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "a packed document with a text of its own is read",
+  "file": "owners.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+  ]
+ },
+ {
+  "bug": "the kept frame is told by its number alone, not by its pack",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the kept frame is told by its pack alone, not by its number",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the output of a row is the output of the row before",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_trace_over_a_limit_stays_live",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "a pack file of another length opens",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_pack_file_of_another_length_stops_the_open"
+  ]
+ },
+ {
+  "bug": "the footer of a pack is not compared with the commit",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "another_pack_under_the_name_of_the_commit_is_refused"
+  ]
+ },
+ {
+  "bug": "a lost pack file is left out of the snapshot",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_lost_pack_file_stops_the_open_with_its_name"
+  ]
+ },
+ {
+  "bug": "the delete of unpacked documents takes packed ones too",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "a fault of a pack that is not UTF-8 gives the bytes as they are",
+  "file": "packs.rs",
+  "verdict": "NOT CAUGHT",
+  "tests_that_fail": []
+ },
+ {
+  "bug": "a normal commit does not carry the pack list on",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_packed_span_that_is_replaced",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "a writer that opens does not read the pack list",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_pack_file_of_another_length_stops_the_open",
+   "a_packed_span_that_is_replaced",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "a reader that follows keeps the packs of its first commit",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit"
+  ]
+ },
+ {
+  "bug": "the rebuild of an hour copies its packed spans too",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_rebuild_of_an_hour_leaves_its_packed_spans"
+  ]
+ },
+ {
+  "bug": "the rebuild of an hour deletes its packed spans",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_rebuild_of_an_hour_leaves_its_packed_spans"
+  ]
+ },
+ {
+  "bug": "an old preview that a commit needs is read with no packs",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_packed_span_that_is_replaced",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the document of a packed span keeps its input",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_text_condition_reads_no_packed_span_yet",
+   "a_trace_over_a_limit_stays_live",
+   "another_pack_under_the_name_of_the_commit_is_refused",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the document of a packed span keeps its stored preview",
+  "file": "store.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the publish reads the own pieces of a text only",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the publish gives two documents the row of each other",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "a_trace_over_a_limit_stays_live",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the publish leaves the tables of the packed traces in the cache",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_packed_span_that_is_replaced",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text"
+  ]
+ },
+ {
+  "bug": "the publish deletes the packed documents of older packs too",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the publish writes the pack id of the pack before into its documents",
+  "file": "publish.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "rule I4 does not look for a stored text of a packed document",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+  ]
+ },
+ {
+  "bug": "rule I4 takes two documents that name one row",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+  ]
+ },
+ {
+  "bug": "rule I4 takes a row after the last one of its pack",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+  ]
+ },
+ {
+  "bug": "rule I4 takes a document with one of its two numbers",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+  ]
+ },
+ {
+  "bug": "rule I4 does not read the word lists",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+  ]
+ },
+ {
+  "bug": "rule I4 does not read the columns of pieces",
+  "file": "packs.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_document_against_rule_i4_is_seen_by_the_rule_and_refused_by_a_reader"
+  ]
+ },
+ {
+  "bug": "the previews of a page of spans are read with no packs",
+  "file": "query.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "a_damaged_pack_file_is_an_error_of_the_read_and_never_a_text",
+   "a_lost_pack_file_stops_the_open_with_its_name",
+   "a_packed_document_has_its_two_numbers_and_no_text",
+   "a_packed_span_that_is_replaced",
+   "a_reader_that_follows_the_writer_gets_the_packs_of_its_commit",
+   "a_rebuild_of_an_hour_leaves_its_packed_spans",
+   "a_span_with_the_old_prompt_right_after_the_publish_owns_its_text",
+   "every_later_commit_names_the_packs",
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ },
+ {
+  "bug": "the copy order of a list of spans is read with no packs",
+  "file": "query.rs",
+  "verdict": "CAUGHT",
+  "tests_that_fail": [
+   "every_reader_gives_the_bytes_of_the_control"
+  ]
+ }
+]
