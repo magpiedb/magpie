@@ -4940,6 +4940,11 @@ impl Writer {
         Ok(running)
     }
 
+    /// A minute of the writer's own timers (`rest`, `dead_text_look`).
+    fn minute(&self) -> Duration {
+        Duration::from_millis(if self.rest_ms > 0 { self.rest_ms } else { testing::REST_MINUTE_MS.load(Relaxed) })
+    }
+
     /// The writer thread: applies writes in order, commits on the timer and on request.
     fn run(mut self, rx: mpsc::Receiver<Msg>, shared: Arc<Shared>) {
         let fail = |shared: &Shared, e: &Error| {
@@ -4954,10 +4959,8 @@ impl Writer {
         // before. And when the readers follow them (`follow_merges`).
         let mut calm: Option<Instant> = None;
         // A store that gets quiet: when it looks if it gives its memory back (`Writer::rest`).
-        let own = self.rest_ms;
-        let minute = || Duration::from_millis(if own > 0 { own } else { testing::REST_MINUTE_MS.load(Relaxed) });
         // (From the start: the replay of the log at the open filled the memory with no `Op` message.)
-        let mut rest = Some(Instant::now() + minute());
+        let mut rest = Some(Instant::now() + self.minute());
         loop {
             shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
             shared.loading.store(self.bulk.on(), Relaxed);
@@ -4968,7 +4971,7 @@ impl Writer {
             // (A commit puts its traces into the cache, also one by hand long after the last write: look again.)
             // Not with a write that is in no commit: `rest` keeps them then, and the store would look every minute for ever.
             if !self.dirty && (!self.cache.traces.is_empty() || !self.rows.is_empty()) {
-                rest.get_or_insert_with(|| Instant::now() + minute());
+                rest.get_or_insert_with(|| Instant::now() + self.minute());
             }
             // Looked at before every message too: under steady load the wait below never times out.
             if next_drop.is_some_and(|t| Instant::now() >= t) {
@@ -4979,7 +4982,12 @@ impl Writer {
                 }
                 next_drop = Some(Instant::now() + Duration::from_millis(testing::RETENTION_PERIOD_MS.load(Relaxed)));
             }
-            let msg = match [deadline, next_drop, calm, rest].into_iter().flatten().min() {
+            if self.packer.look_at.is_some_and(|t| Instant::now() >= t) && shared.failed.lock().unwrap().is_none() {
+                self.dead_text_look();
+                continue; // a rewrite can have started: the top of the loop
+            }
+            let look_at = self.packer.look_at.filter(|_| shared.failed.lock().unwrap().is_none());
+            let msg = match [deadline, next_drop, calm, rest, look_at].into_iter().flatten().min() {
                 Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
                     Ok(m) => Some(m),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -5011,7 +5019,7 @@ impl Writer {
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed);
                     shared.recount(bytes, 0, ahead);
                     self.last_op = Instant::now();
-                    rest = Some(self.last_op + minute());
+                    rest = Some(self.last_op + self.minute());
                     self.since.get_or_insert(self.last_op);
                     deadline = self.deadline(deadline);
                     // Commit now if the timer ran out (under steady load the queue is never empty, so the
@@ -5056,8 +5064,8 @@ impl Writer {
                     }
                 }
                 None if rest.is_some_and(|t| Instant::now() >= t) => {
-                    let quiet = (self.last_op.elapsed().as_millis() / minute().as_millis().max(1)) as u32;
-                    rest = self.rest(quiet).then(|| Instant::now() + minute());
+                    let quiet = (self.last_op.elapsed().as_millis() / self.minute().as_millis().max(1)) as u32;
+                    rest = self.rest(quiet).then(|| Instant::now() + self.minute());
                 }
                 None => {}
                 Some(Msg::Later(_)) => unreachable!("the thread magpie-ahead makes an Op of it"),
@@ -7082,6 +7090,9 @@ impl Store {
             w.fail_apply = testing::FAIL_APPLY.get();
             w.panic_in_rebuild = testing::PANIC_IN_REBUILD.get();
             w.show();
+            // Old text of packed spans that a stop left: the writer thread looks once, when this open is done. Not in
+            // the build store of an upgrade.
+            w.packer.look_at = (!w.packs.is_empty() && !carrying && apply_log).then(Instant::now);
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
             let for_thread = shared.clone();

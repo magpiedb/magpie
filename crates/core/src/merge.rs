@@ -394,19 +394,21 @@ impl CappedMerges {
     /// most of it is dead, and in a store with no more writes they never come. The old text of the packed spans then
     /// stays on the disk next to its pack. For the dead documents of plain replaces the wait is right: the next
     /// commits bring the neighbours, and a rewrite of each small new segment alone would write every span more often.
-    /// So only the segments of a pack job are asked, and each at most once per job.
+    /// So only the segments of a pack job are asked. A later look asks again for those that waited, and once after an
+    /// open (`Writer::dead_text_look`).
     ///
     /// The room on the disk is asked as for a merge of the rule, and a segment that gets it counts as in a merge
     /// (`running`), until a commit no longer names it.
-    pub fn dead_alone(&self, touched: &HashSet<SegmentId>) -> Vec<SegmentId> {
+    ///
+    /// The second answer: how many are over the line and wait, because a merge holds them or the disk has no room.
+    pub fn dead_alone(&self, touched: &HashSet<SegmentId>) -> (Vec<SegmentId>, usize) {
+        let mut dead = self.over_the_line();
+        dead.retain(|s| touched.contains(&s.id()));
+        let all = dead.len();
         let free = self.free.lock().unwrap().clone();
         let mut in_merge = self.in_merge.lock().unwrap();
-        let dead: Vec<SegmentMeta> = (self.committed)()
-            .into_iter()
-            .filter(|s| touched.contains(&s.id()) && free.as_ref().is_none_or(|f| f.contains(&s.id())) && !in_merge.contains_key(&s.id()))
-            .filter(|s| s.num_docs() > 0 && self.seg(s, false).dead)
-            .collect();
-        let Some((bytes_of, room)) = &self.room else { return dead.iter().map(|s| s.id()).collect() };
+        dead.retain(|s| free.as_ref().is_none_or(|f| f.contains(&s.id())) && !in_merge.contains_key(&s.id()));
+        let Some((bytes_of, room)) = &self.room else { return (dead.iter().map(|s| s.id()).collect(), all - dead.len()) };
         let size = bytes_of(&dead.iter().collect::<Vec<_>>());
         let mut running: u64 = in_merge.values().sum();
         let mut out = Vec::new();
@@ -419,7 +421,14 @@ impl CappedMerges {
                 out.push(s.id());
             }
         }
-        out
+        let waits = all - out.len();
+        (out, waits)
+    }
+
+    /// The committed segments that are more than `DEAD_RATIO` dead, have a live document and are not on their way out by
+    /// retention: what `dead_alone` can write again.
+    pub fn over_the_line(&self) -> Vec<SegmentMeta> {
+        (self.committed)().into_iter().filter(|s| s.num_docs() > 0 && self.seg(s, false).dead).collect()
     }
 
     /// The merges of `Store::purge_deleted` in this index: each list is one merge, oldest segment first. Every

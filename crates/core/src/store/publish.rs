@@ -226,6 +226,8 @@ pub(crate) struct Packer {
     /// How long an entry is kept. None: no job of this store asks for a quiet time (no `Options::pack_after`), and
     /// nothing is kept.
     keep: Option<Duration>,
+    /// When the writer looks next for old text of packed spans (`Writer::dead_text_look`). None: nothing waits.
+    pub look_at: Option<Instant>,
     /// `testing::pack_swaps`: publishes, and commits that a publish made first because a write waited (5.4, step 1).
     /// Then `testing::pack_writer_counts`: `Bulk::settled` at the last publish, and the length of `recent`.
     pub swaps: Arc<[AtomicU64; 5]>,
@@ -411,21 +413,90 @@ impl Writer {
         // 8. The old text leaves the disk (5.6, D-pack-fs-8): a segment that this swap took documents out of, and
         // that is now more than 30% dead, is written again alone, in the background. The merge rule would let it
         // wait for 8 neighbours, which never come in a store with no more writes. An error here loses nothing: the
-        // pack is published, and the segment waits for the rule or for a purge.
+        // pack is published, and the next look comes back to the segment (`dead_text_look`).
         if let Ok(now) = self.index.index().searchable_segment_metas() {
             let touched: HashSet<SegmentId> = now.iter().filter(|m| m.num_deleted_docs() > had.get(&m.id()).copied().unwrap_or(0)).map(|m| m.id()).collect();
-            for id in self.span_rule.dead_alone(&touched) {
-                drop(self.index.merge(&[id]));
-                // The readers follow the end of the merge with no commit (`follow_merges`): then the old files go.
-                self.joining = true;
-                self.packer.swaps[4].fetch_add(1, Relaxed);
-            }
+            self.write_dead_again(&touched);
         }
         out.pack = Some(named.id);
         out.file = named.file;
         (out.rows, out.bytes, out.new_text) = (made.rows, made.bytes, made.new_text);
         (out.lists_over_room, out.common_left_out) = (made.lists_over_room, made.common_left_out);
         Ok(Outcome::Done(out))
+    }
+
+    /// Writes the segments of `touched` that are over the line again, each alone, in the background. With one over the
+    /// line the writer looks again a minute later: a merge can hold it, the disk can have no room, a rewrite can fail.
+    fn write_dead_again(&mut self, touched: &HashSet<SegmentId>) {
+        let (now, wait) = self.span_rule.dead_alone(touched);
+        self.packer.look_at = (!now.is_empty() || wait > 0).then(|| Instant::now() + self.minute());
+        for id in now {
+            drop(self.index.merge(&[id]));
+            // The readers follow the end of the merge with no commit (`follow_merges`): then the old files go.
+            self.joining = true;
+            self.packer.swaps[4].fetch_add(1, Relaxed);
+        }
+    }
+
+    /// The look for old text of packed spans that no rewrite took off the disk: once after the open of a store with
+    /// packs (the process can have stopped between a swap and its rewrite), and a minute after a swap or a look that
+    /// had a segment over the line. It ends when none is left.
+    ///
+    /// With no segment over the line it reads no file of a segment but the times that the merge rule reads too.
+    pub(super) fn dead_text_look(&mut self) {
+        self.packer.look_at = None;
+        if self.packs.is_empty() {
+            return;
+        }
+        let later = Instant::now() + self.minute();
+        if self.holding || self.bulk.on() {
+            self.packer.look_at = Some(later); // a load runs: its merges wait too
+            return;
+        }
+        match self.with_packed_text() {
+            Ok(segments) => self.write_dead_again(&segments),
+            Err(_) => self.packer.look_at = Some(later), // a merge just took the files of a segment
+        }
+    }
+
+    /// The segments over the line with a dead document that a pack job took out: one with no `pk_row`, of a trace that
+    /// has a packed document. (A trace that got spans after it was packed can have a replaced one there: its segment
+    /// is written again too.) The dead documents of plain replaces and deletes wait for the rule, as in a store with
+    /// no pack.
+    fn with_packed_text(&self) -> Result<HashSet<SegmentId>> {
+        let over = self.span_rule.over_the_line();
+        if over.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let index = self.index.index();
+        let open = |m: &SegmentMeta| SegmentReader::open(&index.segment(m.clone()));
+        // The traces of the dead documents of each.
+        let mut waits: Vec<(SegmentId, HashSet<u64>)> = Vec::new();
+        for m in &over {
+            let seg = open(m)?;
+            let (num, rows) = (seg.fast_fields().u64(f::TRACE_NUM)?, packs::column(&seg, f::PK_ROW)?);
+            let dead = (0..seg.max_doc()).filter(|d| seg.is_deleted(*d) && rows.first(*d).is_none());
+            waits.push((m.id(), dead.filter_map(|d| num.first(d)).collect()));
+        }
+        let mut out = HashSet::new();
+        for m in index.searchable_segment_metas()? {
+            let seg = open(&m)?;
+            let Some(rows) = packs::row_column(&self.fields, &seg)? else { continue };
+            let num = seg.fast_fields().u64(f::TRACE_NUM)?;
+            for n in (0..seg.max_doc()).filter(|d| rows.first(*d).is_some()).filter_map(|d| num.first(d)) {
+                waits.retain(|(id, nums)| {
+                    let has = nums.contains(&n);
+                    if has {
+                        out.insert(*id);
+                    }
+                    !has
+                });
+                if waits.is_empty() {
+                    return Ok(out);
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
