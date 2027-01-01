@@ -19,7 +19,7 @@ magpie-server --dir traces --durability disk
 | `os` | a crash of the server process, not of the machine | faster writes, if a machine crash may lose the last moment |
 | `none` | nothing after the last commit | imports and loads that you can run again |
 
-None of them survives a lost disk. For a store in S3, `--s3-ack bucket` does, from the next release ([Store on S3](/operations/s3#lose-nothing-when-the-disk-is-lost)).
+None of them survives a lost disk. For a store in S3, `--s3-ack bucket` does, since 0.5.0 ([Store on S3](/operations/s3#lose-nothing-when-the-disk-is-lost)).
 
 A restart replays the write log. The crash tests (`kill -9` in the middle of writes, with checked answers) are in [`docs/FINDINGS.md` F17](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md). A live demo: [`docs/DEMO.md`](https://github.com/magpiedb/magpie/blob/main/docs/DEMO.md), step 7.
 
@@ -42,6 +42,12 @@ A server, the Node package and the Python package refuse the store with the same
 | a store of an older build | If the format changed, [upgrade the store in place](/operations/upgrade). |
 | a store of a newer build | Refused, and nothing is changed. Go back to the newer build. |
 | a folder with files and no `store.json` | Refused. A new store needs an empty folder. |
+
+## From 0.4.0 to 0.5.0
+
+The store format changes, from 14 to 15. Stop the server, run `magpie-server upgrade --dir <folder>`, and start 0.5.0. Or start 0.5.0 with `--upgrade auto`. The step copies no span: [Upgrade a store](/operations/upgrade).
+
+To go back, run `magpie-server upgrade --undo` before you finalize, then start 0.4.0.
 
 ## From 0.3.0 to 0.4.0
 

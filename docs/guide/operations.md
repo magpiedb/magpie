@@ -498,7 +498,7 @@ Its viewer is at `http://127.0.0.1:4318`. To run it on the machine of the writer
 
 **What can be lost.** If only the process dies, nothing is lost: start it again on the same folder. If the writer's disk is lost, the writes after its last upload are lost: about 10 s with the defaults, **while the bucket can be reached**.
 
-**To lose nothing with the disk**, give `--s3-ack bucket` (next release): a write is answered when it is in the bucket. Start again with an empty `--dir` after a lost disk. Each write waits for the bucket, and gets `503` after 8 s when the bucket is away. All of it: [An answer after the bucket](../../crates/server/docs/reference.md#an-answer-after-the-bucket---s3-ack-bucket).
+**To lose nothing with the disk**, give `--s3-ack bucket` (since 0.5.0): a write is answered when it is in the bucket. Start again with an empty `--dir` after a lost disk. Each write waits for the bucket, and gets `503` after 8 s when the bucket is away. All of it: [An answer after the bucket](../../crates/server/docs/reference.md#an-answer-after-the-bucket---s3-ack-bucket).
 
 **With the default, while the bucket cannot be reached, the writer goes on taking writes**, and the bucket falls behind for as long as that lasts.
 

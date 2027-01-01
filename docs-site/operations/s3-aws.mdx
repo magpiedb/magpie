@@ -100,7 +100,7 @@ The least that a **writer** needs, for the bucket `BUCKETNAME` and the prefix `P
 
 ### More rights for `--s3-ack bucket`
 
-From the next release, a writer can keep its write log in the bucket ([`--s3-ack bucket`](/reference/server-s3#an-answer-after-the-bucket)). It then also needs:
+Since 0.5.0, a writer can keep its write log in the bucket ([`--s3-ack bucket`](/reference/server-s3#an-answer-after-the-bucket)). It then also needs:
 
 | right | on |
 |---|---|
@@ -143,7 +143,7 @@ A file uploaded again after a failed try adds a version too. After you turn vers
 `scripts/s3-real-run.sh` runs the whole S3 test list against a bucket that exists, under one new prefix, and deletes everything it made. Run it in a clone of the repo at the tag of your server:
 
 ```sh
-git clone --depth 1 --branch v0.4.0 https://github.com/magpiedb/magpie
+git clone --depth 1 --branch v0.5.0 https://github.com/magpiedb/magpie
 cd magpie
 ```
 

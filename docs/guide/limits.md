@@ -9,7 +9,7 @@ These limits are of release 0.2.0 ([how to get it](quick-start.md)). An F number
 - **One writer per store.** Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`. (`crates/core/src/store.rs`: `another writer has this store open`.)
 - **No replication and no failover.** No second live copy takes over.
   - With `--s3`, read-only servers can answer queries from the bucket, but the writer is one process on one disk.
-  - If its disk is lost, the writes after its last upload are lost: about 10 s with the defaults. From the next release, `--s3-ack bucket` loses no answered write. ([What can be lost](../../crates/server/docs/reference.md#what-can-be-lost).)
+  - If its disk is lost, the writes after its last upload are lost: about 10 s with the defaults. Since 0.5.0, `--s3-ack bucket` loses no answered write. ([What can be lost](../../crates/server/docs/reference.md#what-can-be-lost).)
   - Only in the Rust library: a [log sink](log-sink.md) gives a copy of every write-log record to a second place before a write returns. A person then makes the store again from a backup and that copy. It is not a live copy.
 - **Not encrypted on disk.** Anyone who can read the folder can read all of its data. Use an encrypted disk or bucket. ([`SECURITY.md`](../../SECURITY.md).)
 - **An upgrade in place stops the store.** It takes no writes and no reads while `magpie-server upgrade` runs. The upgrade was tested with a test format only (with a bucket: on MinIO), because no release changed the format yet. A store of 0.1.0 needs none. ([Upgrades](operations.md#upgrades-and-the-store-version).)
@@ -109,12 +109,12 @@ From the rules of the engine. Most have a case in [`testdata/query-examples.json
   - Not run: a renewal of a role's keys, ECS and EKS roles, KMS, a versioned bucket, the real error answers of AWS, a load of days.
   - Not measured: requests per day, memory.
   - The faults of a real service are made on purpose by a test proxy, on MinIO only (F88).
-- **While the bucket cannot be reached, nothing limits how far it falls behind.** The writer goes on taking writes; they are on its disk only. The status shows it (`notUploadedForMs`). From the next release, `--s3-ack bucket` answers no write meanwhile. ([operations.md](operations.md#s3).)
+- **While the bucket cannot be reached, nothing limits how far it falls behind.** The writer goes on taking writes; they are on its disk only. The status shows it (`notUploadedForMs`). Since 0.5.0, `--s3-ack bucket` answers no write meanwhile. ([operations.md](operations.md#s3).)
 - **Not supported on AWS:** directory buckets (S3 Express One Zone), Object Lock with a default retention, access points, a profile or SSO login without exported keys, archive storage classes. ([`docs/S3.md`](../S3.md), section 7.)
 - **A lifecycle rule can delete live data:** one that expires current objects under the prefix does. (The same section.)
 - **One file of a store in a bucket: at most about 97.6 GiB** (10,000 parts of 10 MiB). ([`docs/S3.md`](../S3.md), section 7.)
 - **In a bucket with versioning, a delete and the cleanup leave the old versions**, also of data deleted for privacy, until a lifecycle rule expires them. ([`docs/S3.md`](../S3.md), section 7.)
-- **By default, the write log is not in the bucket.** Writes after the last upload live on the writer's disk only. From the next release, `--s3-ack bucket` puts it there. ([What can be lost](../../crates/server/docs/reference.md#what-can-be-lost).)
+- **By default, the write log is not in the bucket.** Writes after the last upload live on the writer's disk only. Since 0.5.0, `--s3-ack bucket` puts it there. ([What can be lost](../../crates/server/docs/reference.md#what-can-be-lost).)
 - **The service must refuse a second create of an object** (`If-None-Match: *`). The server checks it at start. AWS S3 does since August 2024; checked on MinIO, and on Amazon S3 by every writer start of the EC2 run (F95). ([Limits of S3](../../crates/server/docs/reference.md#limits-of-s3).)
 - **Big files** (above 10 MiB, a multipart upload) are uploaded by one test, on MinIO and once on Amazon S3 (F95). ([`docs/S3.md`](../S3.md), section 5.)
 - **An import writes to a local folder only.** To import into a store in a bucket, stop the writer, import into its folder, start it again. ([Limits of S3](../../crates/server/docs/reference.md#limits-of-s3).)

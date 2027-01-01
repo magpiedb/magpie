@@ -37,7 +37,7 @@ curl localhost:4318/v1/storage
 <ResponseField name="traces" type="integer" />
 <ResponseField name="diskBytes" type="integer" />
 <ResponseField name="packs" type="object">
-  From the next release. The packs of the store: `count`, `bytes`, `rows`, `rowsLive`, `rowsDead`, `rowsEmptied`, `jobsDone`, `jobsCancelled`, `jobsFailed`, `tracesOverLimit`, `lastPackMs`, `lastError`. All 0 in a store that never made a pack. See [The tight pack](/operations/tight-pack#see-what-it-did).
+  Since 0.5.0. The packs of the store: `count`, `bytes`, `rows`, `rowsLive`, `rowsDead`, `rowsEmptied`, `jobsDone`, `jobsCancelled`, `jobsFailed`, `tracesOverLimit`, `lastPackMs`, `lastError`. All 0 in a store that never made a pack. See [The tight pack](/operations/tight-pack#see-what-it-did).
 </ResponseField>
 <ResponseField name="writeDoor" type="object">
    Only on a server that runs inside a Rust program which gave it a write door: the `magpie-server` program itself has none.

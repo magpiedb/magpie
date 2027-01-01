@@ -81,7 +81,7 @@ If only the process dies, nothing is lost: start it again on the same folder.
 
 ### Lose nothing when the disk is lost
 
-From the next release, `--s3-ack bucket` answers a write only when it is in the bucket:
+Since 0.5.0, `--s3-ack bucket` answers a write only when it is in the bucket:
 
 ```sh
 magpie-server --dir traces --s3 s3://my-bucket/traces \
@@ -119,7 +119,7 @@ A clean stop does not end the lease. To move the writer, wait up to 60 s, or sta
 
 | flag | default | why change it |
 |---|---|---|
-| `--s3-ack` | `disk` | `bucket` (next release): a lost disk loses no answered write, and each write waits for the bucket. |
+| `--s3-ack` | `disk` | `bucket` (since 0.5.0): a lost disk loses no answered write, and each write waits for the bucket. |
 | `--s3-upload-interval` | `10s` | Shorter loses less when the disk is lost and costs more requests. At most half of `--s3-lease`. |
 | `--s3-lease` | `60s` | How soon a new writer may start after the old one's machine is lost. |
 | `--s3-refresh` | `5s` | How fresh a read-only server is. At most half of the writer's `--s3-gc-grace` (30 min), or it does not start. |

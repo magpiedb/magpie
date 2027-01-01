@@ -70,8 +70,8 @@ With no `--dir`, the store is `magpie/traces` in the data folder of the user: `~
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
 | `--pieces` | `on` | Keep a repeated piece of a long text once (a pointer), in every store. `--pieces off` writes every new text whole. A store opens with either value. Up to 0.3.0 the default was off. |
 | `--store-block-kb` | `1024` | The stored spans are packed in blocks of about this size (4 to 16384), in every store. Smaller: faster reads of spans and previews, more disk. For new files only. Measured: `docs/FINDINGS.md` F189. |
-| `--pack-after` | not set | From the next release. The texts of a trace go into a pack file when each of its spans started longer ago than this (`7d`), in every store. Not set: no pack is made. Not with `--read-only`. `docs-site/operations/tight-pack.mdx`. |
-| `--pack-scan-mb` | `2048` | From the next release. The most packed text, in MiB, that one text search may open. A search over it gets `400`. Not with `--read-only`, which has the default. |
+| `--pack-after` | not set | Since 0.5.0. The texts of a trace go into a pack file when each of its spans started longer ago than this (`7d`), in every store. Not set: no pack is made. Not with `--read-only`. `docs-site/operations/tight-pack.mdx`. |
+| `--pack-scan-mb` | `2048` | Since 0.5.0. The most packed text, in MiB, that one text search may open. A search over it gets `400`. Not with `--read-only`, which has the default. |
 | `--max-body-bytes` | `67108864` | The largest request body, before and after gzip decoding: 64 MiB, the default that the OTLP spec recommends. An SDK's full batch (512 spans) of model calls of 50 KB each is about 26 MB. Larger: `413` (gRPC: `RESOURCE_EXHAUSTED`, also for a message on the wire; OTLP clients do not send it again). See "Limits". |
 | `--allowed-host` | (none) | Answer requests sent to this host name too (`Host`, gRPC `:authority`); give it again for more. With no keys on a loopback address the server answers only to `localhost` and IP addresses; with no keys this flag turns that check on for any address. With keys there is no check. See "Host names". |
 | `--cors-origin` | (none: no CORS header at all) | A web app on this origin (exact: scheme, host and port, such as `https://dashboard.example.com`) may call the HTTP API from the browser; give it again for more. Not `*`. Needs `--auth keys`. See "CORS". |
@@ -98,8 +98,8 @@ With no `--dir`, the store is `magpie/traces` in the data folder of the user: `~
 | `--s3-upload-interval` | `10s` | Writer: at most one upload per this time (`ms`, `s`, `m`, `h` or `d`). At most half of `--s3-lease`. |
 | `--s3-lease` | `60s` | Writer: a new writer does not start while the newest manifest in the bucket is younger than the lease of the writer that made it. |
 | `--s3-take-over` | (off) | Writer: start although another writer may hold the store. That writer then stops accepting writes. |
-| `--s3-ack` | `disk` | Writer (next release): when a write is answered. `disk`: when it is on the local disk. `bucket`: when it is in the bucket, so a lost disk takes no answered write with it. |
-| `--s3-no-lifecycle-rule` | off | Writer (next release), with `--s3-ack bucket`: you say that no lifecycle rule of the bucket deletes or moves objects under `<prefix>/cluster/`. For keys that may not read the rules. |
+| `--s3-ack` | `disk` | Writer (since 0.5.0): when a write is answered. `disk`: when it is on the local disk. `bucket`: when it is in the bucket, so a lost disk takes no answered write with it. |
+| `--s3-no-lifecycle-rule` | off | Writer (since 0.5.0), with `--s3-ack bucket`: you say that no lifecycle rule of the bucket deletes or moves objects under `<prefix>/cluster/`. For keys that may not read the rules. |
 | `--s3-gc-grace` | `30m` | Writer: an object that the store no longer needs is deleted after this time. |
 | `--s3-gc-interval` | `10m` | Writer: how often old objects are deleted. |
 | `--read-only`, `--cache-dir` | | With `--s3` and no `--dir`: a read-only server on the bucket, with its block cache in this folder. |
@@ -107,7 +107,7 @@ With no `--dir`, the store is `magpie/traces` in the data folder of the user: `~
 | `--cache-block-kb` | `256` | Read-only: the bucket is read in blocks of this size. |
 | `--s3-refresh` | `5s` | Read-only: how often the server looks for a newer manifest. At most half of the writer's `--s3-gc-grace`. |
 
-`magpie-server --version` prints the build, the store format it reads and writes, and the version of the GenAI mapping: `magpie-server 0.4.0 (store format 14, GenAI mapping v4)`. `--help` prints every flag. A wrong flag prints its reason and one line that points to `--help`, with exit code 2 (D-ur-6).
+`magpie-server --version` prints the build, the store format it reads and writes, and the version of the GenAI mapping: `magpie-server 0.5.0 (store format 15, GenAI mapping v4)`. `--help` prints every flag. A wrong flag prints its reason and one line that points to `--help`, with exit code 2 (D-ur-6).
 
 New spans are searchable after the next commit. The store commits 0.5 s after the first write that waits for a commit (`Options::commit_interval` in magpiedb), and the commit itself takes time (with `--durability disk`, a full flush of the disk) before a query sees it. A later write can join the same commit and wait less than 0.5 s. A busy machine can take longer (`tests/searchable.rs`, F90).
 SIGINT or SIGTERM stops both listeners, waits for requests in progress, and closes the store (a final commit). A slow client cannot hold that wait for long: its request ends at `--header-timeout` or `--body-timeout` (an export to a slow reader still has no limit, see "Limits").
@@ -390,10 +390,10 @@ magpie-server doctor --url https://magpie-host:4318 --ca ca.pem --json
 ```
 
 ```text
-magpie-server doctor 0.4.0: http://127.0.0.1:4318
+magpie-server doctor 0.5.0: http://127.0.0.1:4318
 PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
 PASS  auth     the server takes requests with no API key
-PASS  version  0.4.0, the same as this doctor (store format 14, GenAI mapping v4)
+PASS  version  0.5.0, the same as this doctor (store format 15, GenAI mapping v4)
 PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.
@@ -691,7 +691,7 @@ Since 0.2.0: `GET /v1/openapi.json` serves an OpenAPI 3.1 document of every rout
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
 | `GET /v1/storage` | | Where the store is and how big: `{"mode": "local", "spans": n, "traces": n, "diskBytes": n}`, or with `--s3` the uploader's or the reader's state too (section "S3"). With tenants: the request's tenant's store |
 | `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
-| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.4.0", "storeFormat": 14, "genaiMapping": 4}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
+| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.5.0", "storeFormat": 15, "genaiMapping": 4}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
 | `GET /v1/openapi.json` | | The OpenAPI 3.1 document of the HTTP API (see above). With keys it needs the `read` right. Since 0.2.0 |
 | `GET /healthz` | | `200` `ok` while the server takes writes. `503` with one line of text while it refuses them: `writes are refused: the disk is nearly full` or `writes are refused: the store cannot write` (section "A full disk"). Queries can still answer then. While a server with `--upgrade auto` upgrades its store: `503` and how far it is (section "Upgrade a store in place"). A server that is read-only by its flags says `ok`. |
 
@@ -1033,7 +1033,7 @@ docker run --rm \
   -p 127.0.0.1:4318:4318 \
   -p 127.0.0.1:4317:4317 \
   -v magpie-data:/data \
-  ghcr.io/magpiedb/magpie-server:0.4.0
+  ghcr.io/magpiedb/magpie-server:0.5.0
 ```
 
 The `Dockerfile` in the repo root builds the same image from the sources (some minutes): `docker build -t magpie-server .`, then use `magpie-server` as the image name.
@@ -1046,7 +1046,7 @@ Make a key. It prints the key, only this once:
 
 ```sh
 mkdir magpie-config
-docker run --rm ghcr.io/magpiedb/magpie-server:0.4.0 \
+docker run --rm ghcr.io/magpiedb/magpie-server:0.5.0 \
   keygen --rights read,write >> magpie-config/keys.jsonl
 ```
 
@@ -1058,7 +1058,7 @@ docker run --rm \
   -p 4317:4317 \
   -v magpie-data:/data \
   -v "$PWD/magpie-config:/config:ro" \
-  ghcr.io/magpiedb/magpie-server:0.4.0 \
+  ghcr.io/magpiedb/magpie-server:0.5.0 \
   --auth keys --keys-file /config/keys.jsonl \
   --tls-cert /config/cert.pem --tls-key /config/key.pem
 ```
@@ -1078,7 +1078,7 @@ Compose, with no keys (an app in the same file sends to the service name `magpie
 ```yaml
 services:
   magpie:
-    image: ghcr.io/magpiedb/magpie-server:0.4.0   # or: build: . (from this repo)
+    image: ghcr.io/magpiedb/magpie-server:0.5.0   # or: build: . (from this repo)
     command: ["--allowed-host", "magpie"]   # added to the image's own flags
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
@@ -1119,7 +1119,7 @@ spec:
       securityContext: {runAsNonRoot: true, fsGroup: 10001}
       containers:
         - name: magpie
-          image: ghcr.io/magpiedb/magpie-server:0.4.0
+          image: ghcr.io/magpiedb/magpie-server:0.5.0
           args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
                  "--allowed-host", "magpie.observability.svc.cluster.local"]
           ports: [{containerPort: 4318}, {containerPort: 4317}]
@@ -1238,7 +1238,7 @@ The store is on the local disk, as without `--s3`: writes, the write log and que
 
 ### An answer after the bucket: `--s3-ack bucket`
 
-Comes with the next release. The design and its rules: `docs/S3.md`, "An answer after the bucket".
+Since 0.5.0. The design and its rules: `docs/S3.md`, "An answer after the bucket".
 
 `--s3-ack disk` (the default) answers a write when it is on the local disk. When that disk is lost, the writes since the last upload are lost with it.
 
@@ -1370,8 +1370,8 @@ Where the store is and what the uploader or the reader did. Right: read. Every a
 - A local store: `{"mode": "local", "spans": .., "traces": .., "diskBytes": ..}`.
 - A server in a program that gave it a write door (section "Use it as a library"): also `writeDoor`, `{"open": true, "reason": null}`, or `false` and the reason while it refuses writes.
 - A writer: `mode: "s3-writer"`, `url`, `writerEpoch`, `writerId`, `manifest` and `walSeq` (the newest manifest of this writer that IS in the bucket, and the last write in it), `localWalSeq` (the last write of the newest commit on the disk), `notUploadedForMs` (how long the oldest commit that is not in the bucket has waited; `null`: the bucket has every commit), `lastManifestAgeMs` (how long ago the writer last knew its newest manifest to be in the bucket; above the lease, another writer may start), `uploads`, `leaseRenewals`, `uploadedFiles`, `uploadedBytes`, `gc` (`runs`, `deletedFiles`, `deletedManifests`), `fenced` (`null`, or why), `lastError`, `ack`, `log`, `wire`.
-- `ack` (writer, next release): `disk` or `bucket`, when a write is answered (`--s3-ack`).
-- `log` (writer, next release): the write log in the bucket; `null` with `--s3-ack disk`. `state` is `starting`, `ok`, `retrying` (the bucket does not take the writes: they wait) or `failed` (the server ends). `waitingMs`: how long the object on its way has waited; `null`: none is. `lastError`: why, while it is not `ok`. `lastObject` and `lastRecord`: the last ones in the bucket. Counts since the start: `objects`, `records`, `bytes`, `sentAgain` (tries after no clear answer) and `readBack` (answers that were lost, and the object was there).
+- `ack` (writer, since 0.5.0): `disk` or `bucket`, when a write is answered (`--s3-ack`).
+- `log` (writer, since 0.5.0): the write log in the bucket; `null` with `--s3-ack disk`. `state` is `starting`, `ok`, `retrying` (the bucket does not take the writes: they wait) or `failed` (the server ends). `waitingMs`: how long the object on its way has waited; `null`: none is. `lastError`: why, while it is not `ok`. `lastObject` and `lastRecord`: the last ones in the bucket. Counts since the start: `objects`, `records`, `bytes`, `sentAgain` (tries after no clear answer) and `readBack` (answers that were lost, and the object was there).
 - `wire` (writer and read-only server): every request to the S3 service, each try counted, by the kinds that the price list of S3 knows: `get`, `head`, `list` (each page), `put`, `multipartParts`, `multipartCalls` (the start and the end of a multipart upload), `deleteBatches`, `delete`, `other`, and `failed` (of all of them: no answer, or a status of 400 or above). A writer prints it when it stops.
 - A read-only server: `mode: "s3-reader"`, `url`, `manifest` and `walSeq` (the manifest that queries see now, and the last write in it), `writerEpoch`, `refreshes`, `requests` (GET and LIST requests to the bucket), `fetchedBytes`, `notFound` (requests for a file that was deleted), `retries` (queries that ran again), `cache`: `bytes` (in the cache dir now), `limitBytes`, `blocks`, `evicted`, `blockBytes`, `hits` (blocks that a read took from the cache dir) and `misses` (blocks it had to fetch); `lastRefreshAgeMs` (how long ago a look for a newer manifest last worked) and `lastRefreshError` (why the last one failed; `null` when it worked): while a look fails, the server answers from the manifest it has; `refreshTooSlow` (`null`, or why `--s3-refresh` is too long for the grace time of the writer that holds the store now); `copy` (`null` with no `--copy-dir`): `answers` (questions run on the full copy; `false`: on the bucket), `manifest` (the one that the folder holds whole, `null`: none yet), `ageMs` (how long ago a look at the bucket found that the copy holds the newest state), `targetManifest`, `targetBytes` and `bytes` (the manifest that the copy goes to or holds, the bytes of its files, and how many of them are here), `syncs`, `errors`, `fetchedFiles` and `fetchedBytes` (since the start), `lastError` (why the last try failed, `null` when it worked).
 

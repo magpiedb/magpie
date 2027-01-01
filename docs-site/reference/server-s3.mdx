@@ -14,8 +14,8 @@ Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance r
 |---|---|---|
 | `--s3` | local disk only | `s3://<bucket>/<prefix>`. With `--dir`: this server is the writer. With `--read-only`: it answers queries from the bucket. Not with `--tenants-dir`. |
 | `--s3-endpoint` | `AWS_ENDPOINT_URL`, or else AWS | Another S3 service, for example a MinIO: `http://127.0.0.1:9000`. |
-| `--s3-ack` | `disk` | Writer: when a write is answered. `disk`: when it is on the local disk. `bucket`: when it is [in the bucket](#an-answer-after-the-bucket). Next release. |
-| `--s3-no-lifecycle-rule` | off | Writer, with `--s3-ack bucket`: you say that no lifecycle rule deletes or moves objects under `<prefix>/cluster/`. For keys that may not read the rules. Next release. |
+| `--s3-ack` | `disk` | Writer: when a write is answered. `disk`: when it is on the local disk. `bucket`: when it is [in the bucket](#an-answer-after-the-bucket). Since 0.5.0. |
+| `--s3-no-lifecycle-rule` | off | Writer, with `--s3-ack bucket`: you say that no lifecycle rule deletes or moves objects under `<prefix>/cluster/`. For keys that may not read the rules. Since 0.5.0. |
 | `--s3-upload-interval` | `10s` | Writer: at most one upload per this time. At most half of `--s3-lease`. |
 | `--s3-lease` | `60s` | Writer: a new writer does not start while the newest manifest is younger than the lease of the writer that made it. A writer makes a manifest at least every half lease. |
 | `--s3-take-over` | off | Writer: start although another writer may hold the store. That writer then stops taking writes. |
@@ -101,7 +101,7 @@ Why 10 s: it is what is lost when the disk is lost. It also bounds the requests:
 
 ## An answer after the bucket
 
-From the next release. With `--s3-ack bucket` a write is answered when it is in the bucket. A server with an empty `--dir` on the same bucket then has every write that was answered.
+Since 0.5.0. With `--s3-ack bucket` a write is answered when it is in the bucket. A server with an empty `--dir` on the same bucket then has every write that was answered.
 
 | topic | behaviour |
 |---|---|
@@ -230,7 +230,7 @@ The time that a renewal can be late is half of the lease. With a lease of a few 
 | topic | behaviour |
 |---|---|
 | where | Any machine; no `--dir`. Any number of them. It starts only when the bucket has a manifest. |
-| cache | Blocks of `--cache-block-kb` in `--cache-dir`, at most `--cache-mb`. A cache folder works again after a restart, for the same bucket and block size. From the next release, a block goes when the newest manifest does not name its file. |
+| cache | Blocks of `--cache-block-kb` in `--cache-dir`, at most `--cache-mb`. A cache folder works again after a restart, for the same bucket and block size. Since 0.5.0, a block goes when the newest manifest does not name its file. |
 | freshness | Every `--s3-refresh` it moves to a newer manifest. Its answers are behind the writer by up to the upload interval plus this time. Each answer is from one commit. |
 | cursors | A list goes on from its cursor after a move to a newer manifest. |
 | a deleted file | A query that meets a file the writer deleted loads the newest manifest and runs once more. An export that meets one after its first chunk ends early. |
@@ -302,8 +302,8 @@ Every answer has `spans`, `traces` and `diskBytes` (on a read-only server: of th
 | `uploads`, `leaseRenewals`, `uploadedFiles`, `uploadedBytes` | counts |
 | `gc` | `runs`, `deletedFiles`, `deletedManifests` |
 | `fenced`, `lastError` | `null`, or why |
-| `ack` | `disk` or `bucket`: when a write is answered. Next release. |
-| `log` | The write log in the bucket; `null` with `--s3-ack disk`. Next release. |
+| `ack` | `disk` or `bucket`: when a write is answered. Since 0.5.0. |
+| `log` | The write log in the bucket; `null` with `--s3-ack disk`. Since 0.5.0. |
 
 | field of `log` | meaning |
 |---|---|

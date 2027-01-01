@@ -14,7 +14,7 @@ magpie-server upgrade: needs an upgrade: traces has format version 14, and this 
 ```
 
 <Note>
-Releases 0.1.0 to 0.4.0 have store format 14, so between them `--check` says "no upgrade needed". From the next release the format is 15, for the [tight pack](/operations/tight-pack), and a store of 0.4.0 needs this upgrade once.
+Releases 0.1.0 to 0.4.0 have store format 14, so between them `--check` says "no upgrade needed". From 0.5.0 the format is 15, for the [tight pack](/operations/tight-pack), and a store of 0.4.0 needs this upgrade once.
 </Note>
 
 If your server has its own `--min-free-mb`, give `--check` and `upgrade` the same value: the room they ask for includes it.
