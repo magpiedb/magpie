@@ -2,7 +2,9 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
-## Unreleased
+## 0.5.0 (2027-01-01)
+
+Old runs can take much less disk with the tight pack, and a lost disk can take no answered write with `--s3-ack bucket`. Both are off by default.
 
 **This release changes the store format, from 14 to 15.** A store of 0.4.0 or older needs one upgrade step: `magpie-server upgrade --dir <folder>`, or `--upgrade auto`. The step copies no span, and `--undo` goes back until you finalize. After it, 0.4.0 refuses the store: [Upgrade a store](docs-site/operations/upgrade.mdx), [F231](docs/FINDINGS.md).
 
