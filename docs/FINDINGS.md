@@ -13795,3 +13795,22 @@ The same four calls are in `testdata/query-examples.json`. On the published Pyth
 Run `cargo test --release -p magpiedb --test side_text -- --nocapture` for the independent matcher, live and packed spans, the pack scan limit and the write log. The new conditions are for reads only. A delete by an existing filter still writes the old JSON.
 
 Limits. Synthetic data. No speed comparison or change to the store format. A pack can require more work to check one field because its word lists cover both.
+
+## F235. The cost of checking one field of a packed span (ANU-162)
+
+[Raw counts and times](../results/anu162/counts.json) and [the test](../results/anu162/anu162_measure.rs). One Apple M5 on AC power, build `833feaf5`, 8,192 synthetic model calls. The common word occurs in alternating fields. The rare word occurs once in each field on different spans.
+
+Each cell is the median of 15 warm counts in microseconds, rotating the order. The test checks the ordered IDs before timing, then checks each count. The last column shows uncompressed frame bytes per scoped count. Both opened no frames. No query hit the default scan limit.
+
+| Store and word | Both | Input only | Output only | Frame bytes per scoped count |
+|---|---:|---:|---:|---:|
+| Live, common | 9.75 | 1.08 | 1.04 | 0 |
+| Live, rare | 0.83 | 0.92 | 0.92 | 0 |
+| Packed, common | 70.79 | 623.96 | 706.25 | 2,288,824 |
+| Packed, rare | 79.71 | 118.83 | 118.83 | 70,868 |
+
+For the common word, Both counted 8,192 spans and each field counted 4,096. For the rare word the counts were 2 and 1. Different answers are intentional. Frame bytes measure the work charged to the search. They do not measure physical disk reads.
+
+The pack lists prove a word occurs somewhere in a span. Finding its field cost 32 frames for the common word and one for the rare word. An option to test next is to record the field in the lists and compare the extra storage with the frames saved.
+
+Limits. One small store with repeated prompts, exact words and warm counts. Cold reads, production volumes and latency for phrases and result pages were not measured. To repeat, copy the test to `crates/core/tests/anu162_measure.rs` and run the command in its first line on a quiet machine.

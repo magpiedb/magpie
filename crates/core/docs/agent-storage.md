@@ -263,6 +263,8 @@ The design, written before the code (2026-12-04). The decisions are D-322a to D-
 
 ## A full disk (the user review of 2026-12-04, F2 and F3)
 
+For a disk-image test of upgrade space, close the store before filling the volume with a separate file. Growing a live store until the rebuild cannot fit can trip its write reserve first (`tests/disk_space.rs`, CI job 164659584642).
+
 The design, written before the code (2026-12-04). The decisions are D-FULL-a to D-FULL-g in `docs/PLAN.md`, the proof is F98 in `docs/FINDINGS.md`. The server part is in `crates/server/src/local.rs`.
 
 - The two findings. F2: one write fails on a full disk (`Wal::append`, "No space left on device"), the writer fails (D68, D101), and every later write is a `503` until a restart, also when there is room again; the log has no line, and `/healthz` says `ok`. F3: with the disk still full, a restarted server does not open the store, so there are no reads, and no delete, drop or purge to make room.

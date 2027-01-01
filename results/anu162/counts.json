@@ -1,0 +1,1193 @@
+{
+  "results": [
+    {
+      "count": 8192,
+      "field": "text",
+      "medianNs": 9750,
+      "packed": false,
+      "runs": [
+        {
+          "frames": 0,
+          "ns": 14667,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9959,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9834,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9750,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9750,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9750,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9666,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9709,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9667,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 10041,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9750,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9708,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9667,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9666,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 9708,
+          "plainBytes": 0,
+          "refusals": 0
+        }
+      ],
+      "term": "common"
+    },
+    {
+      "count": 4096,
+      "field": "inputText",
+      "medianNs": 1083,
+      "packed": false,
+      "runs": [
+        {
+          "frames": 0,
+          "ns": 1416,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1250,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1125,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1041,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1125,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1000,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1041,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1083,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1084,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1250,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1084,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1000,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1000,
+          "plainBytes": 0,
+          "refusals": 0
+        }
+      ],
+      "term": "common"
+    },
+    {
+      "count": 4096,
+      "field": "outputText",
+      "medianNs": 1042,
+      "packed": false,
+      "runs": [
+        {
+          "frames": 0,
+          "ns": 1250,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1125,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1083,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1041,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1083,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1041,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1208,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1000,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1000,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1041,
+          "plainBytes": 0,
+          "refusals": 0
+        }
+      ],
+      "term": "common"
+    },
+    {
+      "count": 2,
+      "field": "text",
+      "medianNs": 834,
+      "packed": false,
+      "runs": [
+        {
+          "frames": 0,
+          "ns": 1459,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 959,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 833,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 834,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 834,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 833,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 792,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 792,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 833,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 833,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 875,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 792,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 834,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 875,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 834,
+          "plainBytes": 0,
+          "refusals": 0
+        }
+      ],
+      "term": "rareterm"
+    },
+    {
+      "count": 1,
+      "field": "inputText",
+      "medianNs": 917,
+      "packed": false,
+      "runs": [
+        {
+          "frames": 0,
+          "ns": 1000,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1000,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 958,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 958,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 958,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 916,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 959,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        }
+      ],
+      "term": "rareterm"
+    },
+    {
+      "count": 1,
+      "field": "outputText",
+      "medianNs": 917,
+      "packed": false,
+      "runs": [
+        {
+          "frames": 0,
+          "ns": 958,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 875,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 916,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 875,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 875,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1084,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 959,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 834,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 1000,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 875,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 917,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 959,
+          "plainBytes": 0,
+          "refusals": 0
+        }
+      ],
+      "term": "rareterm"
+    },
+    {
+      "count": 8192,
+      "field": "text",
+      "medianNs": 70792,
+      "packed": true,
+      "runs": [
+        {
+          "frames": 0,
+          "ns": 80083,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 73667,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 72209,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 70541,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 72334,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 70375,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 70792,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 70125,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 74083,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 73667,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 70417,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 69792,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 71083,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 67416,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 70125,
+          "plainBytes": 0,
+          "refusals": 0
+        }
+      ],
+      "term": "common"
+    },
+    {
+      "count": 4096,
+      "field": "inputText",
+      "medianNs": 623959,
+      "packed": true,
+      "runs": [
+        {
+          "frames": 32,
+          "ns": 631417,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 643583,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 637792,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 619541,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 609541,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 623375,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 619458,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 599750,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 623959,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 646208,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 632625,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 632875,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 622750,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 605208,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 627125,
+          "plainBytes": 2288824,
+          "refusals": 0
+        }
+      ],
+      "term": "common"
+    },
+    {
+      "count": 4096,
+      "field": "outputText",
+      "medianNs": 706250,
+      "packed": true,
+      "runs": [
+        {
+          "frames": 32,
+          "ns": 706250,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 703833,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 723417,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 701667,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 712042,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 698458,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 694583,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 699791,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 739042,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 707500,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 715833,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 774541,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 692125,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 722417,
+          "plainBytes": 2288824,
+          "refusals": 0
+        },
+        {
+          "frames": 32,
+          "ns": 702375,
+          "plainBytes": 2288824,
+          "refusals": 0
+        }
+      ],
+      "term": "common"
+    },
+    {
+      "count": 2,
+      "field": "text",
+      "medianNs": 79708,
+      "packed": true,
+      "runs": [
+        {
+          "frames": 0,
+          "ns": 81791,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 84125,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 79667,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 82125,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 76625,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 79708,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 80041,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 81042,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 78584,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 78125,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 80708,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 78958,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 79500,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 83083,
+          "plainBytes": 0,
+          "refusals": 0
+        },
+        {
+          "frames": 0,
+          "ns": 79459,
+          "plainBytes": 0,
+          "refusals": 0
+        }
+      ],
+      "term": "rareterm"
+    },
+    {
+      "count": 1,
+      "field": "inputText",
+      "medianNs": 118834,
+      "packed": true,
+      "runs": [
+        {
+          "frames": 1,
+          "ns": 116708,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 122334,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 123000,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 120125,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 117458,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 125041,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 121833,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 118834,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 117000,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 120584,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 117875,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 118541,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 111083,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 115917,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 121000,
+          "plainBytes": 70868,
+          "refusals": 0
+        }
+      ],
+      "term": "rareterm"
+    },
+    {
+      "count": 1,
+      "field": "outputText",
+      "medianNs": 118833,
+      "packed": true,
+      "runs": [
+        {
+          "frames": 1,
+          "ns": 116917,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 124791,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 119583,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 114541,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 124042,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 121084,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 112375,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 117917,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 116500,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 124542,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 118833,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 119041,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 117208,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 116916,
+          "plainBytes": 70868,
+          "refusals": 0
+        },
+        {
+          "frames": 1,
+          "ns": 121709,
+          "plainBytes": 70868,
+          "refusals": 0
+        }
+      ],
+      "term": "rareterm"
+    }
+  ],
+  "spans": 8192
+}

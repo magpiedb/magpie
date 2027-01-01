@@ -967,31 +967,21 @@ mod real_disk {
         let disk = Disk::new("upgrade-room", 40);
         let o = Options { min_free_bytes: Some(MIB), durability: Durability::Disk, ..Default::default() };
         let dir = disk.mnt.join("store");
-        let mut st = Store::open(&dir, o.clone())?;
-        // The store grows until two more copies of it have no room on the volume (far from a full volume: the
-        // writes and the commits of the store itself have room). Its size is read when it is closed: a merge that
-        // runs makes it larger for a moment, and then two copies had room after all (seen once on a slow machine:
-        // the loop ended at 24 spans, and the rebuild was not refused).
-        let at_rest = || files(&dir).iter().map(|(_, bytes)| bytes.as_ref().map_or(0, |b| b.len() as u64)).sum::<u64>();
-        let mut taken = 0;
-        loop {
-            for _ in 0..4 {
-                taken += 1;
-                st.write(vec![big(taken, 256 << 10)])?;
-            }
-            st.commit()?;
-            assert!(taken < 400, "the store took {taken} spans");
-            if 2 * st.disk_bytes()? > disk.free() {
-                st.close()?;
-                if 2 * at_rest() > disk.free() {
-                    break;
-                }
-                st = Store::open(&dir, o.clone())?;
-            }
+        // Make the store while there is room for the writer's merge reserve. Growing it until an upgrade
+        // cannot fit can refuse a write before this test ever asks for an upgrade (CI job 164659584642).
+        let st = Store::open(&dir, o.clone())?;
+        for i in 1..=12 {
+            st.write(vec![big(i, 256 << 10)])?;
         }
-        assert!(taken >= 8, "the store took {taken} spans");
+        st.close()?;
         magpiedb::upgrade::finalize(&dir)?;
         let before = files(&dir);
+        // Take space outside the closed store. Leave more than its reserve, but too little for the rebuild.
+        let size = before.values().flatten().map(|b| b.len() as u64).sum::<u64>();
+        let fill = disk.free().checked_sub(4 * MIB).expect("room for the test store");
+        disk.filler("filler", fill as usize);
+        let free = disk.free();
+        assert!(free > MIB && free < 2 * size, "store {size}, free {free}");
         testing::UPGRADE_STEPS.with_borrow_mut(|s| *s = Some(vec![]));
         let res = magpiedb::upgrade::rebuild_same(&dir, &o);
         let steps = testing::UPGRADE_STEPS.with_borrow_mut(|s| s.take().unwrap());
