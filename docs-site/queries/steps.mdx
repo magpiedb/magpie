@@ -108,6 +108,24 @@ curl localhost:4318/v1/traces/find -d '{
 
 `same: ["name"]` asks for a span with the same name as the `fail` span. A trace matches when some failed call has no later call of the same tool. A trace where every failed call was tried again does not match.
 
+## Find a refund promise after a failed call
+
+For your own traces, use the tool name and reply from your app. This query looks for a failed refund with no retry and a later model reply that promises a refund.
+
+```sh
+curl localhost:4318/v1/traces/find -d '{
+  "steps": [
+    {"as": "fail", "span": {"kind": "tool_call", "name": "issue_refund", "hasError": true}},
+    {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": true},
+    {"completedAfter": "fail", "span": {
+      "kind": "model_generation", "outputText": {"phrase": "Your refund is on its way"}
+    }}
+  ]
+}'
+```
+
+A later prompt that quotes the promise cannot satisfy the last step. Use [`inputText`](/queries/text-search) instead to find that prompt.
+
 ## The fields of a step
 
 | Field | Type | What it does |

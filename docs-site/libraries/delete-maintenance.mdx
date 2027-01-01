@@ -39,7 +39,7 @@ The examples use an open `store` ([open a store](/libraries/overview#open-a-stor
 | `{ userId }` | `DeleteTraces::UserId` | Every trace that has a span of this user. A trace with spans of two users goes whole. |
 | `{ sessionId }` | `DeleteTraces::SessionId` | Every trace that has a span of this session, and the scores on the session. |
 | `{ traceIds: [...] }` | `DeleteTraces::TraceIds` | These traces. Their scores go also when a trace has no span. |
-| `{ filter }` | `DeleteTraces::Filter` | Every trace that `findTraces` gives for this trace filter. A filter with no condition is an error. |
+| `{ filter }` | `DeleteTraces::Filter` | Every trace that `findTraces` gives for this trace filter. An empty filter or one containing `inputText` or `outputText` is an error. |
 
 `deleteUser(userId)` and `deleteSession(sessionId)` are short for the first two. Each returns `{ tracesDeleted, spansDeleted, scoresDeleted, segmentsTouched, segmentsWithDeleted }`.
 

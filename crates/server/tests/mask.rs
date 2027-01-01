@@ -166,7 +166,9 @@ fn otlp_in_with_a_mask_then_the_api_cannot_find_the_secret() {
     for part in PARTS {
         for how in ["words", "phrase", "contains", "prefix"] {
             assert_eq!(count(&srv, json!({"text": {how: part}})), 0, "{how} {part:?}");
-            assert_eq!(count(&srv, json!({"errorText": {how: part}})), 0, "errorText {how} {part:?}");
+            for field in ["inputText", "outputText", "errorText"] {
+                assert_eq!(count(&srv, json!({field: {how: part}})), 0, "{field} {how} {part:?}");
+            }
         }
     }
     assert_eq!(count(&srv, json!({"attributes": {"customer.contact": MAIL}})), 0);

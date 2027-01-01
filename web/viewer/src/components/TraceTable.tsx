@@ -11,7 +11,7 @@ import { dash, dateTime, int, nanos, started, took } from '../lib/format';
 import { firstHitOf } from '../lib/firstHit';
 import { firstMatch } from '../lib/highlight';
 import { modelsOf } from '../lib/models';
-import { textFilter } from '../lib/search';
+import { textFilter, type Side } from '../lib/search';
 import type { Span, TraceRef } from '../lib/types';
 import { Highlight } from './ui';
 
@@ -73,10 +73,10 @@ function Models({ traceId }: { traceId: string }) {
  * (lib/firstHit.ts); the read of the span is the row's own, and shares its cache with the trace page, so opening the
  * trace reads it again for free.
  */
-function useFirstHit({ traceId, spanCount }: TraceRef, q: string | undefined, enabled: boolean) {
-  const tf = enabled && q ? textFilter(q) : null;
+function useFirstHit({ traceId, spanCount }: TraceRef, q: string | undefined, side: Side | undefined, enabled: boolean) {
+  const tf = enabled && q ? textFilter(q, side) : null;
   const hit = useQuery({
-    queryKey: ['first-hit', traceId, q ?? ''] as const,
+    queryKey: ['first-hit', traceId, q ?? '', side] as const,
     queryFn: (c) => firstHitOf(c, spanCount),
     enabled: !!tf,
     staleTime: 30_000,
@@ -94,10 +94,10 @@ function useFirstHit({ traceId, spanCount }: TraceRef, q: string | undefined, en
 /** The most characters of a step's text a row shows. */
 const SHOWN = 300;
 
-/** The first mark in a step's input, else its output, cut to SHOWN characters; null when the text has none. */
-function stepMatch(span: Span, re: RegExp | null) {
-  for (const text of [span.input ?? '', span.output ?? '']) {
-    const m = firstMatch(text, re);
+/** The first mark in a step's input, else its output (only the side of the search, when it has one), cut to SHOWN characters; null when the text has none. */
+function stepMatch(span: Span, re: RegExp | null, side?: Side) {
+  for (const s of side ? [side] : (['input', 'output'] as const)) {
+    const m = firstMatch(span[s] ?? '', re);
     if (!m.hits.length) continue;
     if (m.text.length <= SHOWN) return m;
     return { ...m, text: m.text.slice(0, SHOWN) + '…', hits: m.hits.filter(([, end]) => end <= SHOWN) };
@@ -106,20 +106,20 @@ function stepMatch(span: Span, re: RegExp | null) {
 }
 
 /**
- * One trace. `re`: the search, to mark its first match in the preview. `deep`: may ask for the first matching step
+ * One trace. `re`: the search, to mark its first match in the preview; `side`: the text it is on (none: both). `deep`: may ask for the first matching step
  * when the preview has no mark (false while the list still shows the rows of the previous search). `scale`: the duration of a full bar (the
  * slow 1 in 20 of the list; a longer trace has a full bar).
  */
-export function TraceRow({ t, re, scale, search, index = 0, deep: findDeep = false }: { t: TraceRef; re: RegExp | null; scale: number; search?: string; index?: number; deep?: boolean }) {
+export function TraceRow({ t, re, scale, search, side, index = 0, deep: findDeep = false }: { t: TraceRef; re: RegExp | null; scale: number; search?: string; side?: Side; index?: number; deep?: boolean }) {
   const failed = t.errorCount > 0;
-  const input = firstMatch(t.inputPreview ?? '', re);
-  const output = firstMatch(t.outputPreview ?? '', re);
+  const input = firstMatch(t.inputPreview ?? '', side === 'output' ? null : re);
+  const output = firstMatch(t.outputPreview ?? '', side === 'input' ? null : re);
   // The line with the first hit: the input when it has one, else the output, else the input.
   let shown = input.hits.length || !output.hits.length ? (input.text ? input : output) : output;
   let role = shown === input ? (input.role ?? 'input') : (output.role ?? 'output');
   // The match is in a deeper step: show that step's name and the words around the match (D-ui-11).
-  const deep = useFirstHit(t, search, findDeep && !!re && !input.hits.length && !output.hits.length);
-  const d = useMemo(() => (deep ? stepMatch(deep, re) : null), [deep, re]);
+  const deep = useFirstHit(t, search, side, findDeep && !!re && !input.hits.length && !output.hits.length);
+  const d = useMemo(() => (deep ? stepMatch(deep, re, side) : null), [deep, re, side]);
   if (deep && d) {
     shown = d;
     role = deep.name || deep.kind || 'step';
@@ -136,7 +136,7 @@ export function TraceRow({ t, re, scale, search, index = 0, deep: findDeep = fal
       <Link
         to="/trace/$traceId"
         params={{ traceId: t.traceId }}
-        search={search ? { q: search } : {}}
+        search={search ? { q: search, in: side } : {}}
         className={`grid h-16 items-center gap-5 border-b border-line px-1 transition-colors hover:bg-select ${COLS}`}
         data-testid="trace-row"
       >

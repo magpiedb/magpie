@@ -248,6 +248,34 @@ pub struct Filter {
     /// This filter does not hold. A span with no value for a field does not have that value: `{"not": {"model":
     /// "x"}}` matches the spans of other models and the spans with no model.
     pub not: Option<Box<Filter>>,
+    /// Text to find in the span's `input` alone, by the rules of `text`: every part of it must be in the input.
+    /// JSON: `{"inputText": {"words": "refund policy"}}`.
+    ///
+    /// With `output_text` in the same filter, both must hold on one span. Not in a filter of `delete_traces`.
+    // The two fields are the LAST ones and are left out of the JSON when not set (ANU-162): a filter is read from a
+    // JSON list by place, and the JSON of a filter with neither field is the JSON of every build before. That JSON
+    // is the record of a delete by filter in the write log, which a build of before must still read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_text: Option<Text>,
+    /// Text to find in the span's `output` alone, by the rules of `text`: every part of it must be in the output.
+    /// JSON: `{"outputText": {"phrase": "refund policy"}}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_text: Option<Text>,
+}
+
+impl Filter {
+    /// Has the filter a text on one side (`input_text`, `output_text`), at any level?
+    pub(crate) fn has_side_text(&self) -> bool {
+        self.input_text.is_some() || self.output_text.is_some() || self.and.iter().chain(self.or.iter().flatten()).chain(self.not.as_deref()).any(Filter::has_side_text)
+    }
+}
+
+impl TraceFilter {
+    /// Has a span condition of the filter a text on one side (`Filter::has_side_text`), at any level? Ask only
+    /// after the depth rule (`check_depth`): it calls itself for each level.
+    pub(crate) fn has_side_text(&self) -> bool {
+        self.root.iter().chain(&self.any_span).any(Filter::has_side_text) || self.and.iter().chain(self.or.iter().flatten()).chain(self.not.as_deref()).any(TraceFilter::has_side_text)
+    }
 }
 
 /// JSON: `"newest"` or `"oldest"`.
@@ -1696,8 +1724,9 @@ impl Store {
         let mut keys: Vec<Term> = Vec::new();
         // The text parts of `text` for the direct path: one word or a phrase each (None: a `contains` or `prefix`).
         let mut nparts: Option<Vec<std::sync::Arc<crate::fast::Part>>> = fl.text.as_ref().map(|_| Vec::new());
-        // Text, keys and a time range, and nothing else.
-        let flat = fl.error_text.is_none() && fl.and.is_empty() && fl.or.is_none() && fl.not.is_none();
+        // Text, keys and a time range, and nothing else. A text on one side (`input_text`, `output_text`) is
+        // something else: the pass over the word lists and the direct path answer "the input or the output".
+        let flat = fl.error_text.is_none() && fl.input_text.is_none() && fl.output_text.is_none() && fl.and.is_empty() && fl.or.is_none() && fl.not.is_none();
         // The words of `text` when every part of it is one word and the level is FLAT: the level is one pass over word
         // lists (word.rs, D686), with its keys and its time range. None: a part is something else, or a condition is
         // nested. Such a level keeps its order (a key with no document, then an empty range, ends the work before a
@@ -1709,7 +1738,9 @@ impl Store {
         let mut texts: Vec<Box<dyn Query>> = Vec::new();
         let range = (fl.from, fl.to);
         let words_of = |words, keys, range| crate::word::Words::new(words, keys, range, *fs, self.scan.clone(), ask.clone());
-        for (text, fields) in [(&fl.text, &[fs.input, fs.output][..]), (&fl.error_text, &[fs.error][..])] {
+        // `text` is the one condition with two fields: every `fields.len() == 2` below asks for it. A text on one
+        // side goes through `text_part` with its field alone: today's query of that field behind its `Scan`.
+        for (text, fields) in [(&fl.text, &[fs.input, fs.output][..]), (&fl.input_text, &[fs.input][..]), (&fl.output_text, &[fs.output][..]), (&fl.error_text, &[fs.error][..])] {
             let Some(text) = text else { continue };
             // A phrase is one part. Words: each part between spaces is a phrase of its own (see `Text`).
             // `inside`: the first word may be the end of a longer word (Some(true)), the last word the start of one.
@@ -1867,9 +1898,10 @@ impl Store {
 
 }
 
-/// Has the filter a condition on the text of a span (`text`; `errorText` is a fact of the document), at any level?
+/// Has the filter a condition on the text of a span (`text`, `inputText`, `outputText`; `errorText` is a fact of
+/// the document), at any level?
 pub(crate) fn has_text(fl: &Filter) -> bool {
-    fl.text.is_some() || fl.and.iter().chain(fl.or.iter().flatten()).chain(fl.not.as_deref()).any(has_text)
+    fl.text.is_some() || fl.input_text.is_some() || fl.output_text.is_some() || fl.and.iter().chain(fl.or.iter().flatten()).chain(fl.not.as_deref()).any(has_text)
 }
 
 /// A text query may hold fewer positions than this in one phrase (each part between spaces of `Text::Words` is a
@@ -2023,6 +2055,8 @@ pub(crate) struct RollupPlan {
 /// `not`, and a time range at most at the top (the whole hours of that one range are read from the rows).
 fn sums_answer(fl: &Filter, top: bool) -> bool {
     let other = fl.text.is_some()
+        || fl.input_text.is_some()
+        || fl.output_text.is_some()
         || fl.error_text.is_some()
         || fl.trace_id.is_some()
         || fl.user_id.is_some()
@@ -2141,6 +2175,8 @@ enum Planned {
 /// so for `and` (both on one span) and for `not` ("a span that is not a tool call" is not "no tool call").
 fn summary_fact(fl: &Filter) -> Option<Planned> {
     let on_span_only = fl.text.is_some()
+        || fl.input_text.is_some()
+        || fl.output_text.is_some()
         || fl.error_text.is_some()
         || fl.trace_id.is_some()
         || fl.user_id.is_some()

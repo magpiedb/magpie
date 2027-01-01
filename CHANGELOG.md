@@ -2,6 +2,11 @@
 
 Every package of a release has the same version: `magpiedb` for Rust, Node.js and Python, and `magpie-server`.
 
+## Unreleased
+
+- Search only the [input or output of a span](docs-site/queries/text-search.mdx) with `inputText` or `outputText`. The viewer offers the same choice. Existing `text` searches still check both. Delete filters refuse the new conditions.
+- In Rust, `Filter` gains `input_text` and `output_text`. If you list every field, add these with `None` or use `..Default::default()`.
+
 ## 0.5.0 (2027-01-01)
 
 Old runs can take much less disk with the tight pack, and a lost disk can take no answered write with `--s3-ack bucket`. Both are off by default.

@@ -147,6 +147,16 @@ async fn deletes_need_the_write_right_stay_in_the_tenant_and_answer_after_the_co
     assert_eq!(r["tracesDeleted"], 1, "{r}");
     assert_eq!(count(app, &acme, json!({})).await, 0);
     assert_eq!(count(app, &globex, json!({})).await, 1);
+    // A text in one field (ANU-162) is for queries: a delete with it, at any level, is refused and deletes nothing.
+    for field in ["inputText", "outputText"] {
+        let one = json!({ field: {"words": "secretword"} });
+        for filter in [json!({"anySpan": [one]}), json!({"root": one}), json!({"or": [{"userId": "ann"}, {"not": {"anySpan": [{"and": [one]}]}}]})] {
+            let (status, r) = post(app, Some(&globex), "/v1/traces/delete", json!({ "filter": filter })).await;
+            let e = r["error"].as_str().unwrap_or("");
+            assert!(status == StatusCode::BAD_REQUEST && e.contains(field) && !e.contains("secretword"), "{filter}: {status} {r}");
+        }
+    }
+    assert_eq!(count(app, &globex, json!({})).await, 1);
 
     drop((srv, keys));
     assert!(tenants.close_all());

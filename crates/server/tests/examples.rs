@@ -84,8 +84,12 @@ async fn query_examples() {
             // The library refuses the short text form; the server takes it (ANU-100, D404): the answer is that
             // of the long form.
             assert_eq!(status, StatusCode::OK, "{name}: {r}");
-            let long = serde_json::to_string(&arg).unwrap().replace(r#""text":"refund""#, r#""text":{"words":"refund"}"#).replace(r#""errorText":"timeout""#, r#""errorText":{"words":"timeout"}"#);
-            let (_, want) = call("POST", "/v1/count".into(), Some(json!({"filter": serde_json::from_str::<Value>(&long).unwrap()}))).await;
+            let mut long = arg.clone();
+            for value in long.as_object_mut().unwrap().values_mut() {
+                *value = json!({"words": value.as_str().unwrap()});
+            }
+            let (code, want) = call("POST", "/v1/count".into(), Some(json!({"filter": long}))).await;
+            assert_eq!(code, StatusCode::OK, "{name}: {want}");
             assert_eq!(r, want, "{name}");
             continue;
         }
@@ -123,7 +127,7 @@ async fn query_examples() {
 }
 
 /// Examples that the library refuses and the server takes (ANU-100): the short text form `"text": "refund"`.
-const SERVER_TAKES: &[&str] = &["error: text must be words, phrase, contains or prefix", "error: errorText that is not a text"];
+const SERVER_TAKES: &[&str] = &["error: text must be words, phrase, contains or prefix", "error: errorText that is not a text", "error: inputText that is not a text", "error: outputText that is not a text"];
 
 /// An answer without the fields the server adds for a person (ANU-100, `input::readable`): ISO times and dollars.
 /// The library's answer has the raw numbers only.

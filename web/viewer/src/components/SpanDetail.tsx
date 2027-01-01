@@ -9,8 +9,9 @@ import { api, enc } from '../lib/api';
 import { dash, dateTime, dollars, duration, int, took, words } from '../lib/format';
 import { matcherOf, ranges, type Range } from '../lib/highlight';
 import { flatten, looksLikeData, messages, roleLabel } from '../lib/messages';
+import type { Side } from '../lib/search';
 import type { Score, Span, SpanEvent } from '../lib/types';
-import { Chevron, CopyButton, Highlight, Loading, Problem, SearchIcon } from './ui';
+import { Chevron, CopyButton, Cross, Highlight, Loading, Problem, SearchIcon } from './ui';
 
 export function useSpan(traceId: string, spanId: string | null) {
   return useQuery({
@@ -30,11 +31,13 @@ interface Block {
   sub?: string;
   text: string;
   code: boolean;
+  side?: Side;
   tone?: 'fail' | 'strong';
 }
 
-/** The text of a span that the search of the tree counts: its input and its output (as the Messages tab shows). */
-export function spanText(s: Span): string {
+/** The text of a span that the search of the tree counts: its input and its output (as the Messages tab shows), or the side of the search alone. */
+export function spanText(s: Span, side?: Side): string {
+  if (side) return s[side] ?? '';
   return `${s.input ?? ''}\n${s.output ?? ''}`;
 }
 
@@ -43,7 +46,7 @@ function messageBlocks(s: Span): Block[] {
   if (s.error || s.status === 'error') out.push({ id: 'error', label: 'Error', text: s.error || 'The span failed (status error), with no message.', code: true, tone: 'fail' });
   const tool = s.kind === 'tool_call';
   messages(s.input).forEach((m, i) => {
-    out.push({ id: `in${i}`, label: roleLabel(m.role, 'Input'), sub: tool && i === 0 ? s.name : undefined, text: m.text, code: tool || looksLikeData(m.text) });
+    out.push({ id: `in${i}`, label: roleLabel(m.role, 'Input'), sub: tool && i === 0 ? s.name : undefined, text: m.text, code: tool || looksLikeData(m.text), side: 'input' });
   });
   const answer = messages(s.output);
   answer.forEach((m, i) => {
@@ -56,6 +59,7 @@ function messageBlocks(s: Span): Block[] {
       sub: last && s.outputTokens ? `${int(s.outputTokens)} tok` : undefined,
       text: m.text,
       code: tool || looksLikeData(m.text),
+      side: 'output',
       tone: last ? 'strong' : undefined,
     });
   });
@@ -104,20 +108,39 @@ function findText(q: string | undefined): string {
     .trim();
 }
 
+/**
+ * The places of the find box in a block. With a side, only in the input or only in the output: the messages of that
+ * side, and its value in the raw JSON (one line, 2 spaces in: a line end inside a value is written as \\n).
+ */
+function blockHits(b: Block, re: RegExp | null, side: Side | undefined): Range[] {
+  if (!side || b.side === side) return ranges(b.text, re);
+  if (b.id !== 'raw') return [];
+  const key = `\n  "${side}": `;
+  const at = b.text.indexOf(key);
+  if (at < 0) return [];
+  const from = at + key.length;
+  return ranges(b.text.slice(from, b.text.indexOf('\n', from)), re).map(([s, e]) => [s + from, e + from]);
+}
+
 /** Long texts start folded at this many characters. */
 const FOLD = 1400;
 
-export function SpanDetail({ traceId, spanId, q, scores }: { traceId: string; spanId: string; q?: string; scores: Score[] }) {
+export function SpanDetail({ traceId, spanId, q, side, scores }: { traceId: string; spanId: string; q?: string; side?: Side; scores: Score[] }) {
   const span = useSpan(traceId, spanId);
   const [tab, setTab] = useState<Tab>('messages');
   const [find, setFind] = useState(() => findText(q));
+  // The side of the search, until the user takes it off to find in the whole span.
+  const [only, setOnly] = useState(side);
   const [current, setCurrent] = useState(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const body = useRef<HTMLDivElement>(null);
   // The line under the selected tab slides to it in CSS (a layout animation of Motion would need its largest part).
   const tabBox = useRef<HTMLDivElement>(null);
   const [line, setLine] = useState<{ left: number; width: number } | null>(null);
-  useEffect(() => setFind(findText(q)), [q]);
+  useEffect(() => {
+    setFind(findText(q));
+    setOnly(side);
+  }, [q, side]);
   useEffect(() => {
     setOpen(new Set());
     setCurrent(0);
@@ -137,7 +160,7 @@ export function SpanDetail({ traceId, spanId, q, scores }: { traceId: string; sp
     if (tab === 'events') return events.map((e, i) => ({ id: `e${i}`, label: e?.name ?? 'event', sub: e?.time ? dateTime(e.time) : undefined, text: e?.attributes ? JSON.stringify(e.attributes, null, 2) : '', code: true }));
     return [];
   }, [s, tab, attrs, events]);
-  const hits: Range[][] = useMemo(() => blocks.map((b) => ranges(b.text, re)), [blocks, re]);
+  const hits: Range[][] = useMemo(() => blocks.map((b) => blockHits(b, re, only)), [blocks, re, only]);
   const total = hits.reduce((n, h) => n + h.length, 0);
   const firsts = useMemo(() => hits.reduce<number[]>((acc, _h, i) => [...acc, i ? acc[i - 1] + hits[i - 1].length : 0], []), [hits]);
   const cur = total ? Math.min(current, total - 1) : -1;
@@ -207,7 +230,7 @@ export function SpanDetail({ traceId, spanId, q, scores }: { traceId: string; sp
           <Link
             to="/trace/$traceId"
             params={{ traceId }}
-            search={{ span: spanId }}
+            search={{ span: spanId, q, in: side }}
             target="_blank"
             rel="noopener noreferrer"
             className="flex h-8 items-center rounded-lg border border-line-2 px-3 text-[13px] font-medium hover:bg-press"
@@ -239,8 +262,24 @@ export function SpanDetail({ traceId, spanId, q, scores }: { traceId: string; sp
           {line ? <span aria-hidden="true" className="absolute bottom-[-1px] h-0.5 bg-ink transition-[left,width] duration-200 ease-out motion-reduce:transition-none" style={{ left: line.left, width: line.width }} /> : null}
         </div>
         {tab !== 'scores' ? (
-          <div className="mb-2 flex h-[34px] w-[300px] shrink-0 items-center gap-2.5 rounded-lg border border-edge pr-1.5 pl-3">
+          <div className={`mb-2 flex h-[34px] ${only ? 'w-[372px] max-w-full' : 'w-[300px] shrink-0'} items-center gap-2.5 rounded-lg border border-edge pr-1.5 pl-3`}>
             <SearchIcon size={14} stroke={2} />
+            {only ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnly(undefined);
+                  setCurrent(0);
+                }}
+                aria-label={`Only the ${only}. Find in the whole span`}
+                title="Find in the whole span"
+                className="flex shrink-0 items-center gap-1 rounded-[5px] bg-chip px-1.5 py-0.5 text-[12px] leading-4 font-medium text-chip-ink"
+                data-testid="find-side"
+              >
+                {only} only
+                <Cross />
+              </button>
+            ) : null}
             <input
               value={find}
               onChange={(e) => {

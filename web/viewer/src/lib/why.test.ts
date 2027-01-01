@@ -35,6 +35,7 @@ describe('the question', () => {
     expect(rangeText({ range: 'custom', from: '2026-12-01T10:00', to: 'x' })).toBe('since 2026-12-01 10:00');
     expect(rangeText({ range: 'custom', to: '2026-12-02T10:30' })).toBe('until 2026-12-02 10:30');
     expect(filterTexts({ q: ' "gift card" ', env: 'prod', range: '1h' })).toEqual([{ label: '', value: '"gift card"' }, { label: 'environment', value: 'prod' }]);
+    expect(filterTexts({ q: 'gift', in: 'input' })).toEqual([{ label: 'input only', value: 'gift' }]);
   });
 });
 

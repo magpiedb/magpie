@@ -52,6 +52,8 @@ pub enum DeleteTraces {
 
 /// The error of a delete that does not say which traces: `{}`, two of the fields, no JSON object (D591). The server
 /// shows this text (`redact.rs`): it holds nothing of the request.
+/// The refusal of a delete by a filter with `inputText` or `outputText` (`Store::delete_traces`).
+pub(crate) const SIDE_TEXT: &str = "delete: inputText and outputText are only for reads. Check the matching traces before deleting by traceIds";
 pub(crate) const WHICH_TRACES: &str = "say which traces to delete, with one of the fields userId, sessionId, traceIds or filter: {\"sessionId\": \"chat-1\"}";
 
 impl DeleteTraces {
@@ -199,6 +201,13 @@ impl Store {
         // again.)
         if let DeleteTraces::Filter(tf) = what {
             tf.check_depth("delete: ")?;
+            // A text on one side (`inputText`, `outputText`, ANU-162) is for reads only: the record of a delete is
+            // the JSON of its filter, and a build of before refuses a field that it does not know, so a store with
+            // such a record would not open there. Refused here, at any level, before the record and before a trace
+            // goes. (The server shows this message whole: `crates/server/src/redact.rs`.)
+            if tf.has_side_text() {
+                return Err(Error::InvalidQuery(SIDE_TEXT.into()));
+            }
         }
         // Its record must read back as the request (the review of ANU-149). `serde_json` writes a number that is not
         // finite (infinity, NaN: a bound of `ScoreFilter`) as `null`, which reads back as "no bound": the first run

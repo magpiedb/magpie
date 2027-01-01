@@ -85,7 +85,27 @@ Sessions and scores have their own calls: [sessions and scores](/libraries/sessi
 | `{ contains: 'fund pol' }` | The string as you type it for `LIKE '%...%'`, also inside words: `und` finds `refund`. |
 | `{ prefix: 'refund pol' }` | Whole words, and the last one may go on: `refund` finds `refunded`. |
 
-Put a shape in `text` to look in `input` and `output`, or in `errorText` to look in the error message. Attribute values have no text search: `attributes` is an exact match of a whole value. What a word is, and the limits of `contains` and `prefix`: [text search](/queries/text-search).
+Use `text` for both fields, `inputText` for input, `outputText` for output and `errorText` for errors. In Rust the new fields are `input_text` and `output_text`.
+
+To find model replies that promise a refund, put the kind and the phrase on the same span.
+
+<CodeGroup>
+```js Node.js
+await store.count({ kind: 'model_generation', outputText: { phrase: 'Your refund is on its way' } })
+```
+```python Python
+store.count({"kind": "model_generation", "outputText": {"phrase": "Your refund is on its way"}})
+```
+```rust Rust
+store.count(&Filter {
+    kind: Some("model_generation".into()),
+    output_text: Some(Text::phrase("Your refund is on its way")),
+    ..Default::default()
+})?;
+```
+</CodeGroup>
+
+Attribute values have no text search: `attributes` is an exact match of a whole value. What a word is, and the limits of `contains` and `prefix`: [text search](/queries/text-search).
 
 ## Find traces
 
@@ -134,6 +154,22 @@ let found = store.find_traces(&TraceQuery {
 </CodeGroup>
 
 `count` is the number of all matching traces; `traces` holds one page of summaries. Every field of a trace filter (`root`, `anySpan`, `anyScore`, ranges of totals, `and`, `or`, `not`): [whole traces](/queries/traces) and [filters](/queries/filters).
+
+### Find a promise after a failed refund
+
+Use [steps](/queries/steps#find-a-refund-promise-after-a-failed-call) to exclude retries. The last step checks what the model answered. A prompt that quotes the promise cannot match on its own.
+
+```python
+found = store.find_traces({
+    "steps": [
+        {"as": "fail", "span": {"kind": "tool_call", "name": "issue_refund", "hasError": True}},
+        {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": True},
+        {"completedAfter": "fail", "span": {
+            "kind": "model_generation", "outputText": {"phrase": "Your refund is on its way"}
+        }},
+    ]
+})
+```
 
 ## Add up tokens and cost
 

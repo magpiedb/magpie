@@ -211,6 +211,12 @@ test('deleteTraces removes whole traces by user, session, ids and filter; purgeD
   assert.deepEqual(await s.deleteTraces({ filter: { or: [{ hasError: true }, { anySpan: [{ text: { words: 'lookup' } }] }] } }).then((x) => [x.tracesDeleted, x.spansDeleted]), [1, 2])
   assert.deepEqual([await s.spanCount(), await s.traceCount()], [1, 1])
   await assert.rejects(s.deleteTraces({ filter: {} }), /no condition/)
+  // A text in one field is for queries: a delete with it is refused.
+  for (const field of ['inputText', 'outputText']) {
+    await assert.rejects(s.deleteTraces({ filter: { anySpan: [{ [field]: { words: 'stays' } }] } }), new RegExp(field))
+    await assert.rejects(s.deleteTraces({ filter: { not: { root: { or: [{ [field]: { words: 'stays' } }] } } } }), new RegExp(field))
+  }
+  assert.equal(await s.spanCount(), 1)
   for (const none of [{}, { userId: 'u1', sessionId: 's1' }])
     await assert.rejects(s.deleteTraces(none), /deleteTraces: say which traces to delete, with one of the fields userId, sessionId, traceIds or filter/)
   await assert.rejects(s.deleteUser(''), /empty/)
@@ -721,7 +727,7 @@ test('a mask policy: private data is replaced before it is stored, and counted',
   // No search finds it in a masked place; the replacement is found.
   for (const text of [{ words: 'qzxjvw' }, { contains: 'xjv' }, { prefix: 'qzx' }, { phrase: 'ORD-20261201' }, { contains: '1111' }]) {
     assert.equal(await s.count({ text }), 0, JSON.stringify(text))
-    assert.equal(await s.count({ errorText: text }), 0)
+    for (const field of ['inputText', 'outputText', 'errorText']) assert.equal(await s.count({ [field]: text }), 0, field)
   }
   assert.equal(await s.count({ attributes: { 'user.contact': 'qzxjvw@example.com' } }), 0)
   assert.equal(await s.count({ attributes: { 'user.contact': '[EMAIL]' } }), 1)

@@ -1,14 +1,14 @@
 // The pages, in the hash of the URL (`/#/trace/<id>`): the server serves only `/` and `/ui/*`, so every route of the
 // page works offline and an unknown path stays the server's 404 (D-ui-3).
-//   #/                    the trace list (search in the query: q, range, from, to, errors, model, user, ...)
-//   #/trace/<id>          one trace (?span=<span id>&q=<the search>)
+//   #/                    the trace list (search in the query: q, in, range, from, to, errors, model, user, ...)
+//   #/trace/<id>          one trace (?span=<span id>&q=<the search>&in=<its side>)
 //   #/why                 why the failed runs of a search failed (the search of the list; ?open=f0: a fact's example runs)
 //   #/sessions            sessions (?user=..&range=..)
 //   #/session/<id>        one session
 
 import { createHashHistory, createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router';
 import { Layout } from './components/Layout';
-import { FIELDS, questionOf, RANGE_LABELS, type ListSearch, type Range } from './lib/search';
+import { FIELDS, questionOf, RANGE_LABELS, type ListSearch, type Range, type Side } from './lib/search';
 import type { SessionsSearch } from './pages/SessionsPage';
 import { TracesPage } from './pages/TracesPage';
 import type { WhyPageSearch } from './pages/WhyPage';
@@ -21,9 +21,11 @@ const SessionPage = lazyRouteComponent(() => import('./pages/SessionsPage'), 'Se
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : typeof v === 'number' ? String(v) : undefined);
 const range = (v: unknown): Range | undefined => (typeof v === 'string' && v in RANGE_LABELS ? (v as Range) : undefined);
+/** The side of a search; any other value is both sides, as a link with none. */
+const side = (v: unknown): Side | undefined => (v === 'input' || v === 'output' ? v : undefined);
 
 function listSearch(s: Record<string, unknown>): ListSearch {
-  const out: ListSearch = { q: str(s.q), range: range(s.range), from: str(s.from), to: str(s.to), errors: s.errors === true || s.errors === 'true' || s.errors === 1 ? true : undefined };
+  const out: ListSearch = { q: str(s.q), in: side(s.in), range: range(s.range), from: str(s.from), to: str(s.to), errors: s.errors === true || s.errors === 'true' || s.errors === 1 ? true : undefined };
   for (const f of FIELDS) out[f] = str(s[f]);
   return out;
 }
@@ -35,7 +37,7 @@ const traces = createRoute({ getParentRoute: () => root, path: '/', validateSear
 const trace = createRoute({
   getParentRoute: () => root,
   path: '/trace/$traceId',
-  validateSearch: (s: Record<string, unknown>): { span?: string; q?: string } => ({ span: str(s.span), q: str(s.q) }),
+  validateSearch: (s: Record<string, unknown>): { span?: string; q?: string; in?: Side } => ({ span: str(s.span), q: str(s.q), in: side(s.in) }),
   component: TracePage,
 });
 

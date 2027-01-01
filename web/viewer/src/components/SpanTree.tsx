@@ -9,6 +9,7 @@ import { flushSync } from 'react-dom';
 import { duration, int } from '../lib/format';
 import { bar, tickLabel, ticks, type Row } from '../lib/tree';
 import { DRAW_ALL, drawn, firstVisible, near, type Part } from '../lib/window';
+import type { Side } from '../lib/search';
 import type { TraceSpan } from '../lib/types';
 
 export type Kind = 'root' | 'model' | 'tool' | 'agent' | 'other';
@@ -50,6 +51,8 @@ export interface TreeProps {
   /** Spans that match the search: the number of hits in their text, or null while it is not counted. */
   hits: Map<string, number | null>;
   query: string | null;
+  /** The side that the search is on; none: both. */
+  side?: Side;
   more: { left: number; total: number; loading: boolean; load: () => void } | null;
 }
 
@@ -173,7 +176,7 @@ const heightOf = (el: Element) => el.querySelector('[data-span]')?.getBoundingCl
 /** How far the top of the list is above the top of the scroll area, in px. */
 const scrolled = (el: Element, area: Element) => area.getBoundingClientRect().top - el.getBoundingClientRect().top;
 
-export function SpanTree({ rows, t0, t1, selected, onSelect, hits, query, more }: TreeProps) {
+export function SpanTree({ rows, t0, t1, selected, onSelect, hits, query, side, more }: TreeProps) {
   const { ticks: marks, scale } = ticks(t1 - t0);
   const list = useRef<HTMLDivElement>(null);
   const at = useMemo(() => rows.findIndex((r) => r.span.spanId === selected), [rows, selected]);
@@ -260,6 +263,7 @@ export function SpanTree({ rows, t0, t1, selected, onSelect, hits, query, more }
           <span className="flex items-center gap-1.5">
             <span className="rounded-full bg-hit px-[5px] font-mono text-[10px] leading-3 font-semibold text-hit-ink">n</span>
             Hits for <span className="min-w-0 break-words font-mono">{query}</span>
+            {side ? ` in the ${side}` : null}
           </span>
         ) : null}
       </div>

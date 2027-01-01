@@ -110,6 +110,83 @@ async fn the_short_text_form_and_conditions_at_the_top() {
     s.close();
 }
 
+/// A later prompt can quote a promise that the model never made (docs-site/queries/steps.mdx).
+#[tokio::test]
+async fn refund_promise_after_a_failed_call() {
+    let promise = "Your refund is on its way";
+    let mut spans = Vec::new();
+    for id in ["promise", "quote", "retry"] {
+        let mut fail = Span::new(id, "fail", "tool_call", 1000);
+        fail.name = "issue_refund".into();
+        fail.ended_at = Some(1100);
+        fail.error = Some("timeout".into());
+        spans.push(fail);
+        if id == "retry" {
+            let mut retry = Span::new(id, "retry", "tool_call", 1200);
+            retry.name = "issue_refund".into();
+            retry.ended_at = Some(1300);
+            spans.push(retry);
+        }
+        let mut reply = Span::new(id, "reply", "model_generation", 1400);
+        reply.ended_at = Some(1500);
+        if id == "quote" {
+            reply.input = promise.into();
+            reply.output = "The refund failed".into();
+        } else {
+            reply.output = promise.into();
+        }
+        spans.push(reply);
+    }
+    let s = Sample::of("refund-promise", spans);
+    for (field, want) in [("outputText", "promise"), ("inputText", "quote")] {
+        let q = json!({"steps": [
+            {"as": "fail", "span": {"kind": "tool_call", "name": "issue_refund", "hasError": true}},
+            {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": true},
+            {"completedAfter": "fail", "span": {"kind": "model_generation", (field): {"phrase": promise}}}
+        ]});
+        assert_eq!(ids(&s.ok("/v1/traces/find", &q.to_string()).await), [want]);
+    }
+    s.close();
+}
+
+/// One field of one span (ANU-162): four model calls, a: Hello -> I love you; b: I love you -> Thank you;
+/// c: I love you -> I love you; d: I love -> you.
+#[tokio::test]
+async fn a_text_in_the_input_or_the_output_only() {
+    let calls = [("a", "Hello", "I love you"), ("b", "I love you", "Thank you"), ("c", "I love you", "I love you"), ("d", "I love", "you")];
+    let spans = calls.iter().enumerate().map(|(i, (id, input, output))| {
+        let mut s = Span::new(*id, "m", "model_generation", 1000 * (i as i64 + 1));
+        (s.input, s.output) = (input.to_string(), output.to_string());
+        s
+    });
+    let s = Sample::of("field", spans.collect());
+    let love = json!({"phrase": "I love you"});
+    for (filter, want) in [
+        (json!({"text": love}), vec!["c", "b", "a"]),
+        (json!({"inputText": love}), vec!["c", "b"]),
+        (json!({"outputText": love}), vec!["c", "a"]),
+        (json!({"inputText": love, "outputText": love}), vec!["c"]),
+        // The short form is `words`: of `text` each word may be in another field, of the other two not.
+        (json!({"text": "I love you"}), vec!["d", "c", "b", "a"]),
+        (json!({"inputText": "I love you"}), vec!["c", "b"]),
+        (json!({"outputText": "I love you"}), vec!["c", "a"]),
+        (json!({"inputText": "hello", "outputText": "love"}), vec!["a"]),
+    ] {
+        // In `filter` and at the top of the body: a list of spans, a count, a list of traces.
+        let in_filter = json!({ "filter": filter }).to_string();
+        let at_the_top = filter.to_string();
+        for body in [&in_filter, &at_the_top] {
+            assert_eq!(ids(&json!({"traces": s.ok("/v1/search", body).await["spans"]})), want, "{body}");
+            assert_eq!(s.ok("/v1/count", body).await, json!({"count": want.len()}), "{body}");
+        }
+        let any_span = json!({"anySpan": [filter]}).to_string();
+        for body in [&at_the_top, &any_span] {
+            assert_eq!(ids(&s.ok("/v1/traces/find", body).await), want, "traces: {body}");
+        }
+    }
+    s.close();
+}
+
 #[tokio::test]
 async fn q_is_the_search_syntax_of_the_viewer() {
     let s = Sample::new("q");

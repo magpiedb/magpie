@@ -13775,3 +13775,23 @@ The four changes are commit cf857b68: the byte search for a word part (D-pack-6-
 - The measured engine is f0359c07 with the four changes, not the tip of the branch. The measuring program is not in the repo, and the data sets are private: a reader cannot run it again.
 - The sizes are after a purge. The size of a quiet store with no purge, after the rewrite of F231 and F232, is not measured on these sets.
 - Small questions are slower by ratio: 110 to 140 of 204 cells are over 1.20 times the control, all under 100 ms (for example 13.0 ms against 0.9 ms).
+
+## F234. Search the input or the output of a span (ANU-162, D766)
+
+In four model calls, A answers "I love you", B receives those words in the prompt, C has them in both fields, and D has "I love" in the prompt and "you" in the reply.
+
+| Filter | Matching calls |
+|---|---|
+| `text`, phrase | A, B, C |
+| `text`, words | A, B, C, D |
+| `inputText`, phrase or words | B, C |
+| `outputText`, phrase or words | A, C |
+| Both scoped phrases on one span | C |
+
+Run `cargo test --release -p magpie-server --test natural` for these answers and the refund example. After a failed tool call, the output condition finds the model's promise. It skips a prompt that quotes it. The no-retry step excludes a run that retried the tool.
+
+The same four calls are in `testdata/query-examples.json`. On the published Python package 0.5.0 the two new names failed as unknown fields. The Python test `test_only_the_selected_field_matches_in_a_session` also checks search and export with Chinese text.
+
+Run `cargo test --release -p magpiedb --test side_text -- --nocapture` for the independent matcher, live and packed spans, the pack scan limit and the write log. The new conditions are for reads only. A delete by an existing filter still writes the old JSON.
+
+Limits. Synthetic data. No speed comparison or change to the store format. A pack can require more work to check one field because its word lists cover both.

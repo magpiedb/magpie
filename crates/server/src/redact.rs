@@ -107,6 +107,7 @@ const FIXED: &[&str] = &[
     "cursor is not valid: give back the nextCursor of a page unchanged",
     "delete: the id is empty",
     "delete: the filter has no condition, so it matches every trace",
+    "delete: inputText and outputText are only for reads. Check the matching traces before deleting by traceIds",
     "aggregate_scores: score.name must be given",
     "score: trace_id and name must not be empty (trace \"\"; a score on a session has a session_id and no trace_id)",
     "cursor is for sort newest, the query has sort oldest",

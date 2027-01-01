@@ -175,6 +175,12 @@ async fn the_2025_handshake_and_every_tool_on_the_shared_examples() {
     let v = ok(app, "search_spans", json!({"filter": {"text": {"phrase": "refund policy"}}})).await;
     assert_eq!(ids(&v["spans"], &["traceId", "spanId"]), ["t1/m1", "t1/r1"]);
 
+    // One field: "refund policy" is in the input of m1 only, and in the output of both.
+    let v = ok(app, "search_spans", json!({"filter": {"inputText": {"phrase": "refund policy"}}})).await;
+    assert_eq!(ids(&v["spans"], &["traceId", "spanId"]), ["t1/m1"]);
+    let v = ok(app, "search_spans", json!({"filter": {"outputText": {"phrase": "refund policy"}}})).await;
+    assert_eq!(ids(&v["spans"], &["traceId", "spanId"]), ["t1/m1", "t1/r1"]);
+
     // find_traces: the newest traces with no condition; the failed ones; with their totals.
     let v = ok(app, "find_traces", json!({})).await;
     assert_eq!((&v["count"], ids(&v["traces"], &["traceId"])), (&json!(3), vec!["t3".to_string(), "t2".into(), "t1".into()]));

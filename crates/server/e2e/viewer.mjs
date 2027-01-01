@@ -273,6 +273,8 @@ async function demoChecks(base, scheme) {
   const injected = await page.evaluate(() => document.querySelectorAll('img, iframe, object, embed, script:not([src])').length);
   check(injected === 0, `${injected} elements made from values`);
 
+  await sideChecks(base, page);
+
   // Sessions: the demo session and its traces.
   await page.goto(base + '/#/sessions');
   await page.getByTestId('session-row').first().waitFor();
@@ -287,6 +289,60 @@ async function demoChecks(base, scheme) {
   sendTrace(base, '--text', `A live run for the ${scheme} check`, '--user', 'user-live');
   await waitFor('the live run', async () => (await text(page, 'list-subtitle')) === `${(before + 1).toLocaleString('en-US')} traces`, 15_000);
   await page.done();
+}
+
+/**
+ * The list beside the search box (ANU-162), on the run of `hostileRun`: `hostilecheck` is in its input and in its
+ * output, `onerror` only in its input, `bold` only in its output. The counts are those of the API, the marks are on
+ * the asked side only, Back and Forward change the side, and it fits at 375 px.
+ */
+async function sideChecks(base, page) {
+  const side = page.getByRole('combobox', { name: 'Search in' });
+  const counts = async (word) => {
+    const of = async (key) => (await api(base, '/v1/traces/find', { anySpan: [{ and: [{ [key]: { words: 'hostilecheck' } }, { [key]: { prefix: word } }] }], limit: 0 })).count;
+    return { both: await of('text'), input: await of('inputText'), output: await of('outputText') };
+  };
+  const shows = (n) => waitFor(`${n} traces`, async () => (await text(page, 'list-subtitle'))?.startsWith(`${n} match your search`));
+  for (const [word, want] of [['onerror', { both: 1, input: 1, output: 0 }], ['bold', { both: 1, input: 0, output: 1 }]]) {
+    const n = await counts(word);
+    check(JSON.stringify(n) === JSON.stringify(want), `${word}: the API gives ${JSON.stringify(n)}`);
+    await page.goto(`${base}/#/?q=hostilecheck%20${word}`);
+    await shows(n.both);
+    check((await side.inputValue()) === 'both', 'a URL with no side is a search of both');
+    for (const s of ['input', 'output']) {
+      await side.selectOption(s);
+      await shows(n[s]);
+      check(new URL(page.url()).hash.includes(`in=${s}`), `the URL holds the side: ${page.url()}`);
+    }
+    await page.goBack();
+    await shows(n.input);
+    check((await side.inputValue()) === 'input', 'Back goes to the side before');
+    await page.goForward();
+    await shows(n.output);
+    check((await side.inputValue()) === 'output', 'Forward goes to the side after');
+  }
+  // The word is on both sides: each side marks its own text only, in the list and in the trace.
+  for (const [s, own, other] of [['input', 'onerror', 'bold'], ['output', 'bold', 'onerror']]) {
+    await page.goto(`${base}/#/?q=hostilecheck&in=${s}`);
+    await waitFor(`the row of the ${s}`, async () => (await page.getByTestId('trace-match').count()) === 1 && (await text(page, 'trace-match')).includes(own));
+    await click(page.getByTestId('trace-row').first());
+    await page.getByTestId('span-detail').waitFor();
+    check(page.url().includes(`in=${s}`), `the trace keeps the side: ${page.url()}`);
+    await waitFor('the find count', async () => (await text(page, 'find-count')) === '1 of 1');
+    const blocks = await page.getByTestId('block-text').evaluateAll((all) => all.map((e) => ({ text: e.textContent, marks: e.querySelectorAll('mark').length })));
+    check(blocks.some((b) => b.text.includes(own) && b.marks === 1) && blocks.some((b) => b.text.includes(other) && b.marks === 0), `${s}: the marks: ${JSON.stringify(blocks)}`);
+    await waitFor('the hits of the span', async () => (await text(page, 'span-hits')) === '1');
+  }
+  // A phone: the list is under the box, whole, and it works.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(`${base}/#/?q=hostilecheck`);
+  await shows(1);
+  const [b, box] = [await side.boundingBox(), await page.getByTestId('search').boundingBox()];
+  check(b.x >= 0 && b.x + b.width <= 375 && b.height >= 44 && b.y >= box.y + box.height, `the side at 375 px: ${JSON.stringify(b)}`);
+  await side.selectOption('output');
+  await waitFor('the row of the output', async () => (await text(page, 'trace-match'))?.includes('bold'));
+  await page.setViewportSize(size);
 }
 
 /** A second server with --auth keys and one run in it. */

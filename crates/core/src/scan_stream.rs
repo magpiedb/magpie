@@ -1204,10 +1204,11 @@ pub mod testing {
     }
 
     /// The parts of the text conditions of a filter, one for each `scan::Scan` that `Store::build` makes for it and
-    /// in the order of the query it makes: the parts of `text` (the input, then the output), then the filters of
-    /// `and`, of `or`, and `not`.
+    /// in the order of the query it makes: the parts of `text` (the input, then the output), of `input_text` (the
+    /// input) and of `output_text` (the output), then the filters of `and`, of `or`, and `not`.
     fn parts(fl: &Filter, out: &mut VecDeque<Part>) {
-        if let Some(text) = &fl.text {
+        for (text, fields) in [(&fl.text, 0..2), (&fl.input_text, 0..1), (&fl.output_text, 1..2)] {
+            let Some(text) = text else { continue };
             let (list, inside): (Vec<&str>, Option<bool>) = match text {
                 Text::Words(t) => (t.split_whitespace().collect(), None),
                 Text::Phrase(t) => (vec![t], None),
@@ -1222,7 +1223,7 @@ pub mod testing {
                     words.push((stream.token().position, stream.token().text.clone()));
                 }
                 if !words.is_empty() {
-                    (0..2).for_each(|which| out.push_back((words.clone(), inside, which)));
+                    fields.clone().for_each(|which| out.push_back((words.clone(), inside, which)));
                 }
             }
         }

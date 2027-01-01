@@ -65,6 +65,7 @@ class TypesTest(unittest.TestCase):
         self.assertEqual(set(_types._SpanRequired.__annotations__), {"traceId", "spanId", "kind", "startedAt"})
         self.assertLess({"traceId", "input", "attributes"}, set(typing.get_type_hints(Span)))
         self.assertLess({"from", "to", "and", "or", "not"}, set(typing.get_type_hints(magpiedb.TraceFilter)))
+        self.assertLess({"text", "inputText", "outputText", "errorText"}, set(typing.get_type_hints(magpiedb.Filter)))
 
     def test_a_type_as_an_annotation(self):
         def step(trace: str, n: int) -> Span:

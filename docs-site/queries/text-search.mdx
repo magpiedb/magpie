@@ -5,6 +5,26 @@ description: "Search the input and output of spans with words, phrase, contains 
 
 `text` looks in the `input` and the `output` of a span. The answers come from the [sample data](/queries/overview#the-sample-data): on your own traces, put in your own words. Every field: [Filters, `text`](/reference/api/filters#text).
 
+## Search only the prompt or reply
+
+A model can receive its previous answer in a later prompt. To find only the calls that **answered** "thirty days", search the output of model spans.
+
+```sh
+curl localhost:4318/v1/count -d '{
+  "filter": {"kind": "model_generation", "outputText": {"phrase": "thirty days"}}
+}'
+```
+
+In the sample, only `m1` gives this answer. Change `outputText` to `inputText` and the count falls to zero.
+
+| Viewer | Filter | Where the words must appear |
+|---|---|---|
+| Both (default) | `text` | Anywhere in one span's input or output. A phrase stays in one field. |
+| Input only | `inputText` | In the input, including any conversation history. |
+| Output only | `outputText` | In the output, which can also be a tool result. |
+
+Use both keys in one filter to require an input and an output on the same span. All three choices support `words`, `phrase`, `prefix` and `contains`.
+
 ## Find spans that have every word
 
 `words` finds every word, in any order. The newest spans come first.

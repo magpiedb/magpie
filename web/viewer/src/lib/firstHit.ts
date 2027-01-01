@@ -5,9 +5,9 @@
 
 import type { QueryClient } from '@tanstack/react-query';
 import { api } from './api';
-import { parse, textFilter } from './search';
+import { parse, textFilter, type Side } from './search';
 import { type Ask as Waiting, FEW, lastTry, live, share, slot } from './share';
-import type { SpanList, SpanRef } from './types';
+import type { SpanFilter, SpanList, SpanRef } from './types';
 
 /** The most hits in the answer of one search. */
 const LIMIT = 400;
@@ -16,14 +16,16 @@ const LONG = LIMIT / 2;
 /** The most traces in one search. */
 const MOST_TRACES = 50;
 
-type Key = readonly [string, string, string];
+type Key = readonly [name: string, traceId: string, q: string, side?: Side];
+/** The words of the search, on the side that it asks for. */
+type Words = SpanFilter | null;
 interface Ask extends Waiting<SpanList> {
   traceId: string;
   spans: number;
 }
 
-const search = (q: string, of: object, limit: number, signal: AbortSignal) => api<SpanList>('/v1/search', { filter: { ...textFilter(q), ...of }, sort: 'oldest', limit }, signal);
-const one = (q: string, traceId: string, signal: AbortSignal) => search(q, { traceId }, 1, signal);
+const search = (words: Words, of: object, limit: number, signal: AbortSignal) => api<SpanList>('/v1/search', { filter: { ...words, ...of }, sort: 'oldest', limit }, signal);
+const one = (words: Words, traceId: string, signal: AbortSignal) => search(words, { traceId }, 1, signal);
 
 /**
  * True when the page came over HTTP/2 or 3 (a proxy with TLS). The browser then sends the requests of all rows at once,
@@ -41,38 +43,40 @@ function manyAtOnce(): boolean {
  */
 const walksWords = (q: string) => parse(q).texts.some((t) => 'contains' in t);
 
-/** The rows that wait, by the text of their search. */
+/** The rows that wait, by the words of their search and their side. */
 const waiting = new Map<string, Ask[]>();
 
-/** The query function of `['first-hit', traceId, q]`. `spans`: how many spans the list says the trace has. */
+/** The query function of `['first-hit', traceId, q, side]`. `spans`: how many spans the list says the trace has. */
 export function firstHitOf({ client, queryKey, signal }: { client: QueryClient; queryKey: Key; signal: AbortSignal }, spans: number): Promise<SpanList> {
-  const [, traceId, q] = queryKey;
-  if ((manyAtOnce() && !walksWords(q)) || lastTry(client, queryKey)) return one(q, traceId, signal);
+  const [, traceId, q, side] = queryKey;
+  const words = textFilter(q, side);
+  if ((manyAtOnce() && !walksWords(q)) || lastTry(client, queryKey)) return one(words, traceId, signal);
   return new Promise((resolve, reject) => {
-    const asks = waiting.get(q) ?? [];
+    const key = JSON.stringify(words);
+    const asks = waiting.get(key) ?? [];
     if (!asks.length) {
-      waiting.set(q, asks);
-      setTimeout(() => flush(q));
+      waiting.set(key, asks);
+      setTimeout(() => flush(key, words));
     }
     asks.push({ traceId, spans, signal, resolve, reject });
   });
 }
 
-function flush(q: string): void {
-  const asks = live(waiting.get(q)!);
-  waiting.delete(q);
-  if (asks.length < FEW) return alone(q, asks);
+function flush(key: string, words: Words): void {
+  const asks = live(waiting.get(key)!);
+  waiting.delete(key);
+  if (asks.length < FEW) return alone(words, asks);
   let part: Ask[] = [];
   let spans = 0;
   const send = () => {
-    if (part.length > 1) void batch(q, part);
-    else alone(q, part);
+    if (part.length > 1) void batch(words, part);
+    else alone(words, part);
     part = [];
     spans = 0;
   };
   for (const a of asks) {
     if (a.spans > LONG) {
-      alone(q, [a]);
+      alone(words, [a]);
       continue;
     }
     if (spans + a.spans > LIMIT || part.length === MOST_TRACES) send();
@@ -83,13 +87,13 @@ function flush(q: string): void {
 }
 
 /** One search per row. */
-function alone(q: string, asks: Ask[]): void {
-  for (const a of live(asks)) a.resolve(one(q, a.traceId, a.signal));
+function alone(words: Words, asks: Ask[]): void {
+  for (const a of live(asks)) a.resolve(one(words, a.traceId, a.signal));
 }
 
-const batch = (q: string, asks: Ask[]) =>
-  share(asks, (l) => alone(q, l), async (signal) => {
-    const page = await slot(signal, () => search(q, { or: live(asks).map(({ traceId }) => ({ traceId })) }, LIMIT, signal));
+const batch = (words: Words, asks: Ask[]) =>
+  share(asks, (l) => alone(words, l), async (signal) => {
+    const page = await slot(signal, () => search(words, { or: live(asks).map(({ traceId }) => ({ traceId })) }, LIMIT, signal));
     const first = new Map<string, SpanRef>();
     for (const s of page.spans) if (!first.has(s.traceId)) first.set(s.traceId, s);
     const cut: Ask[] = [];
@@ -99,5 +103,5 @@ const batch = (q: string, asks: Ask[]) =>
       if (!s && page.nextCursor) cut.push(a);
       else a.resolve({ spans: s ? [s] : [] });
     }
-    alone(q, cut);
+    alone(words, cut);
   });

@@ -50,9 +50,10 @@ export function TracePage() {
 
   // The spans that match the search (the engine decides), and the hits in the text of the first ones.
   const q = search.q;
-  const tf = q ? textFilter(q) : null;
+  const side = search.in;
+  const tf = q ? textFilter(q, side) : null;
   const matched = useQuery({
-    queryKey: ['matched', traceId, q],
+    queryKey: ['matched', traceId, q, side],
     queryFn: ({ signal }) => api<SpanList>('/v1/search', { filter: { ...tf, traceId }, limit: 1000 }, signal),
     enabled: !!tf,
   });
@@ -68,7 +69,7 @@ export function TracePage() {
   const hits = new Map<string, number | null>();
   ids.forEach((id, i) => {
     const s = i < COUNTED ? full[i]?.data : undefined;
-    hits.set(id, s ? Math.max(1, count(spanText(s as Span), re)) : null);
+    hits.set(id, s ? Math.max(1, count(spanText(s as Span, side), re)) : null);
   });
 
   if (summary.isError) return <Page><Problem error={summary.error} /></Page>;
@@ -164,6 +165,7 @@ export function TracePage() {
             onSelect={(span) => navigate({ search: (s) => ({ ...s, span }), replace: true })}
             hits={hits}
             query={tf ? (q ?? null) : null}
+            side={side}
             more={
               spans.hasNextPage
                 ? { left: Math.min(SPAN_PAGE, total - all.length), total, loading: spans.isFetchingNextPage, load: () => spans.fetchNextPage() }
@@ -172,7 +174,7 @@ export function TracePage() {
           />
         </section>
         <section className="min-w-0 flex-1 overflow-y-auto px-10 pt-[26px]" aria-label="The selected span">
-          {selected ? <SpanDetail key={selected} traceId={traceId} spanId={selected} q={q} scores={spanScores} /> : <p className="text-[13px] text-muted">This trace has no spans.</p>}
+          {selected ? <SpanDetail key={selected} traceId={traceId} spanId={selected} q={q} side={side} scores={spanScores} /> : <p className="text-[13px] text-muted">This trace has no spans.</p>}
         </section>
       </div>
     </main>

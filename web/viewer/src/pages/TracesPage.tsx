@@ -8,7 +8,7 @@ import { AnimatePresence, m } from 'motion/react';
 import { api } from '../lib/api';
 import { int } from '../lib/format';
 import { matcherOf } from '../lib/highlight';
-import { FIELD_LABELS, FIELDS, RANGE_LABELS, narrows, questionOf, settled, timeRange, traceQuery, type Field, type ListSearch, type Range } from '../lib/search';
+import { FIELD_LABELS, FIELDS, RANGE_LABELS, narrows, questionOf, settled, timeRange, traceQuery, type Field, type ListSearch, type Range, type Side } from '../lib/search';
 import type { GroupRow, TraceList, TraceStats } from '../lib/types';
 import { Summary } from '../components/Summary';
 import { TraceHead, TraceRow } from '../components/TraceTable';
@@ -155,7 +155,7 @@ export function TracesPage() {
         </div>
         <LiveSwitch live={live} onChange={setLive} disabled={search.range === 'custom'} />
       </div>
-      <SearchBox value={search.q ?? ''} onSubmit={(q, replace) => set({ q: q || undefined }, replace)} count={old ? undefined : count} ms={old ? undefined : first?.ms} />
+      <SearchBox value={search.q ?? ''} side={search.in} onSubmit={(q, side, replace) => set({ q: q || undefined, in: side }, replace)} count={old ? undefined : count} ms={old ? undefined : first?.ms} />
       <Chips search={search} set={set}>
         {canAskWhy(search, oldStats ? undefined : st) ? (
           <Link to="/why" search={questionOf(search)} className="flex h-[30px] items-center rounded-lg border border-edge px-3 text-[13px] leading-4 font-semibold hover:bg-press sm:ml-auto" data-testid="why">
@@ -189,7 +189,7 @@ export function TracesPage() {
           ) : null}
           <TraceHead />
           {traces.length ? (
-            traces.map((t, i) => <TraceRow key={t.traceId} t={t} re={re} scale={scale} search={search.q} index={i % PAGE} deep={!old} />)
+            traces.map((t, i) => <TraceRow key={t.traceId} t={t} re={re} scale={scale} search={search.q} side={search.in} index={i % PAGE} deep={!old} />)
           ) : (
             <p className="border-b border-line px-1 py-6 text-[13px] text-muted">No trace matches.</p>
           )}
@@ -279,32 +279,42 @@ function colored(q: string): ReactNode[] {
 /** The pause after the last key before the list follows the box (D-ui-10). Enter searches at once. */
 export const TYPE_PAUSE_MS = 300;
 
-function SearchBox({ value, onSubmit, count, ms }: { value: string; onSubmit: (q: string, replace: boolean) => void; count?: number; ms?: number }) {
+function SearchBox({ value, side, onSubmit, count, ms }: { value: string; side?: Side; onSubmit: (q: string, side: Side | undefined, replace: boolean) => void; count?: number; ms?: number }) {
   const [draft, setDraft] = useState(value);
   const input = useRef<HTMLInputElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   // The text this box last sent. The URL coming back with it must not overwrite the box: the user may have typed on
   // (a space, the next word) while it was on its way. Any other value (a chip, Back, a link) is shown.
   const sent = useRef(value);
+  const sentSide = useRef(side);
   // True while a run of typing has put a search in the history: the next ones replace it, so Back skips `k`, `ke`.
   const typing = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
-    if (value === sent.current) return;
+    if (value === sent.current && side === sentSide.current) return;
     // Another search (Back, a chip, a link): a search still waiting for the pause would undo it.
     clearTimeout(timer.current);
     sent.current = value;
+    sentSide.current = side;
     typing.current = false;
     setDraft(value);
-  }, [value]);
+  }, [value, side]);
   useEffect(() => () => clearTimeout(timer.current), []);
   /** Sends the text, unless it is the search already shown; true when it sent. */
   const send = (q: string) => {
     const t = q.trim();
     if (t === sent.current.trim()) return false;
     sent.current = t;
-    onSubmit(t, typing.current);
+    onSubmit(t, sentSide.current, typing.current);
     return true;
+  };
+  /** Another side: one search with the words in the box (the shown ones while they are half typed), and a step of Back. */
+  const pick = (next: Side | undefined) => {
+    clearTimeout(timer.current);
+    if (settled(draft)) sent.current = draft.trim();
+    sentSide.current = next;
+    typing.current = false;
+    onSubmit(sent.current, next, false);
   };
   const type = (q: string) => {
     setDraft(q);
@@ -334,38 +344,57 @@ function SearchBox({ value, onSubmit, count, ms }: { value: string; onSubmit: (q
     typing.current = false;
   };
   return (
-    <form role="search" onSubmit={submit} className="flex h-[52px] shrink-0 items-center gap-3.5 rounded-[10px] border-[1.5px] border-edge px-[18px]">
-      <SearchIcon />
-      <div className="relative h-[18px] min-w-0 flex-1">
-        <div ref={mirror} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden font-mono text-[14px] leading-[18px] whitespace-pre text-ink">
-          {draft ? colored(draft) : <span className="text-muted">refund policy, "exact phrase", refu*, model:gpt-4o, is:error</span>}
+    <form role="search" onSubmit={submit} className="flex shrink-0 flex-col gap-2 sm:flex-row">
+      <div className="flex h-[52px] min-w-0 shrink-0 items-center gap-3.5 rounded-[10px] border-[1.5px] border-edge px-[18px] sm:flex-1">
+        <SearchIcon />
+        <div className="relative h-[18px] min-w-0 flex-1">
+          <div ref={mirror} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden font-mono text-[14px] leading-[18px] whitespace-pre text-ink">
+            {draft ? colored(draft) : <span className="text-muted">refund policy, "exact phrase", refu*, model:gpt-4o, is:error</span>}
+          </div>
+          <input
+            ref={input}
+            type="search"
+            value={draft}
+            onChange={(e) => type(e.target.value)}
+            onScroll={(e) => {
+              if (mirror.current) mirror.current.scrollLeft = e.currentTarget.scrollLeft;
+            }}
+            onKeyUp={(e) => {
+              if (mirror.current) mirror.current.scrollLeft = e.currentTarget.scrollLeft;
+            }}
+            aria-label="Search prompts and answers"
+            autoComplete="off"
+            spellCheck={false}
+            className="relative block h-[18px] w-full bg-transparent font-mono text-[14px] leading-[18px] text-transparent caret-ink outline-none selection:bg-hit selection:text-hit-ink [&::-webkit-search-cancel-button]:hidden"
+            data-testid="search"
+          />
         </div>
-        <input
-          ref={input}
-          type="search"
-          value={draft}
-          onChange={(e) => type(e.target.value)}
-          onScroll={(e) => {
-            if (mirror.current) mirror.current.scrollLeft = e.currentTarget.scrollLeft;
-          }}
-          onKeyUp={(e) => {
-            if (mirror.current) mirror.current.scrollLeft = e.currentTarget.scrollLeft;
-          }}
-          aria-label="Search prompts and answers"
-          autoComplete="off"
-          spellCheck={false}
-          className="relative block h-[18px] w-full bg-transparent font-mono text-[14px] leading-[18px] text-transparent caret-ink outline-none selection:bg-hit selection:text-hit-ink [&::-webkit-search-cancel-button]:hidden"
-          data-testid="search"
-        />
+        {count !== undefined && ms !== undefined ? (
+          <span className="shrink-0 font-mono text-[12px] leading-4 text-muted max-sm:hidden" title="From the request to the answer, measured in this browser (with the network)" data-testid="search-time">
+            {int(count)} trace{count === 1 ? '' : 's'} in {int(ms)} ms
+          </span>
+        ) : null}
+        <kbd className="shrink-0 max-sm:hidden rounded-[5px] border border-line-2 px-[7px] py-[3px] font-mono text-[11px] leading-[14px] text-muted" title="Press / to search">
+          /
+        </kbd>
       </div>
-      {count !== undefined && ms !== undefined ? (
-        <span className="shrink-0 font-mono text-[12px] leading-4 text-muted" title="From the request to the answer, measured in this browser (with the network)" data-testid="search-time">
-          {int(count)} trace{count === 1 ? '' : 's'} in {int(ms)} ms
+      <div className="relative shrink-0">
+        <select
+          value={side ?? 'both'}
+          onChange={(e) => pick(e.target.value === 'both' ? undefined : (e.target.value as Side))}
+          aria-label="Search in"
+          title="Where the words must be: in the input or the output, or in one of them only"
+          className="h-11 w-full appearance-none rounded-[10px] border-[1.5px] border-edge bg-ground pr-9 pl-[18px] text-[14px] leading-[18px] font-medium sm:h-[52px]"
+          data-testid="search-in"
+        >
+          <option value="both">Both</option>
+          <option value="input">Input only</option>
+          <option value="output">Output only</option>
+        </select>
+        <span className="pointer-events-none absolute inset-y-0 right-4 flex items-center">
+          <Chevron className="stroke-ink" />
         </span>
-      ) : null}
-      <kbd className="shrink-0 rounded-[5px] border border-line-2 px-[7px] py-[3px] font-mono text-[11px] leading-[14px] text-muted" title="Press / to search">
-        /
-      </kbd>
+      </div>
     </form>
   );
 }

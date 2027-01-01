@@ -177,6 +177,7 @@ Every field that you set must hold on one span.
 | field | matches |
 |---|---|
 | `text` | the `input` and `output` of the span: `{"words": "a b"}` (every word, any order), `{"phrase": "a b"}` (next to each other, in order), `{"contains": "efun"}` (a piece inside a word, like `LIKE '%efun%'`), `{"prefix": "look"}` (whole words, the last may go on) |
+| `inputText`, `outputText` | only the chosen field, with the same four kinds. For model replies put `kind: "model_generation"` and `outputText` in one span filter. Delete filters refuse both keys. |
 | `errorText` | the error message, with the same four kinds. `text` does not look in errors. |
 | `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag` | the exact value |
 | `hasError` | `true`: status `error`, or an error message |

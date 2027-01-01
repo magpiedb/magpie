@@ -41,6 +41,18 @@ describe('the syntax of the search box', () => {
     expect(textFilter('model:x')).toBeNull();
     expect(textFilter('refund model:x')).toEqual({ text: { words: 'refund' } });
   });
+  it('puts every text part, and no field, on the side of the search (ANU-162)', () => {
+    const q = 'annual "refund policy" refu* *fund* model:gpt-5';
+    for (const [side, key] of [['input', 'inputText'], ['output', 'outputText'], [undefined, 'text']] as const) {
+      const words = { and: [{ [key]: { words: 'annual' } }, { [key]: { phrase: 'refund policy' } }, { [key]: { prefix: 'refu' } }, { [key]: { contains: 'fund' } }] };
+      expect(textFilter(q, side)).toEqual(words);
+      expect(traceQuery({ q, in: side }, NOW).anySpan).toEqual([words, { model: 'gpt-5' }]);
+    }
+    expect(traceQuery({ in: 'input' }, NOW)).toEqual({ filter: {} });
+    expect(narrows({ in: 'input' })).toBe(false);
+    // A word that looks like the side stays a word.
+    expect(textFilter('input:refund')).toEqual({ text: { prefix: 'input:refund' } });
+  });
 
   it('reads the last plain word of 3 letters or more as the start of a word (D-ui-10)', () => {
     expect(parse('kett').texts).toEqual([{ prefix: 'kett' }]);

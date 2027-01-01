@@ -6,12 +6,12 @@
 //! - A time (`from`, `to`, anywhere in the body but under `attributes`) as a text: `"1h"` (back from now: `s`, `m`,
 //!   `h`, `d`, `w`, also `"1h ago"`, `"now-1h"`), `"now"`, a date `"2026-12-10"` (UTC), a date and time
 //!   `"2026-12-10T09:30:00Z"` (an offset `+05:30`; none is UTC), or ms as a text. A number stays ms.
-//! - `"text": "refund"` (and `errorText`): the short form of `{"words": "refund"}`.
+//! - `"text": "refund"` (and `inputText`, `outputText`, `errorText`): the short form of `{"words": "refund"}`.
 //! - `q`: the search syntax of the web viewer (`web/viewer/src/lib/search.ts`, D-ui-5, D-ui-10), with the same
 //!   meaning: `parse` is a port of it. Its conditions are added to `filter` (with `and`).
 //! - A condition at the top of the body that is not a field of the request but of its filter (`{"text": "refund",
-//!   "from": "1h"}`): moved into `filter` (with `and`). On a trace list, a condition of one span (`text`, `model`,
-//!   `kind`) becomes an `anySpan`.
+//!   "from": "1h"}`): moved into `filter` (with `and`). On a trace list, the conditions of one span (`text`,
+//!   `inputText`, `outputText`, `model`, `kind`) become one `anySpan`: all of them on one span.
 //! - `POST /v1/traces/why`: `q` and the conditions of a trace list stand inside its two groups, `a` and `b`.
 //! - A short form that is `null` is not there, as any field. A condition that is at the top AND in `filter`: both must
 //!   hold, on every route (D673). Two users that are not the same match nothing.
@@ -149,7 +149,7 @@ fn plain(v: &mut Value, now: i64, changed: &mut bool) -> Result<(), String> {
                         *x = time(s, now).ok_or_else(|| format!("{k} must be a time: {TIME_FORMS}"))?.into();
                         *changed = true;
                     }
-                    ("text" | "errorText", Value::String(s)) => {
+                    ("text" | "inputText" | "outputText" | "errorText", Value::String(s)) => {
                         *x = json!({ "words": s });
                         *changed = true;
                     }
@@ -731,6 +731,18 @@ mod tests {
             Shape::Traces,
         );
         same(r#"{"text": "refund", "model": "m", "userId": "u"}"#, r#"{"filter": {"and": [{"userId": "u", "anySpan": [{"text": {"words": "refund"}, "model": "m"}]}]}}"#, Shape::Traces);
+        // One field (ANU-162): the same short forms. On a trace list both stand in ONE anySpan, so on one span.
+        same(r#"{"filter": {"inputText": "a b", "not": {"outputText": "c"}}}"#, r#"{"filter": {"inputText": {"words": "a b"}, "not": {"outputText": {"words": "c"}}}}"#, Shape::Spans);
+        same(r#"{"inputText": "a", "outputText": {"phrase": "b c"}}"#, r#"{"filter": {"and": [{"inputText": {"words": "a"}, "outputText": {"phrase": "b c"}}]}}"#, Shape::Spans);
+        same(
+            r#"{"inputText": "a", "outputText": "b", "userId": "u"}"#,
+            r#"{"filter": {"and": [{"userId": "u", "anySpan": [{"inputText": {"words": "a"}, "outputText": {"words": "b"}}]}]}}"#,
+            Shape::Traces,
+        );
+        // The search syntax has no such key: it stays a word.
+        same(r#"{"q": "inputText:a b"}"#, r#"{"filter": {"and": [{"text": {"words": "inputText:a b"}}]}}"#, Shape::Spans);
+        // A value of an attribute of that name is a value.
+        same(r#"{"filter": {"attributes": {"inputText": "a"}, "to": "now"}}"#, &format!(r#"{{"filter": {{"attributes": {{"inputText": "a"}}, "to": {NOW}}}}}"#), Shape::Spans);
         same(r#"{"q": "a b", "filter": {"and": [{"tag": "x"}]}}"#, r#"{"filter": {"and": [{"tag": "x"}, {"text": {"words": "a b"}}]}}"#, Shape::Spans);
         // A value of an attribute named from is a value, not a time.
         same(r#"{"filter": {"attributes": {"from": "1h"}, "to": "now"}}"#, &format!(r#"{{"filter": {{"attributes": {{"from": "1h"}}, "to": {NOW}}}}}"#), Shape::Spans);
@@ -762,6 +774,10 @@ mod tests {
         same(
             r#"{"a": {"q": "refund user:u is:error"}, "b": {"userId": "v", "model": "m"}}"#,
             r#"{"a": {"filter": {"and": [{"hasError": true, "userId": "u", "anySpan": [{"text": {"words": "refund"}}]}]}}, "b": {"filter": {"and": [{"userId": "v", "anySpan": [{"model": "m"}]}]}}}"#,
+        );
+        same(
+            r#"{"a": {"inputText": "refund", "outputText": "sorry"}}"#,
+            r#"{"a": {"filter": {"and": [{"anySpan": [{"inputText": {"words": "refund"}, "outputText": {"words": "sorry"}}]}]}}}"#,
         );
         same(r#"{"a": {"traceIds": ["x"], "from": "now"}}"#, &format!(r#"{{"a": {{"traceIds": ["x"], "filter": {{"and": [{{"from": {NOW}}}]}}}}}}"#));
         for (body, says) in [

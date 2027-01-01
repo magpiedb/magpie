@@ -10,6 +10,8 @@
 //   is:error             traces with a failed span
 //   AND                  allowed and skipped: every part must hold
 // All text parts must be in the SAME span (as the viewer before); a field part is a condition of its own.
+// The list beside the box (`in` in the URL, ANU-162) says where they must be: in both (the input or the output, the
+// default), in the input only, in the output only. It is for all text parts, and never for a field part.
 // The LAST part, when it is a plain word that ends in a run of at least PREFIX_LAST_MIN letters or digits, is the start of a word
 // (D-ui-10, as the "prefix last" of Algolia and Meilisearch): `kett` finds `kettle` while you type. Quotes keep a
 // whole word: `"kett"`.
@@ -129,9 +131,13 @@ export const RANGE_LABELS: Record<Range, string> = {
   custom: 'From … to …',
 };
 
+/** Where the words of a search must be; none: in the input or in the output. */
+export type Side = 'input' | 'output';
+
 /** The search state of the trace list (the URL holds it). */
 export interface ListSearch {
   q?: string;
+  in?: Side;
   range?: Range;
   from?: string; // datetime-local, for range=custom
   to?: string;
@@ -177,9 +183,8 @@ export function traceQuery(s: ListSearch, now: number): TraceQuery {
   if (fields.tag) filter.tag = fields.tag;
   if (fields.trace) filter.traceId = fields.trace;
   const anySpan: SpanFilter[] = [];
-  const t = parsed.texts;
-  if (t.length === 1) anySpan.push({ text: t[0] });
-  if (t.length > 1) anySpan.push({ and: t.map((text) => ({ text })) }); // every part, in one span
+  const words = textsFilter(parsed.texts, s.in);
+  if (words) anySpan.push(words);
   if (fields.model) anySpan.push({ model: fields.model });
   if (fields.kind) anySpan.push({ kind: fields.kind });
   const q: TraceQuery = { filter };
@@ -193,12 +198,15 @@ export function narrows(s: ListSearch): boolean {
   return p.texts.length > 0 || p.errors || Object.keys(p.fields).length > 0 || !!s.errors || FIELDS.some((f) => !!s[f]?.trim()) || (!!s.range && s.range !== 'all');
 }
 
-/** The span condition of the text parts alone (to find the spans of a trace that match), or null. */
-export function textFilter(q: string): SpanFilter | null {
-  const t = parse(q).texts;
-  if (!t.length) return null;
-  return t.length === 1 ? { text: t[0] } : { and: t.map((text) => ({ text })) };
+/** Every text part, in one span, on the asked side; null when there is none. */
+function textsFilter(texts: Text[], side?: Side): SpanFilter | null {
+  const key = side === 'input' ? 'inputText' : side === 'output' ? 'outputText' : 'text';
+  const all = texts.map((t): SpanFilter => ({ [key]: t }));
+  return all.length > 1 ? { and: all } : (all[0] ?? null);
 }
+
+/** The span condition of the text parts alone (to find the spans of a trace that match), or null. */
+export const textFilter = (q: string, side?: Side): SpanFilter | null => textsFilter(parse(q).texts, side);
 
 // ---- "Why did it break?" (ANU-135): what the list and a trace need to link to it. The rest: lib/why.ts, which loads
 // with that page.

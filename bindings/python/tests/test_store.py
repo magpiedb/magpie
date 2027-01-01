@@ -169,6 +169,13 @@ class StoreTest(unittest.TestCase):
             for bad, why in (({"filter": {}}, "no condition"), ({"userId": ""}, "empty"), ({}, "delete_traces: say which traces to delete, with one of the fields userId, sessionId, traceIds or filter"), ({"user": "u1"}, "delete_traces: unknown variant `user`"), ({"filter": {"usrId": "u1"}}, "unknown field `usrId`")):
                 with self.assertRaisesRegex(MagpieError, why):
                     s.delete_traces(bad)
+            # A text in one field is for queries: a delete with it is refused.
+            for field in ("inputText", "outputText"):
+                one = {field: {"words": "stays"}}
+                for tree in ({"anySpan": [one]}, {"not": {"root": {"or": [one]}}}):
+                    with self.assertRaisesRegex(MagpieError, field):
+                        s.delete_traces({"filter": tree})
+            self.assertEqual(s.span_count(), 1)
         with Store.open(d, read_only=True) as ro:
             for call in (lambda: ro.delete_user("u1"), ro.purge_deleted):
                 with self.assertRaisesRegex(MagpieError, "read-only"):
@@ -428,6 +435,25 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(s.search({"filter": {"kind": "tool_call"}, "sort": "newest", "limit": 1}),
                              [{"traceId": "t3", "spanId": "tl3", "startedAt": 3100}])
             self.assertEqual(s.search({"limit": 0}), [])
+
+    def test_only_the_selected_field_matches_in_a_session(self):
+        with Store.open(new_dir(), **QUIET) as s:
+            prompt = "退款 已批准"
+            s.write([
+                {"traceId": trace, "spanId": "m", "sessionId": session, "kind": "model_generation",
+                 "startedAt": i, "input": text, "output": reply}
+                for i, (trace, session, text, reply) in enumerate([
+                    ("answer", "chat", "status", prompt),
+                    ("quote", "chat", prompt, "declined"),
+                    ("other", "different", prompt, prompt),
+                ])
+            ])
+            s.commit()
+            for key, want in [("inputText", "quote"), ("outputText", "answer")]:
+                f = {"sessionId": "chat", key: {"phrase": prompt}}
+                self.assertEqual([row["traceId"] for row in s.search({"filter": f})], [want])
+                self.assertEqual([json.loads(line)["traceId"] for chunk in s.export({"filter": f})
+                                  for line in chunk.splitlines()], [want])
 
     def test_count_every_filter_field(self):
         with filled() as s:
@@ -775,7 +801,8 @@ class StoreTest(unittest.TestCase):
             # No search finds it in a masked place; the replacement is found.
             for text in ({"words": "qzxjvw"}, {"contains": "xjv"}, {"prefix": "qzx"}, {"phrase": "ORD-20261201"}, {"contains": "1111"}):
                 self.assertEqual(s.count({"text": text}), 0, text)
-                self.assertEqual(s.count({"errorText": text}), 0, text)
+                for field in ("inputText", "outputText", "errorText"):
+                    self.assertEqual(s.count({field: text}), 0, (field, text))
             self.assertEqual(s.count({"attributes": {"user.contact": "qzxjvw@example.com"}}), 0)
             self.assertEqual(s.count({"attributes": {"user.contact": "[EMAIL]"}}), 1)
             self.assertEqual(s.count({"text": {"words": "EMAIL"}}), 2)

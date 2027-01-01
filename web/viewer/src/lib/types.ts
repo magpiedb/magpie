@@ -5,7 +5,12 @@ export type Text = { words: string } | { phrase: string } | { contains: string }
 
 /** Conditions on one span (`Filter`). */
 export interface SpanFilter {
+  /** The words in the input or in the output. */
   text?: Text;
+  /** The words in the input alone (ANU-162). */
+  inputText?: Text;
+  /** The words in the output alone (ANU-162). */
+  outputText?: Text;
   traceId?: string;
   kind?: string;
   model?: string;

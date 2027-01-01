@@ -133,7 +133,7 @@ export interface StoredScore {
 }
 
 /**
- * How a text is searched, in input or output. Pick one:
+ * How a text is searched (`Filter.text`: in input or output). Pick one:
  *
  * - `words`: every part between spaces must occur. A part of several words (`e-mail`,
  *   `user@example.com`, a run of Thai or Chinese characters) is found together, in its order.
@@ -166,7 +166,12 @@ export type Text = { words: string } | { phrase: string } | { contains: string }
  * `{ kind: 'tool_call', or: [{ name: 'a' }, { name: 'b' }], not: { hasError: true } }`.
  */
 export interface Filter {
+  /** Text to find in input or output. Each part of `words` may be in either; a `phrase` is in one of them. */
   text?: Text | null
+  /** As `text`, but in the span's input only. With `outputText`: both must hold on the same span. Not taken by `deleteTraces`. */
+  inputText?: Text | null
+  /** As `text`, but in the span's output only. Not taken by `deleteTraces`. */
+  outputText?: Text | null
   /** Text to find in the span's `error` message, by the rules of `text` (which looks in input and output only). */
   errorText?: Text | null
   traceId?: string | null
@@ -1329,7 +1334,7 @@ export interface DropReport {
  * - `{ sessionId }`: every trace that has a span with this `sessionId`.
  * - `{ traceIds }`: these traces. Scores of a listed trace go also when the trace has no span.
  * - `{ filter }`: every trace that `findTraces` gives for this filter. A filter with no condition is an error: it
- *   matches every trace.
+ *   matches every trace. A filter with `inputText` or `outputText` at any level is an error.
  */
 export type DeleteTraces = { userId: string } | { sessionId: string } | { traceIds: string[] } | { filter: TraceFilter }
 

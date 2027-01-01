@@ -38,7 +38,7 @@ export function rangeText(s: WhySearch): string {
 
 /** The conditions of the question that are not the time: the search text and each field. */
 export function filterTexts(s: WhySearch): { label: string; value: string }[] {
-  const out = s.q?.trim() ? [{ label: '', value: s.q.trim() }] : [];
+  const out = s.q?.trim() ? [{ label: s.in ? `${s.in} only` : '', value: s.q.trim() }] : [];
   for (const f of FIELDS) {
     const v = s[f]?.trim();
     if (v) out.push({ label: FIELD_LABELS[f], value: v });

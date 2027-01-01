@@ -147,9 +147,11 @@ struct Part {
     span: u32,
     /// The bytes to look for before words are made. None: no word of the part has an ASCII letter or digit.
     anchor: Option<Anchor>,
+    /// The text that must have the part: the input (0) or the output (1). None: one of the two (`text`).
+    side: Option<usize>,
 }
 impl Part {
-    fn new(needs: Vec<Need>) -> Part {
+    fn new(needs: Vec<Need>, side: Option<usize>) -> Part {
         let (mut exact, mut open): (HashMap<Box<str>, Vec<u32>>, Vec<u32>) = (HashMap::new(), vec![]);
         for (i, n) in needs.iter().enumerate() {
             match n.before || n.after {
@@ -159,7 +161,7 @@ impl Part {
         }
         let span = needs.iter().map(|n| n.off).max().unwrap_or(0);
         let anchor = Anchor::new(&needs);
-        Part { needs, exact, open, span, anchor }
+        Part { needs, exact, open, span, anchor, side }
     }
 }
 
@@ -338,9 +340,10 @@ impl Match {
     }
 }
 
-/// The parts of a text, each a phrase of its own that a row must have in its input or in its output, and the
-/// refusals with their words: a copy of the loop over `between` of `Store::build` (query.rs).
-fn parts(text: &Text) -> Result<Vec<Part>> {
+/// The parts of a text, each a phrase of its own that a row must have in its input or in its output (`side`: in
+/// that one of the two), and the refusals with their words: a copy of the loop over `between` of `Store::build`
+/// (query.rs).
+fn parts(text: &Text, side: Option<usize>) -> Result<Vec<Part>> {
     let (raw, between, inside): (&str, Vec<&str>, Option<bool>) = match text {
         Text::Words(t) => (t, t.split_whitespace().collect(), None),
         Text::Phrase(t) => (t, vec![t], None),
@@ -365,7 +368,7 @@ fn parts(text: &Text) -> Result<Vec<Part>> {
             // An equal part is asked once: `the the the` as words is one condition.
             let needs = needs_of(&words, inside);
             if !parts.iter().any(|p: &Part| p.needs == needs) {
-                parts.push(Part::new(needs));
+                parts.push(Part::new(needs, side));
             }
         }
     }
@@ -757,7 +760,7 @@ fn keep(s: &Sets, part: bool, trunk: bool, x: &mut Ctx) -> Kept {
 /// The conditions on facts of one level of a filter, each a filter of its own: every fact but the error text, and
 /// the error text alone. `Store::pack_facts` builds the query of each. None: the level has no such condition.
 pub(crate) fn facts_of_level(f: &Filter) -> [Option<Filter>; 2] {
-    let facts = Filter { text: None, error_text: None, from: None, to: None, and: vec![], or: None, not: None, ..f.clone() };
+    let facts = Filter { text: None, input_text: None, output_text: None, error_text: None, from: None, to: None, and: vec![], or: None, not: None, ..f.clone() };
     let error = Filter { error_text: f.error_text.clone(), ..Filter::default() };
     [facts, error].map(|f| (f != Filter::default()).then_some(f))
 }
@@ -769,11 +772,14 @@ pub(crate) fn facts_of_level(f: &Filter) -> [Option<Filter>; 2] {
 /// error text has a word limit, met in one segment while the query runs. The engine does not ask it in a segment
 /// where an earlier condition left no document, so it must not be asked here for such a segment either (D-pack-int3-2).
 fn level(f: &Filter, leaves: &mut Vec<Leaf>) -> Result<Cond> {
-    // The text is READ first, as the engine does: of two texts that are refused, the words name the outer one.
-    let texts = match &f.text {
-        Some(t) => parts(t)?,
-        None => vec![],
-    };
+    // The texts are READ first, as the engine does: of two texts that are refused, the words name the outer one.
+    // In the order of `build_live`: `text`, the input alone, the output alone.
+    let mut texts = vec![];
+    for (t, side) in [(&f.text, None), (&f.input_text, Some(0)), (&f.output_text, Some(1))] {
+        if let Some(t) = t {
+            texts.extend(parts(t, side)?);
+        }
+    }
     let mut all = vec![];
     let leaf = |l: Leaf, leaves: &mut Vec<Leaf>| {
         leaves.push(l);
@@ -1034,7 +1040,13 @@ fn part_rows(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
     let left = x.room.left;
     let sets = part_sets(p, inside, x);
     x.room.left = left;
-    sets
+    // A part on one side (ANU-162): the lists and the blocks of a pack say "the input or the output has it", never
+    // which of the two (3.7, 3.9). So no row is SURE, and the text of every row that MAY have the part says it
+    // (`scan`). Here, before any `not`, `or` or `keep` sees the sets: a `not` takes away what is SURE below it.
+    match (sets, p.side) {
+        (Ok(s), Some(_)) => Ok(Sets { sure: Bits::new(x.pack.rows()), may: s.may }),
+        (sets, _) => sets,
+    }
 }
 fn part_sets(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
     let (pack, rows, needs) = (x.pack, x.pack.rows(), &p.needs);
@@ -1149,8 +1161,9 @@ fn part_sets(p: &Part, inside: &Bits, x: &mut Ctx) -> Res<Sets> {
         }
     }
     sure.and(&may);
-    // A popular block that has the part gives it to all its rows (3.9).
-    if sure != may {
+    // A popular block that has the part gives it to all its rows (3.9). Not for a part on one side: no row of it
+    // is SURE from a block (`part_rows`), so the words of the blocks are not made.
+    if sure != may && p.side.is_none() {
         let mut tok = Words::default();
         for b in 0..pack.blocks() {
             let text = pack.block_text(b);
@@ -1381,13 +1394,21 @@ fn scan(u: &Unpacked, active: &[Active], states: usize, masked: bool, work: &mut
     let mut held = 0usize;
     let mut tok = Words::default();
     let (mut st, mut out, mut again) = (State::new(active), State::new(active), vec![]);
+    // The state before the first byte of an input. A part that asks the output alone counts as found in every
+    // input: no word of an input is made for it, and a kept state has it as found too (`Saved::found`).
+    let start = |st: &mut State| {
+        st.reset();
+        for (j, a) in active.iter().enumerate() {
+            st.m[j].found = a.1.side == Some(1)
+        }
+    };
     for i in 0..n {
         if !read[i] {
             continue;
         }
         let r = &rows[i];
         if r.keep == 0 {
-            st.reset()
+            start(&mut st)
         } else {
             let key = (owner(r.up as usize, r.keep), r.keep);
             match kept.get_mut(&key) {
@@ -1402,10 +1423,10 @@ fn scan(u: &Unpacked, active: &[Active], states: usize, masked: bool, work: &mut
                 None => {
                     again.clear();
                     let _ = u.input(base + r.up as usize, &mut again);
-                    let Some(start) = again.get(..r.keep as usize) else { return bad("a row of a pack shares more than the earlier row has") };
+                    let Some(shared) = again.get(..r.keep as usize) else { return bad("a row of a pack shares more than the earlier row has") };
                     work.read_again += 1;
-                    st.reset();
-                    st.feed(start, true, mask, active, &mut tok, work)?;
+                    start(&mut st);
+                    st.feed(shared, true, mask, active, &mut tok, work)?;
                 }
             }
         }
@@ -1429,17 +1450,26 @@ fn scan(u: &Unpacked, active: &[Active], states: usize, masked: bool, work: &mut
             continue;
         }
         st.feed(&rest[(at - r.keep) as usize..], false, mask, active, &mut tok, work)?;
-        // The output is a text of its own: only for the parts that the input has not.
+        // The output is a text of its own: only for the parts that the input has not. A part on one side: the
+        // input alone says it (its output is not read), or the output alone (what the input has does not count).
         out.reset();
         let output = u.output(base + i).expect("a row of the frame");
         for (j, a) in active.iter().enumerate() {
             st.m[j].finish(a.1);
-            out.m[j].found = st.m[j].found || !a.2.has(i);
+            out.m[j].found = match a.1.side {
+                None => st.m[j].found || !a.2.has(i),
+                Some(0) => true,
+                Some(_) => !a.2.has(i),
+            };
         }
         out.feed(output, false, mask, active, &mut tok, work)?;
         for (j, a) in active.iter().enumerate() {
             out.m[j].finish(a.1);
-            if a.2.has(i) && out.m[j].found {
+            let has = match a.1.side {
+                Some(0) => st.m[j].found,
+                _ => out.m[j].found,
+            };
+            if a.2.has(i) && has {
                 found[j].set(i)
             }
         }
@@ -1533,7 +1563,7 @@ mod tests {
                     _ => t[ends[a]..ends[(a + b).min(ends.len() - 1)]].to_string(),
                 };
                 let ask = [Text::Words(ask.clone()), Text::Phrase(ask.clone()), Text::Contains(ask.clone()), Text::Prefix(ask)][die(4)].clone();
-                all.extend(parts(&ask).unwrap_or_default());
+                all.extend(parts(&ask, None).unwrap_or_default());
             }
             if all.is_empty() {
                 continue;
@@ -1630,7 +1660,7 @@ mod tests {
         let ws = Workspace::new(1 << 20);
         for (q, inside) in asks {
             let needs = needs_of(&crate::query::tokenize(q), inside);
-            let (p, theirs) = (Part::new(needs.clone()), Needs::new(needs));
+            let (p, theirs) = (Part::new(needs.clone(), None), Needs::new(needs));
             for t in texts {
                 let (mut mine, mut m) = (Match::new(&p), Matcher::new(&theirs, &ws).unwrap());
                 for (pos, w) in words(t) {

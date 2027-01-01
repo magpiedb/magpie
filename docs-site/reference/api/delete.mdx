@@ -46,7 +46,7 @@ curl localhost:4318/v1/traces/delete \
 </ParamField>
 
 <ParamField body="filter" type="object">
-  Every trace that [`/v1/traces/find`](/reference/api/traces-find) gives for this [trace filter](/reference/api/filters#trace-filter). A filter with no condition gets `400`: it matches every trace.
+  Every trace that [`/v1/traces/find`](/reference/api/traces-find) gives for this [trace filter](/reference/api/filters#trace-filter). A filter with no condition gets `400`. So does any filter that uses `inputText` or `outputText`, even inside `not`.
 </ParamField>
 
 <ResponseField name="tracesDeleted" type="integer" />

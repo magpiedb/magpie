@@ -288,6 +288,12 @@ async fn the_short_forms_are_in_the_document() {
     for (path, body) in [
         ("/v1/search", json!({"q": "refund model:gpt-x is:error", "from": "24h", "limit": 5})),
         ("/v1/search", json!({"text": "refund", "model": "gpt-x", "from": "2026-12-10", "to": "now"})),
+        ("/v1/search", json!({"inputText": "refund", "outputText": {"phrase": "sorry"}})),
+        ("/v1/count", json!({"filter": {"inputText": "refund", "outputText": "sorry"}})),
+        ("/v1/traces/find", json!({"inputText": "refund", "outputText": "sorry", "userId": "u1"})),
+        ("/v1/aggregate", json!({"outputText": "sorry", "groupBy": {"field": "model"}})),
+        ("/v1/export", json!({"inputText": "refund"})),
+        ("/v1/traces/why", json!({"a": {"outputText": "sorry"}})),
         ("/v1/count", json!({"q": "refund", "filter": {"errorText": "timeout", "from": "1h ago"}})),
         ("/v1/traces/find", json!({"q": "refund", "userId": "u1", "costNanos": {"min": 1}, "model": "gpt-x", "from": "7d", "previewChars": 50})),
         ("/v1/traces/find", json!({"anySpan": [{"text": "refund"}], "steps": [{"as": "a", "span": {"text": "x", "from": "1h"}}, {"span": {"kind": "tool_call"}, "after": "a"}]})),
@@ -314,6 +320,8 @@ async fn the_short_forms_are_in_the_document() {
         ("/v1/traces/why", json!({"a": {"q": "refund", "limit": 5}})),
         ("/v1/traces/delete", json!({"filter": {"from": "1h"}})),
         ("/v1/traces/delete", json!({"filter": {"anySpan": [{"text": "refund"}]}})),
+        ("/v1/traces/delete", json!({"filter": {"anySpan": [{"inputText": {"words": "refund"}}]}})),
+        ("/v1/traces/delete", json!({"filter": {"root": {"not": {"outputText": {"phrase": "refund policy"}}}}})),
         ("/v1/traces/delete", json!({"userId": "u1", "sessionId": "s1"})),
     ] {
         assert!(!api.request_errors("POST", path, &body).is_empty(), "{path} {body}: openapi.json takes it");

@@ -631,7 +631,7 @@ fn span_filter(word: &str, f: &Filter, path: String, top_attributes: bool, nodes
         if *nodes > MAX_CONTRACT_FILTERS {
             return Err(refuse(word, root, R_FILTERS));
         }
-        for (name, t) in [("text", &f.text), ("errorText", &f.error_text)] {
+        for (name, t) in [("text", &f.text), ("inputText", &f.input_text), ("outputText", &f.output_text), ("errorText", &f.error_text)] {
             if matches!(t, Some(Text::Contains(_) | Text::Prefix(_))) {
                 return Err(refuse(word, &format!("{path}.{name}"), R_TEXT));
             }

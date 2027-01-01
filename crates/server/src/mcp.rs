@@ -959,6 +959,8 @@ fn span_filter() -> Value {
         "description": "Conditions on one span; all that are set must hold.",
         "properties": {
             "text": text_schema("the span's input or output"),
+            "inputText": text_schema("the span's input only"),
+            "outputText": text_schema("the span's output only"),
             "errorText": text_schema("the span's error message"),
             "traceId": s("exact"),
             "kind": s("exact: agent_run, model_generation, tool_call, ..."),
@@ -1099,7 +1101,7 @@ pub(crate) fn tools() -> Value {
                 "sort": sort_schema(), "limit": limit_schema(ROWS, MAX_TRACE_ROWS), "cursor": cursor_schema(), "previewChars": preview_schema()
             }, "additionalProperties": false})),
         tool("search_spans", "Search spans", format!(
-            "Find spans (single steps: model calls, tool calls, agent runs) by words in their input or output, and by other conditions. \
+            "Find spans (single steps: model calls, tool calls, agent runs) by words in their input or output (text), in one of them (inputText, outputText), and by other conditions. \
              Returns up to limit spans (default {ROWS}, at most {MAX_SPAN_ROWS}), newest first: traceId, spanId, startedAt and the first previewChars \
              characters of input and output, and nextCursor for the next page. Read a whole run with get_trace, one step with get_span. \
              Example: {{\"filter\": {{\"text\": {{\"words\": \"refund policy\"}}, \"kind\": \"tool_call\", \"hasError\": true}}}}."),
@@ -1234,7 +1236,7 @@ fn query_description() -> String {
          - aggregate: sums per group. {{filter, groupBy, thenBy, metrics, percentiles, sort, limit (at most {MAX_GROUPS})}}\n\
          - findSessions {{filter: {{userId, from, to}}, sort, limit, cursor}}; getSession {{sessionId}}\n\
          - getScores {{traceId}}; getSessionScores {{sessionId}}; aggregateScores {{score: {{name, min, max, label}}, traces, groupBy, percentiles, sort, limit}}\n\
-         A span filter: text and errorText ({{\"words\": ..}} every word, {{\"phrase\": ..}} in order, {{\"contains\": ..}} part of a word, \
+         A span filter: text (input or output), inputText (input only), outputText (output only) and errorText (the error), each ({{\"words\": ..}} every word, {{\"phrase\": ..}} in order, {{\"contains\": ..}} part of a word, \
          {{\"prefix\": ..}}), kind (agent_run, model_generation, tool_call), name (the tool's name), model, hasError, from, to, traceId, \
          userId, sessionId, tag, service, environment, rootOnly, attributes {{\"path\": value}}, and, or, not. A trace filter (findTraces): \
          hasError, from, to, userId, sessionId, name, tag, ranges {{min, max}} of spanCount, errorCount, inputTokens, outputTokens, \

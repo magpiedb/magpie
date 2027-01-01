@@ -51,6 +51,16 @@ All set fields must hold on one span.
   Text in the span's `input` or `output`. See [Text](#text).
 </ParamField>
 
+<ParamField body="inputText" type="object">
+  Search only the span's input. A model input can include earlier replies. [Delete filters](/reference/api/delete) refuse this condition.
+</ParamField>
+
+<ParamField body="outputText" type="object">
+  Search only the span's output. Use `kind: "model_generation"` in the same filter for model replies. Delete filters refuse this condition.
+
+  For example, `{"kind": "model_generation", "outputText": {"phrase": "Your refund is on its way"}}` finds the promise in a reply. [Combine it with a failed tool call](/queries/steps#find-a-refund-promise-after-a-failed-call).
+</ParamField>
+
 <ParamField body="errorText" type="object">
   Text in the span's `error` message, by the rules of [Text](#text). `text` does not look there.
 </ParamField>
@@ -101,14 +111,14 @@ All set fields must hold on one span.
 
 ## Text
 
-`text` and `errorText` take an object with exactly one of these fields. Upper and lower case are the same.
+`text`, `inputText`, `outputText` and `errorText` each take an object with exactly one of these fields. Upper and lower case are the same.
 
 <ParamField body="words" type="string">
-  Every part between spaces, each in input or in output, in any order. Characters with no space between them are found together, in their order: `e-mail` is `e` next to `mail`, and `user@example.com` is that address. A run of Thai, Korean or Chinese characters is that run.
+  Every part between spaces must occur in the selected field, in any order. With `text`, different parts can occur in different fields. Characters with no space between them are found together, in their order: `e-mail` is `e` next to `mail`, and `user@example.com` is that address. A run of Thai, Korean or Chinese characters is that run.
 </ParamField>
 
 <ParamField body="phrase" type="string">
-  The words next to each other, in this order.
+  The words next to each other, in this order, within one field.
 </ParamField>
 
 <ParamField body="contains" type="string">

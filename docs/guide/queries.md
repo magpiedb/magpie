@@ -56,7 +56,7 @@ The full reference of every route and field: [`crates/server/docs/reference.md`,
 
 ## Find text
 
-`text` looks in the `input` and the `output` of a span. There are four kinds.
+`text` looks in the `input` and the `output` of a span. Use `inputText` or `outputText` to search only that field. For model replies, put `"kind": "model_generation"` and `"outputText": {"phrase": "thirty days"}` in the same span filter. Deletes refuse these two text filters. Each supports the same four kinds of search as `text`.
 
 **`words`**: every word, in any order. The newest spans come first (`sort: "newest"` is the default).
 
@@ -159,7 +159,7 @@ A filter is a set of fields. Every field that you set must hold on the span.
 
 | field | matches |
 |---|---|
-| `text`, `errorText` | text (above) |
+| `text`, `inputText`, `outputText`, `errorText` | text (above) |
 | `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag` | the exact value |
 | `hasError` | `true`: status `error`, or an error message |
 | `from`, `to` | the start time in ms: `from <= startedAt < to` |

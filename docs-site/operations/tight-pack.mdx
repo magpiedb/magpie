@@ -35,7 +35,7 @@ On the same sets, 936 questions of 68 kinds gave the same answers. The typical t
 - **Disk while it works:** the pack, a temporary file and a new part of the store, before the old text goes. It keeps the reserve (`--min-free-mb`) and does not start without room.
 - **Writes:** the facts of each packed span are written once more, and a part of the store that lost over 30% of its spans to a pack is written again.
 - **A look at the open.** A store with packs finishes that rewrite if a stop cut it off. When a part of the store is over 30% gone, it reads two columns of numbers once, and no text.
-- **A work limit for text search.** A search that would open more than 2,048 MiB of packed text gets `400`, never half an answer. The message says how to narrow it. `--pack-scan-mb` changes the limit. A read-only server has the default limit and refuses both flags.
+- **A work limit for text search.** A search that would open more than 2,048 MiB of packed text gets `400` with no results. A search of input or output alone may need to open more text to check which field matched. `--pack-scan-mb` changes the limit. A read-only server has the default limit and refuses both flags.
 
 One pack job on the larger set (341,370 spans, 12.6 GB of text) made 17 packs in under 6 minutes on a laptop, with about 480 MB of memory at its peak.
 

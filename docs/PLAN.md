@@ -1268,6 +1268,7 @@ The design: `crates/core/docs/pack-design.md`, sections 4, 6, 7 and 13. The fact
 | D763 | BUILT. A purge returns only when no file of a segment that no commit names is in the store folder. A merge that is not taken collects the garbage when it ends (change 21 of our Tantivy), and `purge_deleted` waits while such a merge runs, then collects once more. F228, ANU-159. |
 | D764 | BUILT. A block of the cache of an S3 reader lives as long as its name: while the newest manifest names its file, or while a query has the file open (its object can be gone, and the query would fail). While a full copy answers, the blocks of open files go too. F229, ANU-160. |
 | D765 | BUILT. A commit of our Tantivy saves `meta.json` first and changes its list of segments after (row 22). A commit that cannot save is then no commit in memory either, and a merge that ends later saves only what the last good commit names. A save whose file has its new name and whose folder flush failed closes the fence of its store (`IndexDir`) and fails its writer: no segment file or `meta.json` is deleted or replaced after it, and a purge does not say that it went well. F230, ANU-161. |
+| D766 | BUILT. `inputText` and `outputText` search one field of a span. Both together require one span to satisfy both conditions. A pack list can rule a row out, but only the chosen field can prove a hit, even under `not`. Deletes refuse these keys so an older reader can replay the log. F234, ANU-162. |
 
 ## The tight pack: the format step, and where each decision is (ANU-157, gate 10, 2026-12-29)
 

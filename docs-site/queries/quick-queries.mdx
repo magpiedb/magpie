@@ -29,7 +29,7 @@ The answers come from the [sample data](/queries/overview#the-sample-data), cut 
 
 ## Search as in the viewer
 
-`q` is a text in the search syntax of the [web viewer](/reference/viewer), with the same meaning:
+`q` searches both fields, like **Both** in the [web viewer](/reference/viewer). To search one field, use [`inputText` or `outputText`](/queries/text-search) in a filter instead.
 
 | You type | It finds |
 |---|---|
@@ -80,7 +80,7 @@ curl localhost:4318/v1/count -d '{
 
 ## Leave out the wrappers
 
-- `"text": "refund"` is `"text": {"words": "refund"}`, also in `errorText`.
+- `"text": "refund"` is `"text": {"words": "refund"}`, also in `inputText`, `outputText` and `errorText`.
 - A condition of the filter can stand at the top of the body: `{"text": "refund", "kind": "tool_call"}` is `{"filter": {"text": {"words": "refund"}, "kind": "tool_call"}}`.
 - On `/v1/traces/find`, a condition of one span at the top (`text`, `model`, `kind`) means some span of the trace: `{"model": "gpt-x", "userId": "u1"}` finds the traces of `u1` with a call to `gpt-x`.
 

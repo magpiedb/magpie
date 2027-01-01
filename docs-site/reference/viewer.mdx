@@ -50,6 +50,10 @@ The question can take some seconds. It stops when you leave the page. When other
 
 ## Search syntax
 
+Choose **Both** (the default), **Input only** or **Output only** next to the search box. The choice applies to all text terms and travels with the link. Open a span to read both fields. Only the selected text gets search highlights.
+
+For example, choose **Output only** and search for `"Your refund is on its way" kind:model_generation`. This skips prompts that quote the promise. To also check for a failed tool call and no retry, use a [step query](/queries/steps#find-a-refund-promise-after-a-failed-call).
+
 | you type | finds |
 |---|---|
 | `refund policy` | every word, in one span. The last word, when it ends in 3 or more letters or digits, is also the start of a word (`polic` finds `policy`). |

@@ -201,7 +201,7 @@ class _Contains(TypedDict):
 class _Prefix(TypedDict):
     prefix: str
 
-#: How a text is searched, in input or output. Pick one:
+#: How a text is searched (`text` of a filter: in input or output). Pick one:
 #:
 #: - `words`: every part between spaces must occur. A part of several words (`e-mail`,
 #:   `user@example.com`, a run of Thai or Chinese characters) is found together, in its order.
@@ -237,6 +237,9 @@ AttributeValue = Union[str, int, float, bool]
 #: - `rootOnly`: only spans with no parent.
 #: - `attributes`: exact match on attribute values, as (path, value) pairs or a dict of path: value.
 #:   `[("user.plan", "pro")]` matches `{"user": {"plan": "pro"}}`.
+#: - `text`: text to find in input or output. Each part of `words` may be in either; a `phrase` is in one of them.
+#: - `inputText`, `outputText`: as `text`, but in the span's input only, or its output only. With both: both must hold
+#:   on the same span. Not taken by `delete_traces`.
 #: - `errorText`: text to find in the span's `error` message, by the rules of `text` (which looks in input and output
 #:   only).
 #:
@@ -249,6 +252,8 @@ Filter = TypedDict(
     "Filter",
     {
         "text": Optional[Text],
+        "inputText": Optional[Text],
+        "outputText": Optional[Text],
         "errorText": Optional[Text],
         "traceId": Optional[str],
         "kind": Optional[str],
@@ -1328,7 +1333,7 @@ class _DeleteIds(TypedDict):
 
 class _DeleteFilter(TypedDict):
     #: Every trace that `find_traces` gives for this filter. A filter with no condition is an error. The depth rule
-    #: holds for the filter (the top of this file).
+    #: holds for the filter (the top of this file). A filter with `inputText` or `outputText` at any level is an error.
     filter: TraceFilter
 
 #: Which traces `Store.delete_traces` removes: exactly one of the four.
