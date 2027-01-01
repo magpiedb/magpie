@@ -2,7 +2,7 @@
 //!
 //! A FLAT level of a span filter (`Store::build`): a text of one word or a phrase (`Words`, `Phrase`), at least one
 //! KEY (a positive term condition of the same level: the trace id, a session, a user, a name, ...), at most a time
-//! range, and nothing else (no `and`, `or`, `not`, `errorText`). Such a level is `Narrow`: in a segment with a recipe
+//! range, and nothing else (no `and`, `or`, `not`, `errorText`, `inputText`, `outputText`). Such a level is `Narrow`: in a segment with a recipe
 //! (a text with a pointer), when the shortest key's list has `T` documents or fewer (`doc_freq`, one look in the word
 //! list, no probe: D189), the DIRECT PATH tests each live document of that list, alone, by today's rule: the other
 //! keys by a seek in their lists, the range by the value of `started_at`, each text part by its own word lists (a

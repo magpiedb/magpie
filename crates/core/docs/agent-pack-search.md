@@ -130,6 +130,8 @@ the part has more words. Their text says it for less. The trial had the same rul
 - The kept states of a frame have a bound (`Limits::states`). A row whose state had no room reads its shared start again.
 - When every open part is found, no more words are made for that text.
 - The output is a text of its own, and only for the parts that the input has not.
+- A part on one side (`Part::side`, ANU-162): the input alone says it and its output is not read, or the output alone. A part of the output counts as found in every input, so no word of an input is made for it.
+- The lists and the popular blocks never make a row SURE for a part on one side: they say "the input or the output". Every row that MAY have it opens its frame, under the work limit of the store.
 
 ## Tests
 

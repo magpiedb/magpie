@@ -50,6 +50,8 @@
 //!   largest cost, it gets none. This is done once, at write time: an export loaded into a store with a table of
 //!   three times the prices gives the same answers.
 //! - `error_text` is `text` on the error message alone.
+//! - `input_text` is `text` on the input alone, `output_text` on the output alone: every part of the text must be in
+//!   that one text (ANU-162).
 //! - scores: one per target (a trace, a span of it, or a session), name, source, author and eval id; a later one with
 //!   the same key replaces. A label with no value is a category with the value 0. The scores on a session go with a
 //!   `delete_traces` that names the session or takes its last trace, and with a `drop_before` that takes its last
@@ -486,9 +488,44 @@ fn group_keys(g: &GroupBy, s: &Span) -> Vec<GroupKey> {
 
 /// The filter can be run (the store must refuse the others).
 fn valid(f: &Filter) -> bool {
-    f.text.iter().chain(&f.error_text).all(|t| !tokens(text_of(t).0).is_empty())
+    f.text.iter().chain(&f.error_text).chain(&f.input_text).chain(&f.output_text).all(|t| !tokens(text_of(t).0).is_empty())
         && f.attributes.iter().all(|(_, v)| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_)))
         && f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).all(valid)
+}
+
+/// A text on one side (ANU-162): one `text` of four moves to `input_text`, one to `output_text`. Which one is
+/// said by the bytes of the text: no number of the generator is used, so every other choice of a seed stays as it
+/// was before the two fields.
+fn one_side(f: &mut Filter) {
+    if let Some(t) = f.text.take() {
+        match text_of(&t).0.len() % 4 {
+            0 => f.input_text = Some(t),
+            1 => f.output_text = Some(t),
+            _ => f.text = Some(t),
+        }
+    }
+}
+
+/// `one_side` taken back, in every span filter of a trace filter: a delete by a filter with a text on one side is
+/// refused at the call (`tests/side_text.rs` holds that), and the deletes of the model must run.
+fn both_sides(tf: &mut TraceFilter) {
+    fn span(f: &mut Filter) {
+        if f.text.is_none() {
+            f.text = f.input_text.take().or(f.output_text.take());
+        }
+        f.and.iter_mut().chain(f.or.iter_mut().flatten()).chain(f.not.as_deref_mut()).for_each(span);
+    }
+    tf.root.iter_mut().chain(&mut tf.any_span).for_each(span);
+    tf.and.iter_mut().chain(tf.or.iter_mut().flatten()).chain(tf.not.as_deref_mut()).for_each(both_sides);
+}
+
+/// The least queries with a text on one side that match a span, in `model_small`.
+const SIDE_TEXT_FLOOR: usize = 1;
+/// Span filters with a text on one side that count and search checked, and those that matched a span.
+static SIDE_TEXT: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
+fn has_side_text(f: &Filter) -> bool {
+    f.input_text.is_some() || f.output_text.is_some() || f.and.iter().chain(f.or.iter().flatten()).chain(f.not.as_deref()).any(has_side_text)
 }
 
 /// Every span filter in the trace filter can be run.
@@ -498,8 +535,15 @@ fn valid_trace(tf: &TraceFilter) -> bool {
 
 /// Assumes `valid(f)`.
 fn matches(f: &Filter, s: &Span) -> bool {
-    // `text` looks in the input and in the output, `error_text` in the error message and nowhere else
-    for (t, texts) in [(&f.text, [s.input.as_str(), s.output.as_str()]), (&f.error_text, [s.error.as_deref().unwrap_or(""), ""])] {
+    // `text` looks in the input and in the output, `error_text` in the error message and nowhere else, `input_text`
+    // in the input and nowhere else, `output_text` in the output and nowhere else
+    let texts = [
+        (&f.text, [s.input.as_str(), s.output.as_str()]),
+        (&f.error_text, [s.error.as_deref().unwrap_or(""), ""]),
+        (&f.input_text, [s.input.as_str(), ""]),
+        (&f.output_text, [s.output.as_str(), ""]),
+    ];
+    for (t, texts) in texts {
         let Some(t) = t else { continue };
         let (raw, one_part, before, after) = text_of(t);
         let (di, d_o) = (tokens(texts[0]), tokens(texts[1]));
@@ -2579,6 +2623,7 @@ impl Gen {
                 }
             }
         }
+        one_side(&mut f);
         f
     }
 
@@ -3067,7 +3112,7 @@ impl Q {
 /// condition on the error text (`errorText`) is no such one: the error of a packed span stays in the index.
 fn asks_text(v: &Value) -> bool {
     match v {
-        Value::Object(m) => m.iter().any(|(k, v)| (k == "text" && !v.is_null()) || asks_text(v)),
+        Value::Object(m) => m.iter().any(|(k, v)| (["text", "inputText", "outputText"].contains(&k.as_str()) && !v.is_null()) || asks_text(v)),
         Value::Array(a) => a.iter().any(asks_text),
         _ => false,
     }
@@ -3642,6 +3687,10 @@ fn count_error_text(f: &Filter, matched: usize) {
     if COUNTING.get() && has_error_text(f) {
         ERROR_TEXT[0].fetch_add(1, Ordering::Relaxed);
         ERROR_TEXT[1].fetch_add(usize::from(matched > 0), Ordering::Relaxed);
+    }
+    if COUNTING.get() && has_side_text(f) {
+        SIDE_TEXT[0].fetch_add(1, Ordering::Relaxed);
+        SIDE_TEXT[1].fetch_add(usize::from(matched > 0), Ordering::Relaxed);
     }
 }
 
@@ -5243,6 +5292,7 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
         5 | 6 => (2, DeleteTraces::TraceIds((0..g.r.below(4)).map(|_| if g.r.chance(10) { g.orphan.clone() } else { g.some_tid() }).collect())),
         _ => {
             let mut tf = g.trace_filter(cur, 2);
+            both_sides(&mut tf);
             // With packs most of these deletes have a condition on the text: packed rows say which traces go.
             if g.cfg.packs && g.r.chance(80) {
                 tf.any_span.push(Filter { text: Some(g.query_text()), ..Default::default() });
@@ -5689,7 +5739,10 @@ fn model_small() {
     let [priced, priced_big, errs, errs_hit] = [&PRICED[0], &PRICED[1], &ERROR_TEXT[0], &ERROR_TEXT[1]].map(|n| n.load(Ordering::Relaxed));
     eprintln!("costs computed from the price table by the reference: {priced} ({priced_big} above 2^51 nano-dollars)");
     eprintln!("count and search with an error_text: {errs} ({errs_hit} matched a span)");
+    let [sides, sides_hit] = [&SIDE_TEXT[0], &SIDE_TEXT[1]].map(|n| n.load(Ordering::Relaxed));
+    eprintln!("count and search with an input_text or an output_text: {sides} ({sides_hit} matched a span)");
     if std::env::var_os("MODEL_SEED").is_none() {
+        assert!(sides_hit >= SIDE_TEXT_FLOOR, "the generator makes too few queries with a text on one side that match: {sides_hit} of {sides}");
         // This test alone (2026-11-30): 81 costs computed, 14 of them big; about 50 of 250 error_text queries matched.
         assert!(priced >= 40 && priced_big >= 5, "the generator makes too few spans that get a computed cost: {priced} ({priced_big} big)");
         assert!(errs_hit >= 25, "the generator makes too few error_text queries that match: {errs_hit} of {errs}");

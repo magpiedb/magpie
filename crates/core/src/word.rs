@@ -1,6 +1,6 @@
 //! The search of words in one pass over their lists (ANU-72; docs/plans/WORD-PIECES.md; D686 to D692, F175).
 //!
-//! A FLAT level of a filter (nothing nested in it, no `errorText`) whose `text` is words, each a part of its own
+//! A FLAT level of a filter (nothing nested in it, no `errorText`, `inputText` or `outputText`) whose `text` is words, each a part of its own
 //! (`"refund order"`), with the keys (trace, user, kind, ...) and the time range of the level, is ONE query: `Words`. In
 //! every other level each such word is a `Words` of its own, with no key and no range, in the place of the query of
 //! before: the level keeps its order and its scores. Before, each word was an OR of two queries

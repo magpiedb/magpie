@@ -10,7 +10,8 @@
 //!
 //! THE RULE OF A MATCH is the rule of the engine (`scan_stream.rs`, "THE RULE OF A MATCH"): a part of a text is a
 //! list of requirements, and a text has the part when there is a position P such that for every requirement the
-//! text has a word that meets it at P + its offset. A row has the part when its input or its output has it. The
+//! text has a word that meets it at P + its offset. A row has the part when its input or its output has it; a part
+//! on one side (`inputText`, `outputText`: `Part::side`) when that text has it. The
 //! requirements come from the engine's own code (`query::tokenize`, `scan_stream::needs_of`). The matcher (`Match`)
 //! and the refusals (`parts`) are COPIES of `scan_stream::Matcher` and of the loop of `Store::build`: change them
 //! together.
@@ -51,7 +52,8 @@ pub trait Rows: Sync {
     /// The start of a row that is not dead, ms since 1970. Asked only for a frame that a border of a time range cuts.
     fn start(&self, pack: usize, row: usize) -> Res<i64>;
     /// The rows that meet `facts`: a filter with no text, no time range and no `and`, `or`, `not`. It has the
-    /// `errorText` of its level and nothing else, or every other fact of its level (`facts_of_level`).
+    /// `errorText` of its level and nothing else, or every other fact of its level (`facts_of_level`). Never a text
+    /// of the span (`text`, `inputText`, `outputText`).
     ///
     /// `inside`: the rows that are still asked for, never empty and with no dead row. A bit of another row means
     /// nothing. The caller need not look at a document whose row is not inside, and a condition that can be refused
