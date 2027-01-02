@@ -49,7 +49,7 @@ failed tool call in trace-1
 
 The crate is the engine of Magpie: the Node.js package, the Python package and `magpie-server` run it too.
 
-- **Rust 1.89 or newer.** An older Rust stops with `use of unstable library feature 'file_lock'`.
+- **Rust 1.89 or newer.** An older Rust stops with an error. Up to 0.5.0, the error is `use of unstable library feature 'file_lock'`.
 - **The first build** of your app compiles the crate (some minutes). For real loads, build and run with `--release` (`cargo run --release`): the default debug build is not optimized.
 - **More to read:** each task in Node.js, Python and Rust is in the [overview](/libraries/overview). The docs of every type are on [docs.rs/magpiedb](https://docs.rs/magpiedb), or run `cargo doc -p magpiedb --open` in your project.
 
