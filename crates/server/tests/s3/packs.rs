@@ -362,7 +362,10 @@ pub fn a_catch_up_killed_at_each_step(env: &Env) -> Res<Value> {
     };
     let make = |name: &str| -> Res<PathBuf> {
         let d = env.dir(name);
-        let _ = std::fs::remove_dir_all(&d);
+        // An error here is the error of the test: else the download below only says that the folder is not empty.
+        if let Err(e) = std::fs::remove_dir_all(&d) {
+            ensure!(e.kind() == std::io::ErrorKind::NotFound, "{name} of the step before was not deleted: {e}; it has {:?}", tree(&d).keys());
+        }
         magpie_s3::restore(&b, &d, &from).map_err(s)?;
         Ok(d)
     };

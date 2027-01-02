@@ -26,6 +26,17 @@ fn pack_threads() -> usize {
     std::fs::read_dir("/proc/self/task").unwrap().filter(|t| std::fs::read_to_string(t.as_ref().unwrap().path().join("comm")).is_ok_and(|n| n.trim() == "magpie-pack")).count()
 }
 
+/// Waits until the process has `n` pack threads, and says how many it has. A new thread gets its name a moment after it
+/// starts, and a thread that was joined can be in `/proc` for a moment after the join.
+#[cfg(target_os = "linux")]
+fn pack_threads_become(n: usize) -> usize {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while pack_threads() != n && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    pack_threads()
+}
+
 fn spans(n: usize, at: i64) -> Vec<Span> {
     (0..n)
         .map(|i| {
@@ -79,19 +90,12 @@ fn off_by_default_and_then_nothing_of_the_packs_is_there() {
 
     // On, with spans that are not old enough: the thread is there, and still no folder and no pack.
     let st = Store::open(&d, Options { pack_after: Some(Duration::from_secs(100 * 365 * 86_400)), ..quiet() }).unwrap();
-    // (A new thread gets its name a moment after it starts: wait for it.)
     #[cfg(target_os = "linux")]
-    {
-        let end = std::time::Instant::now() + Duration::from_secs(10);
-        while pack_threads() != 1 && std::time::Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(pack_threads(), 1, "a store with the option on has one pack thread");
-    }
+    assert_eq!(pack_threads_become(1), 1, "a store with the option on has one pack thread");
     assert_eq!(st.pack_status().unwrap().packs, 0);
     st.close().unwrap();
     #[cfg(target_os = "linux")]
-    assert_eq!(pack_threads(), 0, "the pack thread ends with its store");
+    assert_eq!(pack_threads_become(0), 0, "the pack thread ends with its store");
     assert!(!live.join("packs").exists());
 
     // A read-only store has no thread, whatever its options say.
