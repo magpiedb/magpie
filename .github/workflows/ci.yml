@@ -61,6 +61,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
       - run: .github/release-check.sh --self-test
+  # No compiler warning, and no clippy finding that can be a bug (.github/lint.sh has the list). The Rust version is
+  # fixed here, unlike in the other jobs: a new Rust has new lints, and they must not fail a pull request that did not
+  # make them. Raise it by hand.
+  lint:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.engine != 'false' || needs.changes.outputs.server != 'false') && inputs.only != 'core' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain: the input below)
+        with:
+          toolchain: 1.101.0
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - run: .github/lint.sh
   # The packages of a release still pack (docs/RELEASE.md): the crate builds from its own package (no test file, no
   # data set, no result file in it), the Python sdist passes `twine check`, and the npm package is not private.
   # Nothing is published: `--dry-run` stops before the upload.

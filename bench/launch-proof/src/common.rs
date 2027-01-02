@@ -57,9 +57,6 @@ impl Args {
     pub fn str(&self, k: &str, d: &str) -> String {
         self.take(k).cloned().unwrap_or_else(|| d.to_string())
     }
-    pub fn opt(&self, k: &str) -> Option<String> {
-        self.take(k).cloned()
-    }
     pub fn req(&self, k: &str) -> Res<String> {
         self.take(k).cloned().ok_or_else(|| Stop::Usage(format!("--{k} is required")))
     }

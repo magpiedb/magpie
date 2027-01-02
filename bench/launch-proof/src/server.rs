@@ -6,7 +6,7 @@
 use crate::common::{setup, Res};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -19,8 +19,6 @@ pub struct Server {
     /// What the server wrote up to and with its ports: the start message (0.1.0: the start line).
     pub start_line: String,
     pub started: Instant,
-    pub args: Vec<String>,
-    pub log: PathBuf,
 }
 
 /// The ports in the server's start message: "  Send traces  http://IP:PORT (OTLP/HTTP), IP:PORT (OTLP/gRPC)", or in the
@@ -74,7 +72,7 @@ impl Server {
         match rx.recv_timeout(wait) {
             Ok(line) => {
                 let (http, grpc) = line.lines().find_map(ports).expect("ports");
-                Ok(Server { child, pid, http, grpc, start_line: line, started, args: all, log: log.to_path_buf() })
+                Ok(Server { child, pid, http, grpc, start_line: line, started })
             }
             Err(_) => {
                 let status = child.try_wait().ok().flatten();
@@ -121,10 +119,6 @@ impl Server {
     pub fn footprint(&self) -> Option<(u64, u64)> {
         footprint(self.pid)
     }
-
-    pub fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{path}", self.http)
-    }
 }
 
 impl Drop for Server {
@@ -158,6 +152,7 @@ pub fn footprint(pid: i32) -> Option<(u64, u64)> {
 
 /// CPU seconds (user + system) a process has used so far. None when it is gone.
 #[cfg(target_os = "macos")]
+#[allow(deprecated)] // the Mach timebase of libc: no new crate for two numbers
 pub fn cpu_secs(pid: i32) -> Option<f64> {
     let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
     let rc = unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) };
@@ -166,7 +161,6 @@ pub fn cpu_secs(pid: i32) -> Option<f64> {
     }
     // ri_user_time and ri_system_time are in Mach absolute time units (not ns on Apple silicon): scale by the timebase
     let mut tb = libc::mach_timebase_info { numer: 0, denom: 0 };
-    #[allow(deprecated)]
     unsafe {
         libc::mach_timebase_info(&mut tb)
     };

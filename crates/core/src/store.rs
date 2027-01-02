@@ -8125,6 +8125,7 @@ mod tests {
             tables.make(5, crate::piece_memory::Why::Plan).unwrap();
             tables.table_mut(5).unwrap().room(stored.ids.len(), stored.ids.len(), false).unwrap();
             (100..).zip(&stored.ids).for_each(|(number, id)| tables.add(5, id, number, true));
+            #[allow(clippy::single_range_in_vec_init)] // one run of numbers
             let numbers = [100..100 + stored.ids.len() as u64];
             let again = cut_as(&text, &numbers, 5, &tables, &hasher).unwrap();
             assert_eq!((&again.pieces, again.end, again.hash), (&stored.pieces, stored.end, stored.hash), "case {case}");
@@ -8256,10 +8257,6 @@ mod tests {
         }
         Ok(())
     }
-    /// What the cache holds for one trace of 100,000 spans, as the big-trace test writes them: the bytes by
-    /// capacity, and how much the memory of the process (`phys_footprint`, macOS) grows when it is built. Prints.
-    /// `CACHE_LAYOUT=list` builds the plain list that the cache held before ANU-64, for the comparison. Run each in
-    /// a process of its own:
 
     fn words(tag: &str, n: usize) -> String {
         (0..n).map(|i| format!("{tag}{}", (i * 7_919 + tag.len()) % 997)).collect::<Vec<_>>().join(" ")

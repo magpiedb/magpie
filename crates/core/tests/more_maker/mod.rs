@@ -16,6 +16,7 @@
 //! THIS FILE USES ONLY WHAT THE TAG `v0.1.0` HAS: it is built there. The fixtures are made in a worktree at the
 //! tag, with this folder and a file `tests/make_more.rs` of three lines (the command: docs/agents/commands.md,
 //! "Upgrade in place"). Made-up data only.
+#![allow(dead_code)] // three test files share it, and only `fixtures_more.rs` makes stores
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

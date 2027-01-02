@@ -18,7 +18,10 @@ Requires stable Rust. The Node.js package also needs Node 24; the Python package
 cargo test --release -p magpiedb -- --test-threads=4   # the engine: unit, smoke and model tests
 cargo test --release -p magpie-server                     # the server
 cargo check --workspace --all-targets
+.github/lint.sh                                           # no compiler warning, no clippy finding that can be a bug
 ```
+
+Do not format files: the code is laid out by hand. `rustfmt.toml` turns `cargo fmt` off, so an editor that formats on save changes nothing.
 
 The Node.js and Python commands, and the benchmark commands, are in [docs/agents/commands.md](docs/agents/commands.md).
 

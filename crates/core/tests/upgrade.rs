@@ -764,6 +764,7 @@ fn a_reader_of_the_source_answers_until_finalize() -> Result<()> {
     std::fs::create_dir(&talk).unwrap();
     small(&dir, 0, 9)?;
     let want = answers_of(&dir)?;
+    #[allow(clippy::zombie_processes)] // the end of the test waits for it; a test that fails ends the process
     let mut reader = child("reader", &dir, talk.to_str().unwrap());
     let wait = |name: &str| {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
