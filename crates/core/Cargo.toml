@@ -2,6 +2,7 @@
 name = "magpiedb"
 version.workspace = true
 edition.workspace = true
+rust-version = "1.89"  # std::fs::File::lock. `.github/rust-version.sh` builds a new app with it; the docs name it too
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true

@@ -79,6 +79,8 @@ jobs:
       # A user of crates.io who turns a test feature of magpiedb on gets a compile error (D340): builds against the
       # package with no feature (must run, no test switch) and with each test feature (must stop at the guard).
       - run: .github/package-check.sh
+      # A new app on the oldest Rust that the crate names (`rust-version`) builds.
+      - run: .github/rust-version.sh
       # python-release uploads to PyPI only from the tag v<version> of the package (.github/release-ref.sh).
       - run: .github/release-ref.sh --self-test
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

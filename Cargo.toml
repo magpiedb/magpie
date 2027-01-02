@@ -9,7 +9,7 @@ edition = "2021"
 license = "Apache-2.0"
 version = "0.5.0"  # one version line for every package of a release: the crate, the Node and the Python package (docs/RELEASE.md)
 repository = "https://github.com/magpiedb/magpie"
-homepage = "https://github.com/magpiedb/magpie"
+homepage = "https://magpiedb.com"
 
 [workspace.dependencies]
 # Our copy of Tantivy 0.27.0 (crates/tantivy/CHANGES-FROM-TANTIVY.md). `version` is the version of `[workspace.package]`:
