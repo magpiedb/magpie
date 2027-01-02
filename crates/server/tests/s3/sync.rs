@@ -508,6 +508,7 @@ pub fn finds_lost_and_cut_files(env: &Env) -> Res<Value> {
 
 /// No room: refused before the first byte, with what it needs. And a disk that another program fills during the
 /// download: what was fetched goes, the old state stays and answers.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))] // the full disk is a macOS disk image
 pub fn needs_room(env: &Env) -> Res<Value> {
     let p = "sync-room";
     let (b, at) = grown(env, p, 9)?;
