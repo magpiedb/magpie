@@ -158,7 +158,7 @@ fn start_env(bin: &Path, args: &[String], env: &[(&str, String)], log: &Path, wa
     match rx.recv_timeout(wait) {
         Ok(line) => {
             let (http, grpc) = line.lines().find_map(ports).expect("ports");
-            Ok(Server { child, pid, http, grpc, start_line: line, started, args: all, log: log.to_path_buf() })
+            Ok(Server { child, pid, http, grpc, start_line: line, started })
         }
         Err(_) => {
             let status = child.try_wait().ok().flatten();

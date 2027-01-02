@@ -37,8 +37,6 @@ pub struct Gen {
 }
 
 pub struct SpanV {
-    pub trace_no: u64,
-    pub span_no: u32,
     pub trace_id: [u8; 16],
     pub span_id: [u8; 8],
     pub parent: Option<[u8; 8]>,
@@ -172,8 +170,6 @@ impl Gen {
         let (in_tok, out_tok) = if kind == "model_generation" { (50 + h % 2000, 10 + (h >> 20) % 500) } else { (0, 0) };
         let in_len = bytes / 2;
         SpanV {
-            trace_no: t,
-            span_no: s,
             trace_id: self.trace_id(t),
             span_id: self.span_id(t, s),
             parent: (s > 0).then(|| self.span_id(t, 0)),

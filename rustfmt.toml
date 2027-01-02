@@ -1,0 +1,2 @@
+# The code is laid out by hand. `cargo fmt` would change 14,700 places, and every open branch would conflict.
+disable_all_formatting = true

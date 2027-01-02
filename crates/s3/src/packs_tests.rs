@@ -762,36 +762,6 @@ fn a_bucket_with_200_packs_and_a_large_one() {
     println!("{}", joint::many_packs_and_a_large_one(&Faulty::bucket().1, &dir.0));
 }
 
-/// Names in `packs/` that a sweep of a build with packs takes: a pack, what a pack job left (a file and a folder), a
-/// file half written, a file that waits. And one that no build knows.
-const IN_PACKS: [&str; 6] = ["1-0-0123456789abcdef.pack", "5-0-00000000000000aa.pack.source.tmp", "pack-check-1.tmp", "x.restoring", "y.s3-new", "notes.txt"];
-
-fn put_in_packs(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    std::fs::create_dir_all(dir.join("packs/pack-1.tmp")).unwrap();
-    std::fs::write(dir.join("packs/pack-1.tmp/part"), "kept").unwrap();
-    for name in IN_PACKS {
-        std::fs::write(dir.join("packs").join(name), format!("kept {name}")).unwrap();
-    }
-    all_in_packs(dir)
-}
-
-/// Every file under `packs/` of the store folder `dir`, with its bytes.
-fn all_in_packs(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut out = BTreeMap::new();
-    let mut todo = vec![dir.join("packs")];
-    while let Some(d) = todo.pop() {
-        for e in std::fs::read_dir(&d).into_iter().flatten() {
-            let path = e.unwrap().path();
-            if path.is_dir() {
-                todo.push(path);
-            } else {
-                out.insert(path.strip_prefix(dir).unwrap().to_string_lossy().into_owned(), std::fs::read(&path).unwrap());
-            }
-        }
-    }
-    out
-}
-
 /// The review of the whole branch, W16: the old list of the folder cannot be read, and a file of the new manifest is
 /// here under its name and is not whole. Nobody knows if the old state uses it, so its new bytes wait next to it until
 /// the switch (D-pack-int5-2). Seen with a download that fails before the switch: the file has the bytes it had.

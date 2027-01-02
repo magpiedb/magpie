@@ -455,10 +455,6 @@ fn sources_for_the_trial_and_for_the_second_reader() {
     }
 }
 
-fn sha256(path: &std::path::Path) -> String {
-    ring::digest::digest(&ring::digest::SHA256, &std::fs::read(path).unwrap()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// What the trial's writer made of each store of `CORPORA` (its file: bytes and SHA-256), and what the second reader
 /// `testdata/packs/spec.py` counted in the file of this writer: (word, row) pairs, rows of common longer keys, runs of
 /// other longer keys, popular blocks. How they were made: `docs/agent-pack-write.md`, "The bytes of the trial".
